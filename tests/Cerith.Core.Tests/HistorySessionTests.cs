@@ -63,6 +63,40 @@ public sealed class HistorySessionTests
     }
 
     [TestMethod]
+    public void NewSessionAfterClockCorrectionEndsAtLastCompressedObservation()
+    {
+        using (var store = HistoryStore.OpenWriter(DbPath))
+        {
+            store.Append([Fresh(Temp, MetricValue.From(40d), T0.AddHours(5))]);
+            store.Append([App("game", T0), MissingFps(T0.AddMinutes(1))]);
+            store.Append([MissingFps(T0.AddMinutes(10))]);
+        }
+
+        using var reader = HistoryStore.OpenReader(DbPath);
+        Assert.AreEqual(T0.AddMinutes(10), reader.ReadSessions(T0, T0.AddHours(1)).Single().End);
+
+        static MetricSnapshot MissingFps(DateTimeOffset at) =>
+            new(Fps, null, at, MetricState.Unavailable, MetricConfidence.Unknown);
+    }
+
+    [TestMethod]
+    public void IgnoredDuplicateAndRejectedBatchCannotChangeSessionStatsOrEnd()
+    {
+        using (var store = HistoryStore.OpenWriter(DbPath))
+        {
+            store.Append([App("game", T0), Fresh(Fps, MetricValue.From(30d), T0.AddSeconds(1))]);
+            store.Append([Fresh(Fps, MetricValue.From(90d), T0.AddSeconds(1)), Fresh(Fps, MetricValue.From(60d), T0.AddSeconds(2))]);
+            store.Append([Fresh(Fps, MetricValue.From(double.NaN), T0.AddHours(1))]);
+        }
+
+        using var reader = HistoryStore.OpenReader(DbPath);
+        var session = reader.ReadSessions(T0, T0.AddHours(1)).Single();
+        var stat = session.Stats.Single();
+        Assert.AreEqual((2L, 45d), (stat.Count, stat.Average));
+        Assert.AreEqual(T0.AddSeconds(2), session.End);
+    }
+
+    [TestMethod]
     public void StatisticsAccumulateAcrossBatchesAndALabelChangeStartsANewSession()
     {
         using var store = HistoryStore.OpenWriter(DbPath);

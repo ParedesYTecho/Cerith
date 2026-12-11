@@ -186,7 +186,28 @@ public sealed class HistoryStoreTests
     }
 
     [TestMethod]
-    public void WatermarkInTheFutureAfterAClockJumpIsPulledBack()
+    public void LateSamplesCannotReplaceAggregatesWithPrunedDetail()
+    {
+        using var store = HistoryStore.OpenWriter(DbPath);
+        store.Append([Fresh(Cpu, MetricValue.From(10d), T0), Fresh(Cpu, MetricValue.From(30d), T0.AddSeconds(40))]);
+        var now = T0.AddHours(12).AddSeconds(30);
+        store.Maintain(now, HistoryRetention.Default);
+
+        var replay = store.Append([Fresh(Cpu, MetricValue.From(30d), T0.AddSeconds(40))]);
+        Assert.AreEqual(new HistoryAppendResult(1, 0), replay);
+        var late = store.Append([Fresh(Cpu, MetricValue.From(900d), T0.AddSeconds(10))]);
+        Assert.AreEqual(1, late.Rejected);
+        store.Maintain(now.AddHours(1), HistoryRetention.Default);
+
+        foreach (var width in new[] { TimeSpan.FromMinutes(1), TimeSpan.FromHours(1) })
+        {
+            var bucket = store.ReadRollup(Cpu, width, T0, T0.AddHours(1)).Single();
+            Assert.AreEqual((2L, 20d), (bucket.Count, bucket.Average));
+        }
+    }
+
+    [TestMethod]
+    public void LateWriteSurvivesClockRollbackWithoutReprocessingPrunedBuckets()
     {
         using var store = HistoryStore.OpenWriter(DbPath);
         var retention = new HistoryRetention(TimeSpan.FromDays(1), TimeSpan.FromDays(10), TimeSpan.FromDays(100));
