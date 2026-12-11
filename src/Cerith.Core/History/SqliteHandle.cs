@@ -31,6 +31,8 @@ internal sealed class SqliteHandle : IDisposable
         }
     }
 
+    internal bool RowChanged => sqlite3_changes(_db) != 0;
+
     internal void Execute(string sql)
     {
         using var statement = Prepare(sql);
@@ -116,6 +118,8 @@ internal sealed class SqliteHandle : IDisposable
 
     [DefaultDllImportSearchPaths(DllImportSearchPath.System32)]
     [DllImport("winsqlite3.dll", CallingConvention = CallingConvention.Cdecl)] private static extern int sqlite3_open_v2(byte[] name, out IntPtr db, int flags, IntPtr vfs);
+    [DefaultDllImportSearchPaths(DllImportSearchPath.System32)]
+    [DllImport("winsqlite3.dll", CallingConvention = CallingConvention.Cdecl)] private static extern int sqlite3_changes(IntPtr db);
     [DefaultDllImportSearchPaths(DllImportSearchPath.System32)]
     [DllImport("winsqlite3.dll", CallingConvention = CallingConvention.Cdecl)] private static extern int sqlite3_close_v2(IntPtr db);
     [DefaultDllImportSearchPaths(DllImportSearchPath.System32)]

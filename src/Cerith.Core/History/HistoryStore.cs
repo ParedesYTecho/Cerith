@@ -118,41 +118,45 @@ public sealed partial class HistoryStore : IDisposable
         _db.Execute("BEGIN IMMEDIATE");
         try
         {
-            var watermark = Meta("minute_until");
-            var late = long.MaxValue;
-            var latest = long.MinValue;
+            var minuteUntil = Meta("minute_until");
+            var hourUntil = Meta("hour_until");
+            var latest = Meta("last_seen") ?? long.MinValue;
             foreach (var snapshot in batch)
             {
-                if (TryWrite(snapshot))
-                {
-                    written++;
-                    TrackSession(snapshot);
-                    TrackAiEvent(snapshot);
-                }
-                else rejected++;
-
                 var at = snapshot.ObservedAt.ToUnixTimeMilliseconds();
-                latest = Math.Max(latest, at);
-                if (watermark is not null && at < watermark) late = Math.Min(late, at);
+                var late = at < minuteUntil && snapshot.State == MetricState.Fresh &&
+                    snapshot.Value?.Kind is MetricValueKind.Double or MetricValueKind.Int64;
+                if (!TryWrite(snapshot, late, out var changed, out var compressed))
+                {
+                    rejected++;
+                    continue;
+                }
+
+                written++;
+                if (compressed) latest = Math.Max(latest, at);
+                if (!changed) continue;
+                var previous = _sessionId;
+                TrackSession(snapshot);
+                latest = previous != _sessionId ? at : Math.Max(latest, at);
+                TrackAiEvent(snapshot);
+                if (late)
+                {
+                    var metric = _metrics[snapshot.MetricId.Value].Id;
+                    var value = Number(snapshot.Value!.Value);
+                    ExtendBucket(metric, at, MinuteMs, value);
+                    if (at < hourUntil) ExtendBucket(metric, at, HourMs, value);
+                }
             }
 
             PersistSessionStats();
-            SetMeta("last_seen", latest);
-
-            if (late != long.MaxValue)
-            {
-                // Samples older than the rollup watermark: rewind it so their buckets are rolled up again.
-                SetMeta("minute_until", late / MinuteMs * MinuteMs);
-                var hours = Meta("hour_until");
-                if (hours is not null && hours > late / HourMs * HourMs) SetMeta("hour_until", late / HourMs * HourMs);
-            }
-
+            if (latest != long.MinValue) SetMeta("last_seen", latest);
             _db.Execute("COMMIT");
         }
         catch
         {
             TryRollback();
             _lastState.Clear();
+            _latestActivity.Clear();
             _metrics.Clear();
             LoadMetrics();
             RestoreSession();
@@ -243,12 +247,49 @@ public sealed partial class HistoryStore : IDisposable
         _db.Dispose();
     }
 
-    private bool TryWrite(MetricSnapshot snapshot)
+    // A replay cannot be distinguished from a new observation once the original rows have expired.
+    private bool HasPrunedDetail(long metric, long at)
     {
+        using var check = _db.Prepare($"""
+            SELECT 1 FROM rollup WHERE metric=?1 AND NOT EXISTS (
+                SELECT 1 FROM sample WHERE metric=?1 AND at=?4 AND state={(int)MetricState.Fresh}) AND (
+                (bucket={MinuteMs} AND start=?2 AND n > (
+                    SELECT count(*) FROM sample WHERE metric=?1 AND at>=?2 AND at<?2+{MinuteMs}
+                        AND state={(int)MetricState.Fresh} AND num IS NOT NULL))
+                OR (bucket={HourMs} AND start=?3 AND n > (
+                    SELECT coalesce(sum(n),0) FROM rollup WHERE metric=?1 AND bucket={MinuteMs}
+                        AND start>=?3 AND start<?3+{HourMs})))
+            """);
+        check.Bind(1, metric);
+        check.Bind(2, at / MinuteMs * MinuteMs);
+        check.Bind(3, at / HourMs * HourMs);
+        check.Bind(4, at);
+        return check.Step();
+    }
+
+    private void ExtendBucket(long metric, long at, long width, double value)
+    {
+        using var update = _db.Prepare("""
+            INSERT INTO rollup(bucket,metric,start,n,min,max,sum) VALUES(?1,?2,?3,1,?4,?4,?4)
+            ON CONFLICT(bucket,metric,start) DO UPDATE SET n=n+1,min=min(min,?4),max=max(max,?4),sum=sum+?4
+            """);
+        update.Bind(1, width);
+        update.Bind(2, metric);
+        update.Bind(3, at / width * width);
+        update.Bind(4, value);
+        update.StepDone();
+    }
+
+    private bool TryWrite(MetricSnapshot snapshot, bool late, out bool changed, out bool compressed)
+    {
+        changed = compressed = false;
         var hasValue = snapshot.Value.HasValue && snapshot.State is MetricState.Fresh or MetricState.Stale;
         if (!hasValue && _metrics.TryGetValue(snapshot.MetricId.Value, out var known) &&
             _lastState.TryGetValue(known.Id, out var last) && last == snapshot.State)
-            return true; // state unchanged since the last stored row: nothing new to say
+        {
+            compressed = true;
+            return true;
+        }
 
         var kind = hasValue ? snapshot.Value!.Value.Kind : MetricValueKind.None;
         if (!Resolve(snapshot.MetricId.Value, kind, out var metric)) return false;
@@ -256,6 +297,8 @@ public sealed partial class HistoryStore : IDisposable
         object? number = null;
         string? text = null;
         if (hasValue && !TryEncode(snapshot.Value!.Value, out number, out text)) return false;
+
+        if (late && HasPrunedDetail(metric.Id, snapshot.ObservedAt.ToUnixTimeMilliseconds())) return false;
 
         _insert!.Reset();
         _insert.Bind(1, metric.Id);
@@ -271,7 +314,8 @@ public sealed partial class HistoryStore : IDisposable
 
         if (text is null) _insert.BindNull(6); else _insert.Bind(6, text);
         _insert.StepDone();
-        _lastState[metric.Id] = snapshot.State;
+        changed = _db.RowChanged;
+        if (changed) _lastState[metric.Id] = snapshot.State;
         return true;
     }
 
@@ -367,12 +411,6 @@ public sealed partial class HistoryStore : IDisposable
     {
         var until = safeNow / MinuteMs * MinuteMs;
         var from = Meta("minute_until");
-        if (from > until) // clock moved backwards: never trust a watermark in the future
-        {
-            from = until;
-            SetMeta("minute_until", until);
-        }
-
         from ??= _db.ScalarInt64("SELECT min(at) FROM sample") / MinuteMs * MinuteMs;
         if (from is null || from >= until) return;
 
@@ -394,12 +432,6 @@ public sealed partial class HistoryStore : IDisposable
         if (minuteUntil is null) return;
         var until = Math.Min(safeNow, minuteUntil.Value) / HourMs * HourMs;
         var from = Meta("hour_until");
-        if (from > until)
-        {
-            from = until;
-            SetMeta("hour_until", until);
-        }
-
         from ??= _db.ScalarInt64($"SELECT min(start) FROM rollup WHERE bucket={MinuteMs}") / HourMs * HourMs;
         if (from is null || from >= until) return;
 

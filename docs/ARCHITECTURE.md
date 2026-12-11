@@ -231,6 +231,10 @@ Secrets use Windows credential facilities.
 
 Design in D-030. `Cerith.Core.History.HistoryStore` (winsqlite3, `%LOCALAPPDATA%\Cerith\history.db`) is written only by TelemetryService: `HistoryRecorder` taps `MetricBus` (`MetricBus.Tap`), enqueues into a bounded queue (drop-and-count, never blocks publishers) and flushes a batch transaction every 2 s. Raw samples, one-minute and one-hour rollups; retention 12 h / 90 d / 730 d. Readers open the file read-only (`HistoryStore.OpenReader`, `ReadRaw`, `ReadRollup`, `ReadSessions`). Gaming sessions are derived from `game.session.application` with per-session statistics (D-031). An existing file that is not a Cerith history store, or is newer than the build, is preserved and history is disabled instead of overwritten.
 
+A Fresh row owns its metric and millisecond. A replay is accepted without changing session statistics. A late Fresh numeric row extends completed minute and hour aggregates in the same transaction, including after clock rollback. If the underlying counts show that detail has expired, a new late row for that bucket is rejected because replay can no longer be ruled out. Maintenance never rewinds and rebuilds an aggregate from a pruned suffix. Existing aggregates cannot recover detail lost in previous builds.
+
+Series read one SQLite snapshot. They prefer raw observations up to two hours, minutes through three days and hours thereafter. When detail has expired they select a coarser retained tier. Only complete buckets inside the half-open interval contribute directly. Partial edges use finer data where retained. Counts weight the mean by observations, and raw state interruptions mark line breaks.
+
 ## Dependency direction
 
 ```text
