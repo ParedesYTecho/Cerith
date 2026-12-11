@@ -44,7 +44,38 @@ public sealed class HistorySeriesTests
         var series = store.ReadSeries(Cpu, T0, T0.AddHours(1));
 
         Assert.AreEqual(HistoryResolution.Raw, series.Resolution);
+        Assert.IsTrue(series.Points.Last().BreakBefore);
         CollectionAssert.AreEqual(new[] { 10.0, 30.0 }, series.Points.Select(p => p.Average).ToArray());
+    }
+
+    [TestMethod]
+    public void ShortRangeUsesRetainedTierEvenWhenSomeRawSamplesRemain()
+    {
+        using var store = HistoryStore.OpenWriter(DbPath);
+        store.Append([Fresh(10, T0), Fresh(30, T0.AddMinutes(40))]);
+        store.Maintain(T0.AddHours(12.5), HistoryRetention.Default);
+        using var reader = HistoryStore.OpenReader(DbPath);
+
+        var minutes = reader.ReadSeries(Cpu, T0, T0.AddHours(1));
+        Assert.AreEqual(HistoryResolution.Minute, minutes.Resolution);
+        CollectionAssert.AreEqual(new[] { 10d, 30d }, minutes.Points.Select(p => p.Average).ToArray());
+
+        store.Maintain(T0.AddDays(100), HistoryRetention.Default);
+        var hours = reader.ReadSeries(Cpu, T0, T0.AddHours(1));
+        Assert.AreEqual(HistoryResolution.Hour, hours.Resolution);
+        Assert.AreEqual(20d, hours.Points.Single().Average);
+        Assert.AreEqual(2L, hours.Points.Single().Count);
+    }
+
+    [TestMethod]
+    public void PartialBucketsExcludeBothOutOfRangeValuesAfterMaintenance()
+    {
+        using var store = HistoryStore.OpenWriter(DbPath);
+        store.Append([Fresh(900, T0), Fresh(20, T0.AddSeconds(40)), Fresh(30, T0.AddHours(3)), Fresh(999, T0.AddHours(3).AddSeconds(30))]);
+        store.Maintain(T0.AddHours(4), HistoryRetention.Default);
+
+        var series = store.ReadSeries(Cpu, T0.AddSeconds(30), T0.AddHours(3).AddSeconds(30));
+        CollectionAssert.AreEqual(new[] { 20d, 30d }, series.Points.Select(p => p.Average).ToArray());
     }
 
     [TestMethod]
@@ -79,6 +110,7 @@ public sealed class HistorySeriesTests
         Assert.AreEqual(HistoryResolution.Hour, series.Resolution);
         Assert.AreEqual(15.0, series.Points.Single().Average);
         Assert.AreEqual(0, store.ReadSeries(HistoryStore.SessionMetric, T0, now).Points.Count);
+        Assert.AreEqual(Cpu, store.ReadMetrics(numericOnly: true).Single());
         CollectionAssert.AreEqual(new[] { "cpu.total.usage", "game.session.application" }, store.ReadMetrics().Select(m => m.Value).ToArray());
     }
 }
