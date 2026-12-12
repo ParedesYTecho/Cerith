@@ -20,6 +20,15 @@ internal static class Program
 {
     private static async Task Main(string[] args)
     {
+        // The pre-scope UI launches with no arguments and cannot stop a scoped service.
+        if (args.Length == 0 && SingleInstance.LegacyAppRunning ||
+            args is [var argument] && argument.StartsWith("--ipc-version=", StringComparison.Ordinal) &&
+            argument != MetricIpcProtocol.LaunchArgument)
+        {
+            Console.Error.WriteLine("TelemetryService failed: incompatible_ipc");
+            Environment.ExitCode = 2;
+            return;
+        }
         if (!TryParseTarget(args, out var processId))
         {
             Console.Error.WriteLine("TelemetryService failed: invalid_target_pid");
@@ -28,7 +37,8 @@ internal static class Program
         }
 
         using var stop = new CancellationTokenSource();
-        using var instance = SingleInstance.TryAcquire(SingleInstance.ServiceName, stop.Cancel);
+        using var owner = SingleInstance.TryClaimService();
+        using var instance = owner is null ? null : SingleInstance.TryAcquire(SingleInstance.ServiceName, stop.Cancel);
         if (instance is null)
         {
             Console.Error.WriteLine("TelemetryService failed: already_running");
@@ -128,7 +138,7 @@ internal static class Program
             KeepServiceAliveAfterProviderExitAsync(() => history.RunAsync(stop.Token), "history", stop.Token);
         var lossReporter = KeepServiceAliveAfterProviderExitAsync(
             () => HistoryRecorder.ReportLossAsync(history, registry, bus, stop.Token), "history-loss", stop.Token);
-        Console.WriteLine($"TelemetryService ready: pipe {MetricIpcProtocol.LocalPipeName}; hardware metrics publishing; " +
+        Console.WriteLine("TelemetryService ready: local pipe; hardware metrics publishing; " +
             (processId.HasValue ? "gaming target selected" : "gaming following full-screen games") +
             "; Codex file-auth, Cursor desktop-auth, Antigravity local-service, ZCode coding-plan, " +
             "GitHub Copilot CLI, OpenCode Go, Kiro ACP, Command Code, Qoder CN, Ark Coding Plan, and Ark Agent Plan quota providers active; " +
@@ -177,7 +187,7 @@ internal static class Program
     private static bool TryParseTarget(string[] args, out int? processId)
     {
         processId = null;
-        if (args.Length == 0) return true;
+        if (args.Length == 0 || args is [var version] && version == MetricIpcProtocol.LaunchArgument) return true;
         if (args.Length != 2 || !StringComparer.Ordinal.Equals(args[0], "--pid") ||
             !int.TryParse(args[1], NumberStyles.None, CultureInfo.InvariantCulture, out var value) || value <= 0)
             return false;

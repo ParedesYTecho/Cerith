@@ -4,5 +4,6 @@
   </PropertyGroup>
   <ItemGroup>
     <InternalsVisibleTo Include="Cerith.Core.Tests" />
+    <InternalsVisibleTo Include="Cerith.Integration.Tests" />
   </ItemGroup>
 </Project>

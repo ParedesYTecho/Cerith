@@ -79,7 +79,9 @@ Publish into an empty folder to avoid stale dependencies. If `publish` already c
 
 The app starts TelemetryService. Start with Windows is optional. Configure the widget with exact [metric IDs](docs/METRICS.md). Open History from the widget or tray.
 
-The writer upgrades `%LOCALAPPDATA%\Cerith\history.db` to schema v4. For rollback, stop both processes and back up the database and sidecars before launching. Older builds cannot read the upgraded database. Raw samples are retained for 12 hours, minute aggregates for 90 days and hourly aggregates for 730 days. See [storage and recovery](docs/ARCHITECTURE.md).
+Before upgrading, stop both processes in **every Windows session**. Use the two executables from the same build. Older services do not honor the [writer lock](docs/ARCHITECTURE.md#processes-d-033) and must not run alongside this build.
+
+The writer upgrades `%LOCALAPPDATA%\Cerith\history.db` to schema v4. For rollback, stop both processes and back up the database and sidecars before launching. Builds supporting only schemas before v4 cannot read the upgraded database. Raw samples are retained for 12 hours, minute aggregates for 90 days and hourly aggregates for 730 days. See [storage and recovery](docs/ARCHITECTURE.md).
 
 ## Contributing
 

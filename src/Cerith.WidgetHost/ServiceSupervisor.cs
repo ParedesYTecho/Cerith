@@ -42,11 +42,11 @@ internal sealed class ServiceSupervisor(string servicePath)
         Stopwatch? sinceStart = null;
         while (!cancellationToken.IsCancellationRequested)
         {
-            if (!SingleInstance.IsRunning(SingleInstance.ServiceName))
+            if (!SingleInstance.ServiceClaimed)
             {
                 if (sinceStart is not null) failures = NextFailures(failures, sinceStart.Elapsed);
                 await Task.Delay(Delay(failures), cancellationToken).ConfigureAwait(false);
-                if (!SingleInstance.IsRunning(SingleInstance.ServiceName))
+                if (!SingleInstance.ServiceClaimed)
                 {
                     sinceStart = Stopwatch.StartNew();
                     Start();
@@ -72,6 +72,8 @@ internal sealed class ServiceSupervisor(string servicePath)
             _started?.Dispose();
             _started = Process.Start(new ProcessStartInfo(servicePath)
             {
+                // Older binaries must reject the launch before opening the shared store.
+                ArgumentList = { MetricIpcProtocol.LaunchArgument },
                 UseShellExecute = false,
                 CreateNoWindow = true,
                 WorkingDirectory = Path.GetDirectoryName(servicePath)!

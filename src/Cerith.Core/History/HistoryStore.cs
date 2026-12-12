@@ -5,6 +5,7 @@ using System.Collections.Generic;
 using System.Globalization;
 using System.IO;
 using System.Text;
+using Microsoft.Win32.SafeHandles;
 
 namespace Cerith.Core.History;
 
@@ -30,7 +31,7 @@ public sealed partial class HistoryStore : IDisposable
     private const int MaxTextBytes = 1024;
     private static readonly string LegacyNumericKinds = $"{(int)MetricValueKind.Double},{(int)MetricValueKind.Int64}";
     private static readonly string NumericKinds = $"{LegacyNumericKinds},{(int)MetricValueKind.Decimal}";
-    private bool DecimalIndexReady => _writer || _db.ScalarInt64("PRAGMA user_version") >= 4;
+    private bool DecimalIndexReady => _writerLease is not null || _db.ScalarInt64("PRAGMA user_version") >= 4;
 
     private static bool IsNumeric(MetricValueKind? kind) =>
         kind is MetricValueKind.Double or MetricValueKind.Int64 or MetricValueKind.Decimal;
@@ -44,7 +45,7 @@ public sealed partial class HistoryStore : IDisposable
     };
 
     private readonly SqliteHandle _db;
-    private readonly bool _writer;
+    private readonly SafeFileHandle? _writerLease;
     private readonly Dictionary<string, (long Id, MetricValueKind Kind)> _metrics = new(StringComparer.Ordinal);
     private readonly Dictionary<long, MetricState> _lastState = new();
     private SqliteHandle.Statement? _insert;
@@ -52,18 +53,27 @@ public sealed partial class HistoryStore : IDisposable
     public static string DefaultPath => Path.Combine(
         Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Cerith", "history.db");
 
-    private HistoryStore(SqliteHandle db, bool writer)
+    private HistoryStore(SqliteHandle db, SafeFileHandle? writerLease = null)
     {
         _db = db;
-        _writer = writer;
+        _writerLease = writerLease;
     }
 
     public static HistoryStore OpenWriter(string path)
     {
-        Directory.CreateDirectory(Path.GetDirectoryName(Path.GetFullPath(path))!);
-        var db = new SqliteHandle(path, readOnly: false, busyMilliseconds: 5000);
+        path = Path.GetFullPath(path);
+        Directory.CreateDirectory(Path.GetDirectoryName(path)!);
+        // SQLite serializes transactions, not writer lifetimes. Only the handle (never the file's
+        // existence) claims the store across sessions, including migration and crash recovery.
+        var lease = File.OpenHandle(path + ".writer", FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.None);
+        SqliteHandle? db = null;
         try
         {
+            // A pre-lease service in another Windows session cannot see our local compatibility
+            // mutex. Reject an already open read/write database; existing readers are allowed.
+            if (File.Exists(path))
+                File.OpenHandle(path, FileMode.Open, FileAccess.Read, FileShare.Read).Dispose();
+            db = new SqliteHandle(path, readOnly: false, busyMilliseconds: 5000);
             var existing = db.ScalarInt64("PRAGMA user_version") ?? 0;
             var appId = db.ScalarInt64("PRAGMA application_id") ?? 0;
             var hasTables = db.ScalarInt64("SELECT count(*) FROM sqlite_master") > 0;
@@ -85,7 +95,7 @@ public sealed partial class HistoryStore : IDisposable
             db.Execute("CREATE TABLE IF NOT EXISTS ai_event(source TEXT NOT NULL, at INTEGER NOT NULL, model TEXT NOT NULL, provider TEXT NOT NULL, " +
                        "input INTEGER NOT NULL, output INTEGER NOT NULL, reasoning INTEGER NOT NULL, cache_read INTEGER NOT NULL, " +
                        "cache_write INTEGER NOT NULL, PRIMARY KEY(source, at)) WITHOUT ROWID");
-            var store = new HistoryStore(db, writer: true);
+            var store = new HistoryStore(db, lease);
             store.LoadMetrics();
             if (existing < 4) store.IndexRetainedDecimals();
             db.Execute($"PRAGMA application_id={ApplicationId}");
@@ -97,7 +107,8 @@ public sealed partial class HistoryStore : IDisposable
         }
         catch
         {
-            db.Dispose();
+            db?.Dispose();
+            lease.Dispose();
             throw;
         }
     }
@@ -110,7 +121,7 @@ public sealed partial class HistoryStore : IDisposable
         {
             if ((db.ScalarInt64("PRAGMA application_id") ?? 0) != ApplicationId) throw new InvalidDataException("Not a Cerith history store.");
             if ((db.ScalarInt64("PRAGMA user_version") ?? 0) > SchemaVersion) throw new NotSupportedException("History store is newer than this build.");
-            return new HistoryStore(db, writer: false);
+            return new HistoryStore(db);
         }
         catch
         {
@@ -255,10 +266,17 @@ public sealed partial class HistoryStore : IDisposable
 
     public void Dispose()
     {
-        if (_writer) TryCloseOpenSessions();
-        _insert?.Dispose();
-        _insert = null;
-        _db.Dispose();
+        try
+        {
+            if (_writerLease is { IsClosed: false }) TryCloseOpenSessions();
+        }
+        finally
+        {
+            _insert?.Dispose();
+            _insert = null;
+            _db.Dispose();
+            _writerLease?.Dispose();
+        }
     }
 
     // A replay cannot be distinguished from a new observation once the original rows have expired.
@@ -560,6 +578,6 @@ public sealed partial class HistoryStore : IDisposable
 
     private void EnsureWriter()
     {
-        if (!_writer) throw new InvalidOperationException("History store was opened read-only.");
+        if (_writerLease is null) throw new InvalidOperationException("History store was opened read-only.");
     }
 }
