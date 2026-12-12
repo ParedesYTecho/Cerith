@@ -20,7 +20,10 @@ internal enum CodexAuthStatus
     Error
 }
 
-internal sealed record CodexAuthIdentity(string AccessToken, string AccountId, string UserId, string StableId);
+internal sealed record CodexAuthIdentity(string AccessToken, string AccountId, string UserId, string StableId)
+{
+    public override string ToString() => nameof(CodexAuthIdentity);
+}
 
 internal readonly record struct CodexAuthRead(CodexAuthStatus Status, CodexAuthIdentity? Identity,
     string? ErrorCode)

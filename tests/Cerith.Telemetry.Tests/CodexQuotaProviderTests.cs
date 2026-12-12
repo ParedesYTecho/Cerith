@@ -41,6 +41,14 @@ public sealed class CodexQuotaProviderTests
     private static readonly DateTimeOffset InitialUtc = new(2026, 9, 29, 12, 0, 0, TimeSpan.Zero);
 
     [TestMethod]
+    public void AuthDiagnosticFormattingNeverIncludesIdentityFields()
+    {
+        var identity = new CodexAuthIdentity("canary-token", "canary-account", "canary-user", "canary-id");
+        var auth = CodexAuthRead.Ready(identity);
+        Assert.IsFalse($"{identity} {auth}".Contains("canary", StringComparison.Ordinal));
+    }
+
+    [TestMethod]
     public void RegistersExactlySixTypedMetricDescriptors()
     {
         using var harness = new Harness();
