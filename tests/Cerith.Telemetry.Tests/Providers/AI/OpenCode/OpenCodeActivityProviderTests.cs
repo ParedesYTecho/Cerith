@@ -10,6 +10,7 @@ using System.Text.Json;
 using System.Threading;
 using System.Threading.Tasks;
 using Cerith.Core;
+using Cerith.Core.History;
 using Cerith.TelemetryService;
 using Cerith.TelemetryService.Providers.AI.OpenCode;
 using Cerith.WidgetHost;
@@ -33,6 +34,58 @@ public sealed class OpenCodeActivityProviderTests
     ];
 
     private const string PrivateCanary = "PRIVATE_TRANSCRIPT_CANARY_61B2";
+
+    [TestMethod]
+    public async Task PrivateIdentifierProducesOnlyValuelessErrorsInHistory()
+    {
+        using var source = new SyntheticOpenCodeDatabase();
+        source.Insert("assistant", 10, CreateMessage(1_790_000_000_000, PrivateCanary, modelId: "file:///" + PrivateCanary));
+        using var bus = new MetricBus(1);
+        var provider = new OpenCodeActivityProvider(new MetricRegistry(), bus, new OpenCodeActivityReader(source.Path), TimeProvider.System);
+        var dir = Directory.CreateTempSubdirectory("cerith-private-");
+        try
+        {
+            var path = Path.Combine(dir.FullName, "history.db");
+            using (var recorder = new HistoryRecorder(bus, HistoryStore.OpenWriter(path), HistoryRetention.Default,
+                TimeSpan.FromSeconds(30), 16))
+            {
+                await provider.PollOnceAsync();
+                recorder.Flush();
+            }
+            using var reader = HistoryStore.OpenReader(path);
+            Assert.AreEqual(0, reader.ReadAiEvents(DateTimeOffset.UnixEpoch, DateTimeOffset.MaxValue).Count);
+            foreach (var name in MetricIds)
+            {
+                var point = reader.ReadRaw(new MetricId(name), DateTimeOffset.UnixEpoch, DateTimeOffset.MaxValue).Single();
+                Assert.AreEqual(MetricState.Error, point.State);
+                Assert.IsNull(point.Value);
+            }
+        }
+        finally { dir.Delete(recursive: true); }
+    }
+
+    [TestMethod]
+    [DataRow(@"C:\private\activity")]
+    [DataRow("/home/work/project")]
+    [DataRow("file:///private.txt")]
+    [DataRow("user" + "@" + "example.invalid")]
+    [DataRow("Bearer sensitive")]
+    [DataRow("..")]
+    [DataRow("model\u202Etxt")]
+    public void RejectsPrivateLookingTextInEitherIdentifierBeforePublication(string value)
+    {
+        using var database = new SyntheticOpenCodeDatabase();
+        foreach (var provider in new[] { false, true })
+        {
+            database.ClearMessages();
+            database.Insert("assistant", 10, CreateMessage(1_790_000_000_000, PrivateCanary,
+                modelId: provider ? "model-1.0" : value, providerId: provider ? value : "test-provider"));
+            var result = new OpenCodeActivityReader(database.Path).Read();
+            Assert.AreEqual(OpenCodeActivityReadStatus.Error, result.Status);
+            Assert.AreEqual("activity_model_invalid", result.ErrorCode);
+            Assert.IsNull(result.Sample);
+        }
+    }
 
     [TestMethod]
     public async Task ActivityTupleUsesMetricIdsAcrossNamedPipeWithoutTranscriptContent()
@@ -391,7 +444,8 @@ public sealed class OpenCodeActivityProviderTests
     };
 
     private static string CreateMessage(long completed, string privateText, string? tokensJson = null,
-        bool includeCompleted = true, bool failed = false, string modelId = "test-model")
+        bool includeCompleted = true, bool failed = false, string modelId = "test-model",
+        string providerId = "test-provider")
     {
         var time = new Dictionary<string, object?> { ["created"] = completed - 10 };
         if (includeCompleted) time["completed"] = completed;
@@ -401,7 +455,7 @@ public sealed class OpenCodeActivityProviderTests
             ["sessionID"] = "synthetic-session",
             ["role"] = "assistant",
             ["time"] = time,
-            ["model"] = new { providerID = "test-provider", id = modelId },
+            ["model"] = new { providerID = providerId, id = modelId },
             ["finish"] = failed ? "error" : "stop",
             ["content"] = new[] { new { type = "text", text = privateText } }
         };

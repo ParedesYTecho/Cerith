@@ -410,7 +410,8 @@ internal sealed class OpenCodeActivityReader
         var providerId = ReadIdentifier(statement, ProviderTypeColumn, ProviderValueColumn);
         if (modelId.Status == IdentifierReadStatus.Missing || providerId.Status == IdentifierReadStatus.Missing)
             return OpenCodeActivityReadResult.Unavailable("activity_model_incomplete");
-        if (modelId.Status != IdentifierReadStatus.Valid || providerId.Status != IdentifierReadStatus.Valid)
+        if (modelId.Status != IdentifierReadStatus.Valid || providerId.Status != IdentifierReadStatus.Valid ||
+            !IsModelSlug(modelId.Value!) || !IsModelSlug(providerId.Value!))
             return OpenCodeActivityReadResult.Error("activity_model_invalid");
 
         var completedMilliseconds = SqliteColumnInt64(statement, CompletedValueColumn);
@@ -440,6 +441,15 @@ internal sealed class OpenCodeActivityReader
         if (!double.IsFinite(number) || number < 0 || number > MaxExactJsonInteger || Math.Truncate(number) != number)
             return new(TokenReadStatus.Invalid, 0);
         return new(TokenReadStatus.Valid, checked((long)number));
+    }
+
+    // Custom names are untrusted metadata. Only compact slugs may leave the reader.
+    private static bool IsModelSlug(string value)
+    {
+        if (!char.IsAsciiLetterOrDigit(value[0])) return false;
+        foreach (var character in value)
+            if (!char.IsAsciiLetterOrDigit(character) && character is not ('.' or '-' or '_')) return false;
+        return true;
     }
 
     private static IdentifierRead ReadIdentifier(IntPtr statement, int typeColumn, int valueColumn)

@@ -31,6 +31,13 @@ public sealed class AntigravityQuotaProviderTests
         """;
 
     [TestMethod]
+    public void ProcessOwnerFormattingOmitsCsrfAndIdentity()
+    {
+        var owner = new AntigravityProcessOwner(12, "canary-start", "canary-csrf", [10000]);
+        Assert.IsFalse($"{owner}".Contains("canary", StringComparison.Ordinal));
+    }
+
+    [TestMethod]
     [DataRow("account")]
     [DataRow("process")]
     [DataRow("session-generation")]

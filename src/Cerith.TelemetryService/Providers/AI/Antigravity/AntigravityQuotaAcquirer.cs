@@ -51,7 +51,10 @@ internal sealed class AntigravityOwnerKey : IEquatable<AntigravityOwnerKey>
 }
 
 internal sealed record AntigravityProcessOwner(int ProcessId, string ProcessStartIdentity, string CsrfToken,
-    int[] ListenerPorts);
+    int[] ListenerPorts)
+{
+    public override string ToString() => nameof(AntigravityProcessOwner);
+}
 
 internal sealed record AntigravityQuotaAcquisition(AntigravityOwnerKey? Owner, AntigravityQuotaReading? Reading,
     MetricState FailureState, string? ErrorCode, TimeSpan? RetryAfter = null)
