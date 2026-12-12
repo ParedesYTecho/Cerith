@@ -37,7 +37,7 @@ Earlier decisions are context, not dogma: understand the reason, then change the
 ## Build and test
 
 ```powershell
-dotnet build Cerith.sln -c Release
+dotnet build Cerith.sln -c Release --no-incremental -warnaserror
 dotnet test Cerith.sln -c Release --no-build
 ```
 
