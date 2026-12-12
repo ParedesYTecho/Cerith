@@ -1,10 +1,13 @@
 # Security & Privacy Architecture
 
-## Default stance
+## What runs today
 
-Local-first.
+Launching WidgetHost can start the local TelemetryService in the signed-in user's session. Hiding the widget leaves collection active. Quitting normally asks the service to stop unless Start with Windows is enabled. A service can remain after a UI crash.
 
-Cerith must not require a cloud account to monitor the local machine.
+- Hardware readings, game metrics and the selected application label can reach local IPC and history. Treat the game label as personal activity. Full-screen detection can select a non-game.
+- Registered AI providers start with the service. When supported clients and authorization are available, some use authenticated network requests to the original provider. Others query local applications, command-line tools or a local database. Review [quota acquisition](PROVIDERS_AI_QUOTAS.md) and [activity fields](AI_TELEMETRY.md) before running. A Cerith cloud account is unnecessary.
+- History lives in `%LOCALAPPDATA%\Cerith\history.db`. Raw readings, aggregates, gaming sessions and observed AI events have different [retention rules](ARCHITECTURE.md#history-store). The recorder stores selected metadata including model and provider identifiers and token counts. Even compact aliases can identify a user. The database, WAL, backups and exports need the same care as other private user files. Cerith does not add database encryption.
+- Quitting does not delete history. Source-by-source controls, retention settings and in-app erasure are [open release work](ROADMAP.md). A local pipe restricted to the current user does not isolate other processes running as that user. Concurrent Windows sign-in isolation needs testing.
 
 ## Secrets
 

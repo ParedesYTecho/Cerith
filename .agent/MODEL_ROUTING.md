@@ -1,56 +1,27 @@
-# Model routing
+# Choosing a lead, reviewer and tools
 
-Route by capability tier, not by model name. Model names change; the tiers do not.
+Any capable coding agent can lead a task, including strategy. Select by risk and by what can be verified. No task waits for a particular model or vendor. AGENTS.md owns merge policy.
 
-## Roles
-
-| Tier | Role | Use for |
+| Work | Capability | Output |
 | --- | --- | --- |
-| **Light** | helper | Searching and reading code, extracting context, summarising docs or logs, inventories, mechanical edits with an exact spec. |
-| **Standard** | **day-to-day lead** | Runs the roadmap autonomously: implementation, tests, debugging, CI, reviews of ordinary PRs, merging, documentation, keeping `STATE.md` and `TASKS.md` accurate. |
-| **Strong** | escalation | A task that turned out hard, a design with lasting consequences inside a milestone, concurrency/IPC/persistence/security reasoning, the independent review of a high-risk change. Escalate early: use it when it will take fewer attempts, not after repeated failures. |
-| **Strategic** | planner, scarce | Milestone organisation, cross-cutting architecture, resequencing the roadmap, reviewing the project's foundations. Not for implementation. |
+| Inventory, focused search, extraction | Low-cost reader or CLI | Exact path, condition, source and uncertainty |
+| Implementation and CI | Coding lead with repository access | Smallest tested change and a reviewed diff |
+| Stateful provider, identity, persistence, IPC or concurrency | Lead plus independent read-only reviewer | Reproducible failure or explicit pass on the final risky change |
+| Roadmap or architecture | Lead able to compare trade-offs against product evidence | One decision, alternatives, constraints and conditions for revisiting it |
 
-Choose the tier from the difficulty and risk of the task. Duration and token volume are not reasons to escalate.
+## Budget and handoff
 
-## Current mapping
+- Reuse context for related fixes. Start with state, open work, branch and CI. Read only the relevant contracts, code and tests. Use changed lines and failing test names before full logs.
+- Delegate a question when a second context adds independence or saves more reading than the brief costs. Name the files, evidence expected and stopping point. Keep one writer for shared registration, migrations and docs. Reviewers never edit. Recheck the conclusion locally.
+- If a model or quota runs out, keep the same acceptance criteria. Resume on a capable available agent. If independent review is unavailable, continue an unrelated task while waiting for review. Avoid retry loops on a known quota deadline.
+- One active handoff belongs in the open task. Include branch, last pushed commit or local-only status, checks still outstanding and next action. Recheck remote head and CI before acting. Delete the note once integrated. Keep transient logs, images with private data and agent configuration outside tracked files.
 
-Update this table when the available models change. Nothing else in the repository depends on it.
+## Optional tooling
 
-| Tier | Claude Code | Other harnesses |
-| --- | --- | --- |
-| Light | Haiku | smallest capable model |
-| Standard | Sonnet 5.5 | default coding model |
-| Strong | Opus 5.5 | strongest reasoning model |
-| Strategic | Fable 5.2 | none; leave strategic items pending |
+Git, gh and a Windows .NET SDK environment are the shared path. CLAUDE.md includes AGENTS.md. Keep prompts, hooks and MCP setup portable by leaving them optional. Never export credential files to a tool for context.
 
-## Strategic work is reserved
-
-Strategic items are marked **Strategic** in `TASKS.md`. If the strategic model has no quota, leave those items pending with their state recorded and carry on with independent work. Do not switch models silently to finish them. Everything else must work with a Standard-tier lead; if a task is too big for it, split the task or escalate that one piece to Strong.
-
-## Subagents
-
-Subagents exist to reduce total cost and protect the lead's context, never just to go faster.
-
-- Delegate when a cheaper tier can do the work and the result comes back small (a search, a summary, a bounded edit).
-- Do not delegate when explaining the task costs more than doing it, or when you already hold the context.
-- Do not parallelise by default. Sequential work that reuses context is often cheaper.
-- A delegated brief names the files, the exact question or change, and what done looks like. Ask for a short answer.
-- One writer per task. Reviewers and researchers are read-only.
-- Verify a subagent's result before relying on it: read the diff and run it.
-- Run reviewers and other subagents whose result you need next in the foreground, or keep working on something else and collect the result before ending the turn.
-
-## Sessions
-
-- Keep a session while its context is still useful and cheap. Start a new one when the context has grown large or a block of work has merged.
-- The checkpoint is the repository: `STATE.md`, `TASKS.md`, `DECISIONS.md` and the merged PRs. Keep them current as work merges.
-- Write a specific handoff note only when work or context could be lost: before quota runs out, when changing agent mid-task, or when interrupting unfinished work. Put it in the task's entry in `TASKS.md` (branch name, what is done, what is next) and push the branch. No routine handoffs.
-- Never redo merged work.
-
-## Harness
-
-Nothing beyond `git`, `gh` and the .NET SDK is required. No hook, skill, plugin or MCP server is needed to work on Cerith, and none is configured by the repository.
-
-- Worth having: a code-review skill for the independent review of high-risk PRs.
-- Not useful here, and they cost context on every session: web/frontend, database, deployment, finance and office plugins; process frameworks that add planning or brainstorming ceremony; a code graph (the codebase is small).
-- Output-compression modes are fine for chat; commits, PRs and docs are always written normally.
+- Prefer filtered dotnet test runs while reproducing, then run the full Release suite. The [.NET test review reference](https://github.com/dotnet/skills/blob/11b7f5ffa8d773555ec100c3a615a33aed62af3c/plugins/dotnet-test/skills/test-review/references/assertion-quality.md) helps assess assertions. A useful regression fails for the observed reason on the old code.
+- For WinUI, run the actual published app. Windows UI Automation works with the native tree. Consider [FlaUI UIA3](https://github.com/FlaUI/FlaUI/blob/fd7cc64ab01908a0ae4cc7d05e704caa34f98d16/src/FlaUI.UIA3/UIA3Automation.cs#L124) only for repeated component journeys. [WinUI guidance](https://github.com/openai/skills/blob/49f948faa9258a0c61caceaf225e179651397431/skills/.curated/winui-app/SKILL.md) is optional. No web testing harness for native surfaces.
+- Process CPU and memory are available in PowerShell. Use [dotnet-counters](https://github.com/dotnet/diagnostics/blob/244a3795d0cd23a69b161a09644218a4dd521b05/src/Tools/dotnet-counters/Program.cs) for attributed managed-runtime questions. Capture locally, publish only aggregates.
+- [Gitleaks](https://github.com/gitleaks/gitleaks/blob/5f6ec56cfa6f8c67648d863582c7ae2f206d5c1c/cmd/git.go#L17) supports staged scanning with `gitleaks git --staged --redact --no-banner`. A local hook via [pre-commit](https://github.com/pre-commit/pre-commit/blob/60fc0f46df50e81255d3db66477bcea4222f5155/pre_commit/commands/run.py) is skippable. A passing scan does not verify screenshots, licensing or privacy. No global hook changes.
+- Use gh for GitHub. If a reader lacks CLI access and the owner provides [GitHub MCP](https://github.com/github/github-mcp-server/blob/4a307cb0dcac677c66d1df04b346a3745bcceefb/pkg/github/tools.go#L19), limit it to the relevant read tools. Loading overlapping integrations into every session consumes context without improving repository evidence.

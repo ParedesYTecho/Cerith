@@ -1,8 +1,7 @@
 <div align="center">
   <img src="docs/assets/cerith-hero.webp" alt="Cerith orbital symbol and wordmark above a luminous, midnight-blue mountain landscape" width="100%" />
   <h1>Cerith</h1>
-  <p><strong>Any metric. Any design. Anywhere on your desktop.</strong></p>
-  <p>Native Windows telemetry for the things you care about — your hardware, your games, and your AI tools.</p>
+  <p>Live Windows hardware, game and AI telemetry with local history.</p>
   <p>
     <a href="https://github.com/ParedesYTecho/Cerith/actions/workflows/build.yml"><img src="https://github.com/ParedesYTecho/Cerith/actions/workflows/build.yml/badge.svg" alt="Build and Test status" /></a>
     <a href="https://github.com/ParedesYTecho/Cerith/actions/workflows/quality.yml"><img src="https://github.com/ParedesYTecho/Cerith/actions/workflows/quality.yml/badge.svg" alt="Repository Quality status" /></a>
@@ -20,25 +19,19 @@
 
 ## What is Cerith?
 
-Cerith is an **openly developed, Windows-first telemetry platform**. It brings hardware performance, gaming data and AI usage into one native system, so the same metric can appear as a readout, a graph, a compact desktop widget or — when implemented — another surface you choose.
+Cerith is a native Windows widget and history viewer. Check a current reading, open **History** and inspect the last 15 minutes through 30 days. The trace leaves missing intervals empty. The history view shows recorded numeric values, sample counts, extrema, sample-weighted averages and recent gaming sessions.
 
-The philosophy is simple: **powerful under the hood, calm on the desktop**. You should be able to start with a useful default, then control the information, appearance and placement without surrendering accuracy or performance.
+![CPU history in the native Windows app](docs/assets/history-dark.png)
 
-| Hardware | Gaming | AI observability |
-| :--- | :--- | :--- |
-| CPU, GPU, memory, storage and network measurements from verified local sources. | FPS, frame time and performance telemetry with explicit measurement semantics. | Subscription allowances, reset windows and local tool activity, clearly separated from token costs and billing. |
-| **Foundation delivered in M1.** | **PresentMon pipeline delivered in M2.** | **Initial quota and activity vertical slices delivered in M3.** |
+| Domain | Available in the developer build | Limits |
+| --- | --- | --- |
+| Hardware | CPU, GPU, memory, storage and network metrics | Device and driver coverage varies. Some sensors cannot be read without elevated rights. |
+| Gaming | Displayed FPS, frame time, rolling low statistic and session label | Requires compatible PresentMon. Full-screen detection is heuristic. Windowed games need an explicit target. |
+| AI | Provider-specific allowances and reset windows, latest eligible OpenCode activity | Coverage depends on source version, local sign-in and routing. Polling may miss events. Usage counters cannot establish a bill. |
 
-The wider catalog is evolving. **Not every planned metric or surface is implemented today.**
+The widget supports readouts, bars, rings, short traces and compact mode. [Light](docs/assets/overview-light.png) and [dark](docs/assets/overview-dark.png) captures show live CPU and RAM at minimum size. The [visual guide](docs/UI_UX.md) distinguishes implemented surfaces from planned features.
 
-## What makes it different
-
-- **One metric, many presentations.** Components bind to stable `MetricId` contracts, not provider-specific widgets.
-- **Native and local-first.** C#, .NET 10, WinUI 3 and Windows APIs; no Electron or browser engine in the always-on monitoring path.
-- **Honest data.** Measured, estimated, stale, unavailable and error states are distinct. Unknown never silently becomes zero.
-- **Built for customization.** Components and saved composition come before a future drag-and-drop visual editor.
-- **Performance with evidence.** CPU, memory, DPI, keyboard access and lifecycle behavior are measured, not assumed.
-- **Privacy is part of the architecture.** Local processing and IPC do not imply offline-only acquisition: some quota sources require authenticated HTTPS requests to their providers. Cerith does not operate a cloud telemetry backend, and a usage counter is not permission to collect prompts, source code or credentials.
+**Before running**, review [acquisition and privacy](docs/SECURITY_PRIVACY.md) and [provider requirements](docs/PROVIDERS_AI_QUOTAS.md). Some providers use existing local sessions for authenticated requests. Cerith has no cloud backend. Local history can include game labels and AI metadata. Keep it private.
 
 ## Architecture
 
@@ -49,31 +42,18 @@ The wider catalog is evolving. **Not every planned metric or surface is implemen
            Providers / acquisition
                       ▼
            MetricSnapshot + MetricBus
-                      ▼
-               Named-pipe IPC
-                      ▼
-             MetricId bindings
-                      ▼
-      Native components and surfaces
+                      ├────────► Local SQLite history
+                      ▼                   │
+               Named-pipe IPC             │
+                      ▼                   ▼
+              Live WinUI widget     History window
 ```
 
 A widget never needs to know whether a metric came from a GPU sensor, PresentMon or an AI quota source. [Architecture](docs/ARCHITECTURE.md) · [Metric semantics](docs/METRICS.md) · [AI telemetry](docs/AI_TELEMETRY.md).
 
-## Design, with purpose
-
-Cerith's visual direction pairs an **orbital mark and editorial typography** with midnight tones, warm highlights and restrained motion. It is a brand exploration based on original project artwork, not a screenshot of a running application.
-
-The product experience is intended to be **dense but calm**: readable hierarchy, purposeful motion, adaptable density, accessible states and layout that responds to actual window size and DPI. Its eventual Home view, editor and historical dashboards are specified in the roadmap; none is represented here by a fictional screenshot.
-
-[Visual principles and interaction rules →](docs/UI_UX.md) · [Product vision →](docs/PRODUCT_SPEC.md)
-
 ## Development roadmap
 
-**Under active development — no public installer or stable release yet.**
-
-The repository has foundational hardware, gaming and AI telemetry implementations, with work continuing on native widget components and compact surfaces. Later phases introduce a visual editor, contextual rules, and retained history/analytics.
-
-The **canonical milestone statuses and exit criteria live in [ROADMAP.md](docs/ROADMAP.md)**. Please consult that document and the [open pull requests](https://github.com/ParedesYTecho/Cerith/pulls) rather than treating a README summary or a draft PR as proof that a feature has shipped.
+The repository is public. There is no stable installer yet. Priorities include reliable unattended recording, session analysis, better source coverage, accessibility and a tested installation path. See the [milestones and release criteria](docs/ROADMAP.md).
 
 ## Build from source
 
@@ -87,15 +67,17 @@ dotnet restore Cerith.sln
 dotnet build Cerith.sln --configuration Release --no-restore
 ```
 
-Run the repository's three test projects:
+Run all tests and create a local, framework-dependent x64 build. Use the .NET 10 runtime and Windows App Runtime compatible with the [WinUI project](src/Cerith.WidgetHost/Cerith.WidgetHost.csproj).
 
 ```powershell
-dotnet test tests/Cerith.Core.Tests/Cerith.Core.Tests.csproj --configuration Release --no-build
-dotnet test tests/Cerith.Telemetry.Tests/Cerith.Telemetry.Tests.csproj --configuration Release --no-build
-dotnet test tests/Cerith.Integration.Tests/Cerith.Integration.Tests.csproj --configuration Release --no-build
+dotnet test Cerith.sln -c Release --no-build
+./publish.ps1
+./publish/Cerith.WidgetHost.exe
 ```
 
-This is a **developer build**, not an installation or feature-completeness guarantee. Native runtime/DPI checks still require suitable Windows hardware and are tracked separately.
+The app starts TelemetryService. Start with Windows is optional. Configure the widget with exact [metric IDs](docs/METRICS.md). Open History from the widget or tray.
+
+The writer upgrades `%LOCALAPPDATA%\Cerith\history.db` to schema v4. For rollback, stop both processes and back up the database and sidecars before launching. Older builds cannot read the upgraded database. Raw samples are retained for 12 hours, minute aggregates for 90 days and hourly aggregates for 730 days. See [storage and recovery](docs/ARCHITECTURE.md).
 
 ## Contributing
 
@@ -107,5 +89,4 @@ Cerith is free software under [GPL-3.0-or-later](LICENSE), with [an additional p
 
 <div align="center">
   <img src="docs/assets/cerith-logo.webp" alt="Cerith orbital logo and typographic lockup, brand exploration" width="300" />
-  <p><sub>Native by design. Honest by default.</sub></p>
 </div>

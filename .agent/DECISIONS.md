@@ -268,3 +268,13 @@ The owner chose open source and GPL-3.0 over Apache-2.0: whoever distributes a m
 `Mono.Posix.NETStandard` (D-019's open question) is no longer shipped (`ExcludeAssets="all"`): it serves LibreHardwareMonitor on Linux only, and the service reports the same hardware sample counts without it.
 
 Consequence for research references: GPL-3.0-or-later projects such as AI Limits, and MIT ones such as TokenTracker, may now be adapted with attribution and notice review, never copied blindly (supersedes the "research-only" licensing note recorded for AI Limits).
+
+## D-036 — Trust and inspectability before further breadth (2026-12-12)
+
+Retain the D-033 two-process design. A user-context collector isolates acquisition from UI failures and one WinUI host avoids another framework working set. Retain the bounded bus and local SQLite tiers. A single process or a third UI process would require a measured improvement that also preserves unattended recording and account boundaries.
+
+M5/M6 stay open for physical evidence. Allow independent M7 investigations and M8 qualification while that evidence accumulates. Prioritise recording loss visibility, cross-session ownership, provenance, source permission and truthful missing states. Adopt native design and accessibility checks throughout. Prototype installation early. Gate distribution on the checklist in M12. The roadmap supersedes earlier task ordering and model reservations. Select the lead by capability and independent reviewer by risk.
+
+The implementation comparisons in [REFERENCE_PROJECTS](../docs/REFERENCE_PROJECTS.md#implementation-review-for-the-public-build) inform acquisition tests. Keep gaming selection as a heuristic under D-034. Require current repeated frame evidence before committing a session. Treat quota slots, credits and activity as different measurements. Schema v4 extends D-030 to retain decimal credits for analysis. Exact raw values and approximate aggregates have distinct purposes.
+
+Revisit these choices if a day-long trace shows unacceptable overhead, first-use tests fail to surface useful data, or a supported upstream API materially improves measurement fidelity. D-035 and repository protections remain in force.

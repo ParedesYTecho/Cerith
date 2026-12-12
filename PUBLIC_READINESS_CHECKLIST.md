@@ -1,55 +1,18 @@
-# Public Readiness Checklist
+# Release checklist
 
-Run before changing the repository from private to public.
+Cerith has public source. Apply this checklist to a specific binary candidate before distributing it. Record the revision, environment, evidence and unresolved exceptions in its release PR. A merged feature PR alone cannot satisfy the release gates.
 
-## History
+## User experience and data
 
-- [ ] scan full Git history for secrets
-- [ ] scan full Git history for personal identifiers
-- [ ] scan for private screenshots/logs/payloads
-- [ ] scan for machine-specific private paths
-- [ ] verify no hidden legacy artifacts
+- [ ] Verify first use on a clean standard-user Windows profile, including absent Windows App Runtime, .NET and PresentMon. Identify supported Windows versions, architectures, GPU and driver limits.
+- [ ] Explain acquisition, external requests, recording, retention, session labels and optional startup before activating sensitive sources. Verify per-source control, pause, deletion, export preview and recovery.
+- [ ] Exercise unavailable inputs, denied access, corrupt layouts, offline accounts, credential rotation and provider failures. No credential, transcript, private account detail or raw payload in logs, diagnostics or screenshots.
+- [ ] Pass the [QA matrix](docs/TESTING_QA.md), including real gaming, accessibility and display transitions. Record the [performance protocol](docs/PERFORMANCE.md) and resolve or explicitly scope out budget misses.
 
-## Code
+## Supply chain and recovery
 
-- [ ] build from clean clone
-- [ ] tests pass
-- [ ] no hard-coded credentials/endpoints that should be private
-- [ ] no fake/mocked telemetry presented as real
-- [ ] no private provider fixtures
-- [ ] no unexplained generated code
-
-## Quality
-
-- [ ] run zero-AI-slop review
-- [ ] every tracked file is intentionally public
-- [ ] every dependency has known purpose/license
-- [ ] no duplicate/filler docs
-- [ ] README describes reality, not aspirations as shipped features
-
-## Licensing
-
-- [x] final application license chosen
-- [ ] plugin SDK license chosen
-- [ ] dependency licenses compatible
-- [ ] third-party notices present
-- [ ] external code provenance documented
-- [ ] brand/logo policy defined
-
-## GitHub security
-
-- [ ] secret scanning
-- [ ] push protection
-- [ ] Dependabot alerts
-- [ ] dependency review if available
-- [ ] CodeQL/code scanning
-- [ ] branch/ruleset protections
-- [ ] private vulnerability reporting
-- [ ] release permissions minimal
-
-## Identity
-
-- [ ] final project name cleared sufficiently for intended launch
-- [ ] official logo/assets original or licensed
-- [ ] no Tolkien/other franchise assets copied
-- [ ] project-specific security contact ready
+- [ ] Rebuild from a clean checkout. Release build clean, tests pass, independent reviews complete, CI green at the release head. Confirm Protect Main rules remain in force.
+- [ ] Inspect tracked assets, history and release contents. Run redacted secret and dependency vulnerability scans. Check private reporting and response contacts. Confirm repository alert, secret scanning and push protection choices with the owner.
+- [ ] Reconcile the published folder against [third-party notices](THIRD-PARTY-NOTICES.md), full license texts, copyright lines, source obligations, file exceptions and [Windows linking permission](LICENSE-EXCEPTION.md). Clear the name and artwork.
+- [ ] Test installation, startup, upgrade, power loss during migration, rollback and uninstall with retained and removed data. Verify recovery from a backup before downgrading an incompatible schema.
+- [ ] Document artifact provenance, checksums, signing, update verification, revocation and support channels. Verify release permissions. Obtain explicit owner authorization before signing or publishing.

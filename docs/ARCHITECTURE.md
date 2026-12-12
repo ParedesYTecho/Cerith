@@ -26,29 +26,11 @@ Owns fundamental contracts:
 - `MetricRegistry`;
 - `MetricBus`.
 
-Core must not depend on:
-
-- WinUI;
-- concrete providers;
-- LibreHardwareMonitor;
-- PresentMon;
-- Claude/Codex/Antigravity;
-- SQLite implementation.
+Contracts stay independent of WinUI and concrete providers. The separate `Cerith.Core.History` namespace in the same assembly owns the SQLite binding used by the writer and read-only clients. Keep the storage implementation out of metric types.
 
 ## Cerith.TelemetryService
 
-Acquires and normalizes measurements.
-
-M0 only requires a deterministic `SyntheticProvider`.
-
-Future provider groups:
-
-```text
-Hardware
-Gaming
-AI
-System
-```
+The service owns hardware acquisition, PresentMon, AI quota and activity readers, IPC and the history writer. Runtime entry is `Program.RunAsync`. AI provider loops and recording run independently. The initial hardware provider and game target are created before serving clients. A fatal initialization error there can still terminate the process.
 
 ## AI telemetry acquisition
 
@@ -75,20 +57,7 @@ Provider implementation should be physically isolatable enough that bounded work
 
 ## Cerith.WidgetHost
 
-Lightweight always-on runtime.
-
-Future responsibilities:
-
-- desktop widgets;
-- compact floating monitoring surfaces;
-- taskbar widgets/panels;
-- tray indicators;
-- overlays;
-- expanded/detail inspection surfaces.
-
-All surfaces consume normalized MetricId state. Compact views may choose density/headline presentation policy, but provider acquisition/auth logic never belongs in WidgetHost.
-
-It should not host the heavy visual editor.
+The WinUI host owns the live overview, configurable details, compact mode, tray and History. The editor for metric rows belongs here. The proposed overlay, Home and rule UI should reuse the same bindings and process unless measurements warrant a different choice. Provider authentication stays outside the UI.
 
 ## Processes (D-033)
 
@@ -97,9 +66,9 @@ Cerith.TelemetryService.exe   headless, user context: providers, MetricBus, Name
 Cerith.WidgetHost.exe         the UI app: tray, widget, dashboard and settings windows; starts the service
 ```
 
-Two processes, not three. The service stays separate so recording continues when no window is open and a UI failure cannot stop it. Every UI surface lives in one WinUI process because each WinUI process pays a framework floor of roughly 110 MB of working set (`docs/PERFORMANCE.md`); a second UI process would double it for no user benefit. The UI process may be renamed `Cerith.exe` when packaging needs it.
+Recording can continue while the UI is hidden or after a UI crash. WinUI surfaces share one host to avoid paying the [measured framework cost](PERFORMANCE.md) twice.
 
-Both processes run as the signed-in user, not elevated and not as a Windows service: AI providers read the user's own local sessions, and no kernel driver is installed. Sensors that need elevation report Unavailable. An optional elevated hardware helper is a distribution-time decision.
+Both processes run as the signed-in user. Cerith installs no driver or Windows service. AI providers depend on access to that user's local sessions. Hardware discovery may omit a device when privileges are insufficient. An optional elevated helper would need a separate distribution and privacy decision.
 
 Each process enforces a single instance per user session with a named mutex and a named event (`Cerith.Core.SingleInstance`): signalling the app shows its window, signalling the service stops it cleanly. The UI app starts the service without a window when none is running, restarts it with a doubling delay (up to five minutes) while it keeps exiting early, and stops it on quit; if the app crashes, the service keeps recording and the next launch reuses it. Start with Windows is a per-user Run entry the user turns on from the tray; while it is on, quitting the app leaves the service running. `publish.ps1` puts both executables in one folder (framework-dependent: the .NET and Windows App SDK runtimes must be installed).
 
@@ -155,21 +124,11 @@ Configuration validates and prepares an immutable draft off-tree, commits storag
 
 Native binding ownership and transaction behavior follow the [SQLite binding contract](https://www.sqlite.org/c3ref/bind_blob.html) and [transaction contract](https://www.sqlite.org/lang_transaction.html); [Microsoft SQLite guidance](https://learn.microsoft.com/en-us/windows/apps/develop/data-access/sqlite-data-access) provides the managed alternative if a future justified change needs it.
 
-This design received independent GPT-6.1 Sol Medium architecture approval. Implementation, native write safety, save/close concurrency, runtime, performance and integration require their own evidence; this decision is not a milestone exit.
-
-The renewed independent GPT-6 Sol Web audit retains SQLite for this bounded M4 configuration. The versioned JSON value, rather than its database table, defines the composition. Native SQLite adds interop maintenance compared with a JSON file plus atomic replacement, but supplies checked transactions and conflict detection in the same write lock using the already installed system library. An equivalent JSON implementation would still need publication, file-identity, cancellation and concurrent-writer protection. This tradeoff does not reserve editor identities, positions, migrations or historical telemetry for M4. A valid stored composition that fails UI application remains classified as valid storage and receives an application-failure warning.
+The versioned JSON value defines the composition. Native SQLite adds interop maintenance compared with a JSON file plus atomic replacement, but supplies checked transactions and conflict detection in the same write lock using the already installed system library. An equivalent JSON implementation would still need publication, file-identity, cancellation and concurrent-writer protection. This tradeoff does not reserve editor identities, positions, migrations or historical telemetry for M4. A valid stored composition that fails UI application remains classified as valid storage and receives an application-failure warning.
 
 ## Storage
 
-SQLite is the default future local persistence layer for:
-
-- history;
-- layouts;
-- profiles;
-- rules;
-- non-secret settings.
-
-Secrets use Windows credential facilities.
+SQLite stores the active composition and recorded telemetry separately. Window placement uses `window.json`. Future profiles and rules need their own version and recovery policy. Keep credentials outside these stores.
 
 ### History store
 
@@ -180,6 +139,8 @@ History v4 preserves raw decimal values as invariant text. The numeric column pr
 A Fresh row owns its metric and millisecond. A replay is accepted without changing session statistics. A late Fresh numeric row extends completed minute and hour aggregates in the same transaction, including after clock rollback. If the underlying counts show that detail has expired, a new late row for that bucket is rejected because replay can no longer be ruled out. Maintenance never rewinds and rebuilds an aggregate from a pruned suffix. Existing aggregates cannot recover detail lost in previous builds.
 
 Series read one SQLite snapshot. They prefer raw observations up to two hours, minutes through three days and hours thereafter. When detail has expired they select a coarser retained tier. Only complete buckets inside the half-open interval contribute directly. Partial edges use finer data where retained. Counts weight the mean by observations, and raw state interruptions mark line breaks.
+
+The live recorder loss counters bypass the recording queue to prevent feedback. See [recorder diagnostics](METRICS.md#recorder-diagnostics). An unreadable history directory or invalid catalog can disable recording while live telemetry continues. Successful polling alone cannot confirm a successful disk write.
 
 ## Dependency direction
 
