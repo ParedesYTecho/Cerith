@@ -133,31 +133,9 @@ NvidiaTemperatureGauge
 
 ## IPC
 
-Requirements:
+TelemetryService serves bounded Named Pipe v1 frames on a local-only, current-user pipe (D-016). One subscription per connection names one exact MetricId. Subscription starts before acceptance. The client receives future publications only. A descriptor registered by acceptance accompanies the acknowledgement. If registered later, it accompanies the first subsequent snapshot, including valueless states. Missing metadata does not delay a subscription.
 
-- local-only by default;
-- versioned;
-- bounded;
-- cancellable;
-- reconnectable;
-- no raw secrets;
-- low overhead.
-
-The first M0 implementation uses Windows Named Pipes (D-016): TelemetryService serves bounded, versioned snapshots and WidgetHost subscribes through a local-only client. This does not define the future public plugin protocol.
-
-For the M0 exit demo (D-018), TelemetryService runs the SyntheticProvider and pipe server in one console process. A minimal unpackaged WinUI 3 WidgetHost window reads that pipe through NamedPipeMetricClient and displays `synthetic.counter`. Start the two processes manually in that order. This window is not the widget engine.
-
-For CER-M1-001, TelemetryService instead reads CPU total usage from LibreHardwareMonitor once per second and publishes `cpu.total.usage` through the same bus and pipe. WidgetHost subscribes by MetricId and displays the percentage. SyntheticProvider remains available to foundation tests; this slice does not add other hardware metrics.
-
-CER-M1-002 extends that slice with one LHM `Computer` for CPU and discovered GPUs, plus one direct Windows physical-memory read per tick. The provider publishes independent snapshots for CPU, RAM and GPU metrics through the existing bus. The pipe server accepts concurrent sessions, each subscribed to one exact MetricId under protocol v1. WidgetHost opens one connection per displayed metric; it remains a small demo window, not a widget engine.
-
-CER-M1-003 enables Storage and Network on that same `Computer`, captures their discovered devices at startup and publishes the selected normalized metrics in `docs/METRICS.md`. LHM can change those groups at runtime: removed captured devices become unavailable; additions require a service restart before Cerith assigns an index. WidgetHost displays a compact `storage.0`/`network.0` sample alongside the existing metrics; all discovered devices still publish on the bus. This is not a device catalog or a general hotplug system. Hardware/provider health diagnostics remain outside this task and M1 remains incomplete.
-
-CER-M1-004 reports startup discovery counts and per-sample Fresh/Stale/Unavailable/Error totals with sanitized error-code counts in TelemetryService. Counts describe observed publication outcomes, not an independent health verdict. Each `MetricSnapshot` remains the authority for its metric. At that milestone, WidgetHost marked subscriptions unavailable after a receive timeout or disconnect, then retried. Zero discovered devices have an unknown cause; LibreHardwareMonitor internal failures and sensor truth cannot be independently detected here. No diagnostics protocol, metric IDs, logging framework or ControlCenter UI is added.
-
-CER-M2-001 adds a second concrete acquisition lifecycle in TelemetryService. It tracks only the explicit `--pid` target through the official PresentMon Service/API, normalizes displayed FPS and frame time to the existing `MetricSnapshot` contract, and publishes on the existing MetricBus and Named Pipe v1. WidgetHost remains MetricId-only. A narrow native capture boundary owns PresentMon session/query handles and supports deterministic provider tests; PresentMon types and binaries do not enter Core. Service/API absence does not stop hardware acquisition. The pinned API, loader provenance and state rules are recorded in D-020 and `docs/METRICS.md`.
-
-CER-M4-005 keeps `MetricRegistry` as the single semantic source and extends v1 subscription frames with optional descriptor metadata. `accepted` includes a descriptor already registered; a descriptor registered later accompanies the first later snapshot, including valueless states. Missing metadata does not reject or delay an exact bus subscription. Metadata is sent once per pipe, and WidgetHost uses the MetricId as a truthful label fallback while waiting. After acceptance, stream silence alone does not mean the service disconnected: WidgetHost waits for a snapshot or pipe closure, leaving metric state transitions to the provider. The three exact-MetricId pipes and CER-M4-004 availability-attempt coordination remain independent.
+A peer has five seconds to subscribe and receive acceptance. A snapshot write has a two-second deadline. A stalled write cancels that connection and its bus subscription together so a full subscriber queue cannot hold publishers indefinitely. A blocked client can still delay a publisher until that deadline. The server applies no timer while waiting for the next sample. Silence between observations carries no state transition. On disconnect the widget marks the connection unavailable and reconnects. Providers own metric state.
 
 ## WidgetHost local composition (CER-M4-006)
 

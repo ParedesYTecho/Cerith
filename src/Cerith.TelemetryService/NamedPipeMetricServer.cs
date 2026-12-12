@@ -16,6 +16,8 @@ namespace Cerith.TelemetryService;
 
 public sealed class NamedPipeMetricServer(string pipeName, MetricBus bus, MetricRegistry registry)
 {
+    private static readonly TimeSpan HandshakeTimeout = TimeSpan.FromSeconds(5);
+    private static readonly TimeSpan FrameTimeout = TimeSpan.FromSeconds(2);
     private const uint PipeAccessDuplex = 0x00000003;
     private const uint FileFlagOverlapped = 0x40000000;
     private const uint PipeRejectRemoteClients = 0x00000008;
@@ -65,18 +67,19 @@ public sealed class NamedPipeMetricServer(string pipeName, MetricBus bus, Metric
     {
         using (pipe)
         {
-            try { await ServeAsync(pipe, cancellationToken).ConfigureAwait(false); }
-            catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested) { }
+            using var session = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+            session.CancelAfter(HandshakeTimeout);
+            try { await ServeAsync(pipe, session).ConfigureAwait(false); }
+            catch (OperationCanceledException) when (session.IsCancellationRequested) { return; }
             catch (IOException) { }
             catch (InvalidDataException) { }
             catch (Exception) { Console.Error.WriteLine("Metric IPC session failed."); }
         }
     }
 
-    private async Task ServeAsync(NamedPipeServerStream pipe, CancellationToken cancellationToken)
+    private async Task ServeAsync(NamedPipeServerStream pipe, CancellationTokenSource session)
     {
-        var id = await MetricIpcProtocol.ReadSubscribeAsync(pipe, cancellationToken).ConfigureAwait(false);
-        using var session = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        var id = await MetricIpcProtocol.ReadSubscribeAsync(pipe, session.Token).ConfigureAwait(false);
         await using var subscription = _bus.Subscribe(id, session.Token).GetAsyncEnumerator(session.Token);
         // MoveNextAsync enters MetricBus.Subscribe and installs its subscription before accepted.
         var next = subscription.MoveNextAsync().AsTask();
@@ -85,6 +88,7 @@ public sealed class NamedPipeMetricServer(string pipeName, MetricBus bus, Metric
         try
         {
             await MetricIpcProtocol.WriteAcceptedAsync(pipe, descriptor, session.Token).ConfigureAwait(false);
+            session.CancelAfter(Timeout.InfiniteTimeSpan);
             while (true)
             {
                 if (await Task.WhenAny(next, disconnected).ConfigureAwait(false) == disconnected) break;
@@ -95,8 +99,12 @@ public sealed class NamedPipeMetricServer(string pipeName, MetricBus bus, Metric
                     _registry.TryGet(id, out lateDescriptor);
                     descriptor = lateDescriptor;
                 }
+                // Cancel the subscription as well as a stalled write to release waiting publishers.
+                // Quiet metrics have no deadline while the server waits for their next sample.
+                session.CancelAfter(FrameTimeout);
                 await MetricIpcProtocol.WriteSnapshotAsync(pipe, subscription.Current,
                     lateDescriptor, session.Token).ConfigureAwait(false);
+                session.CancelAfter(Timeout.InfiniteTimeSpan);
                 next = subscription.MoveNextAsync().AsTask();
             }
         }
