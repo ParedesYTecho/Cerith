@@ -19,6 +19,7 @@ internal readonly record struct GameTarget(int? ProcessId, bool Probation);
 internal sealed class GameTargetSelector
 {
     private static readonly TimeSpan Dwell = TimeSpan.FromSeconds(2);
+    private static readonly TimeSpan MaximumGap = TimeSpan.FromSeconds(2);
     private static readonly TimeSpan Proof = TimeSpan.FromSeconds(3);
     private static readonly TimeSpan ProbationTimeout = TimeSpan.FromSeconds(15);
     private static readonly TimeSpan Cooldown = TimeSpan.FromSeconds(60);
@@ -39,21 +40,13 @@ internal sealed class GameTargetSelector
     private TimeSpan _candidateSince;
     private TimeSpan _probationSince;
     private TimeSpan? _freshSince;
+    private TimeSpan _lastFresh;
 
     /// <param name="targetAlive">False once the current target exited or could not be identified.</param>
-    /// <param name="fresh">Whether the last reading of the current target showed displayed frames.</param>
-    internal GameTarget Next(ForegroundSample? sample, bool targetAlive, bool fresh, TimeSpan now)
+    internal GameTarget Next(ForegroundSample? sample, bool targetAlive, TimeSpan now)
     {
-        if (_target is int target)
-        {
-            if (!targetAlive) Release(target, now);
-            else if (!_proven)
-            {
-                _freshSince = fresh ? _freshSince ?? now : null;
-                if (now - _freshSince >= Proof) _proven = true;
-                else if (now - _probationSince >= ProbationTimeout) Release(target, now);
-            }
-        }
+        if (_target is int target && (!targetAlive || (!_proven && now - _probationSince >= ProbationTimeout)))
+            Release(target, now);
 
         int? candidate = sample is { CoversMonitor: true } seen && seen.ProcessId != _target &&
             !NotGames.Contains(seen.ProcessName) &&
@@ -73,6 +66,22 @@ internal sealed class GameTargetSelector
             _freshSince = null;
         }
 
+        return new GameTarget(_target, _target is not null && !_proven);
+    }
+
+    internal GameTarget Observe(bool fresh, TimeSpan now)
+    {
+        if (_target is int target && !_proven)
+        {
+            if (now - _probationSince >= ProbationTimeout) Release(target, now);
+            else if (!fresh) _freshSince = null;
+            else
+            {
+                if (_freshSince is null || now - _lastFresh > MaximumGap) _freshSince = now;
+                _lastFresh = now;
+                if (now - _freshSince >= Proof) _proven = true;
+            }
+        }
         return new GameTarget(_target, _target is not null && !_proven);
     }
 
