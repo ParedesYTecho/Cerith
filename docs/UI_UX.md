@@ -66,14 +66,7 @@ Layout persistence stores component identities and presentation choices, **not**
 - Brand glyphs may identify Claude, ChatGPT and future services **as labels**; the components still subscribe solely by MetricId. Avoid depending on third-party trademarks or artwork without the appropriate usage rights.
 - Concepts and promotional renders may use illustrative values only when clearly marked; acceptance screenshots must come from a real native build and identified sources.
 
-### Milestone boundary
-
-- **M4** — semantic/native components, binding, persistence and compact surfaces; the current WidgetHost remains a bounded delivery.
-- **M5** — visual Home and widget editing, drag/resize, presets, layers and reversible changes.
-- **M6** — contextual profiles and reactions when their rules actually exist.
-- **M7** — retention, trends, cost/model breakdown and historical dashboard composition.
-
-This direction must not silently expand M4, claim that Home already runs, or bypass the milestone's native, performance and accessibility gates. Native implementation and visual acceptance are future work, not proven by this document.
+See [the roadmap](ROADMAP.md) for the delivery sequence. Home is a design reference. The live widget and History window are the implemented surfaces.
 
 ## Visual editor
 
@@ -327,6 +320,8 @@ This describes what is on `main`. Per-run evidence lives in the PRs that landed 
 
 ![WidgetHost composition details, dark theme, live CPU and RAM](assets/widgethost-dark.png)
 
+[History in dark mode](assets/history-dark.png) · [History in light mode](assets/history-light.png). Both show real CPU samples from the local history store.
+
 ### Identity and tokens
 
 Tokens are theme resources in `App.xaml`; components never hard-code colours.
@@ -335,13 +330,13 @@ Tokens are theme resources in `App.xaml`; components never hard-code colours.
 | --- | --- | --- | --- |
 | `CerithSurfaceBrush` | `#0C0E13` midnight | `#F6F3EC` ivory | window surface |
 | `CerithTextBrush` | `#EFE9DD` | `#14171E` | labels and values |
-| `CerithMutedTextBrush` | `#8E94A0` | `#666B75` | captions, icons, valueless states |
+| `CerithMutedTextBrush` | `#A1A7B3` | `#595F6A` | captions, icons, valueless states |
 | `CerithSeparatorBrush` | `#232833` | `#DDD8CC` | hairlines, empty tracks |
 | `CerithAccentBrush` | `#D9C8A9` champagne | `#7A6238` bronze | live state, fills, brand mark |
 | `CerithStaleBrush` | `#D9A441` | `#9A6B00` | stale state, warnings |
 | `CerithErrorBrush` | `#E0705F` | `#B3402E` | error state |
 
-Typography: the wordmark uses a serif (`CerithBrandFont`: Sitka Display, Georgia); values use Segoe UI Variable Display, semi-light, with tabular numerals so digits do not shift; labels are 13 px and captions 11 px. Text styles are `CerithLabelTextStyle`, `CerithCaptionTextStyle` and `CerithValueTextStyle`.
+Typography: the wordmark uses a serif (`CerithBrandFont`: Sitka Display, Georgia); values use Segoe UI Variable Display, semi-light, with tabular numerals so digits do not shift; base labels are 13 px and captions 11 px, with 14/12 px in the live readout. Text styles are `CerithLabelTextStyle`, `CerithCaptionTextStyle` and `CerithValueTextStyle`.
 
 The window draws its own title bar: crescent-and-star mark, wordmark, then icon buttons (`CerithIconButtonStyle`, Segoe Fluent Icons) with tooltips and accessible names. There is no motion yet.
 
@@ -355,12 +350,13 @@ All components bind by exact `MetricId` and share one subscription per id.
 
 ### Views
 
+- **History** — open from the widget footer or tray. One secondary window reads local history on demand. Pick a recorded Double or Int64 metric and 15 minutes, 1, 6 or 24 hours, 7 or 30 days. Refresh takes a new snapshot. The current subscription supplies a name and unit when available. Other metrics retain their exact id. Values are in source units. Min, max and sample-weighted mean cover retained Fresh readings. The line shows raw observations or bucket means with a min/max band. Hover near a point for its local timestamp and values. Raw state breaks, raw intervals over two seconds and missing aggregate buckets split the line. Sparse sources appear as isolated marks. Up to five overlapping sessions are shown, newest first. An open record does not confirm the game is still running.
 - **Overview** — the distinct configured metrics as readouts. Paging controls appear only when they do not fit.
 - **Composition details** — every configured component in order, scrollable.
 - **Compact** — the first two metrics in a small window with keep-on-top; Expand restores the previous bounds.
 - **Configure metrics** — a dialog to add, remove, reorder and edit components (kind, `MetricId`, number format, range). Save validates and persists before replacing live subscriptions; Cancel changes nothing. Corrupt or unsupported stored layouts are preserved and never overwritten.
 
-- **Tray icon** — left click shows or hides the window; right click offers Show/Hide, Compact/Expand, Start with Windows (a per-user Run entry, off by default) and Quit. Closing the window still exits the app; it stops the service unless Start with Windows is on.
+- **Tray icon** — left click shows or hides the window; right click offers Show/Hide, History, Compact/Expand, Start with Windows (a per-user Run entry, off by default) and Quit. Closing the window still exits the app; it stops the service unless Start with Windows is on.
 - **PresentMon hint** — when the PresentMon service is not installed, composition details start with one line linking to its official download.
 
 The normal window's position and size and the compact flag are saved to `window.json` beside the layout database when the app closes and restored on start if they still fit a connected display. A minimized, maximized or `--secondary-display` session does not overwrite them.

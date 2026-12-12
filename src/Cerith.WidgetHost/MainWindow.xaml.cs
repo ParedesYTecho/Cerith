@@ -35,6 +35,7 @@ public sealed partial class MainWindow : Window
     private CompositionDialog? _dialog;
     private bool _closing;
     private TrayIcon? _tray;
+    private HistoryWindow? _history;
     private double _scale;
     private readonly DisplayArea? _startupDisplay;
     private readonly List<MetricReadout> _overview = [];
@@ -59,10 +60,37 @@ public sealed partial class MainWindow : Window
         Title = "Cerith";
         ExtendsContentIntoTitleBar = true;
         SetTitleBar(TitleDrag);
+        ApplyCaptionTheme(this);
         Install(Prepare(_active));
         Root.Loaded += OnLoaded;
         AppWindow.Closing += OnClosing;
-        _tray = new TrayIcon(this, () => _compact, ToggleCompact);
+        _tray = new TrayIcon(this, () => _compact, ToggleCompact, ShowHistory);
+    }
+
+    internal static void ApplyCaptionTheme(Window window)
+    {
+        if (WidgetThemeArguments.TryParse(Environment.GetCommandLineArgs().Skip(1), out var theme))
+            window.AppWindow.TitleBar.PreferredTheme = theme switch
+            {
+                WidgetThemePreference.Light => TitleBarTheme.Light,
+                WidgetThemePreference.Dark => TitleBarTheme.Dark,
+                _ => TitleBarTheme.UseDefaultAppMode
+            };
+    }
+
+    private void OnHistory(object sender, RoutedEventArgs args) => ShowHistory();
+
+    private void ShowHistory()
+    {
+        if (_closing) return;
+        if (_history is null)
+        {
+            _history = new HistoryWindow(id => _subscriptions.FirstOrDefault(s => s.MetricId == id)?.Descriptor, AppWindow);
+            _history.Closed += (_, _) => _history = null;
+        }
+        if (_history.AppWindow.Presenter is OverlappedPresenter { State: OverlappedPresenterState.Minimized } presenter)
+            presenter.Restore();
+        _history.Activate();
     }
 
     internal void BringForward()
@@ -321,7 +349,7 @@ public sealed partial class MainWindow : Window
         else
             AppWindow.Resize(new SizeInt32(
                 Math.Min((int)Math.Ceiling(420d * _scale), _startupDisplay?.WorkArea.Width ?? int.MaxValue),
-                Math.Min((int)Math.Ceiling(620d * _scale), _startupDisplay?.WorkArea.Height ?? int.MaxValue)));
+                Math.Min((int)Math.Ceiling(464d * _scale), _startupDisplay?.WorkArea.Height ?? int.MaxValue)));
         if (saved?.Compact == true) ToggleCompact();
         StartSupervision();
         _operation = InitializeAsync();
@@ -470,6 +498,7 @@ public sealed partial class MainWindow : Window
         if (Root.XamlRoot is { } xamlRoot)
             xamlRoot.Changed -= OnXamlRootChanged;
         _lifetime.Cancel();
+        _history?.Close();
         _dialog?.Hide();
         try
         {

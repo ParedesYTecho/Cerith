@@ -11,7 +11,7 @@
                 <ResourceDictionary x:Key="Light">
                     <SolidColorBrush x:Key="CerithSurfaceBrush" Color="#F6F3EC" />
                     <SolidColorBrush x:Key="CerithTextBrush" Color="#14171E" />
-                    <SolidColorBrush x:Key="CerithMutedTextBrush" Color="#666B75" />
+                    <SolidColorBrush x:Key="CerithMutedTextBrush" Color="#595F6A" />
                     <SolidColorBrush x:Key="CerithSeparatorBrush" Color="#DDD8CC" />
                     <SolidColorBrush x:Key="CerithAccentBrush" Color="#7A6238" />
                     <SolidColorBrush x:Key="CerithStaleBrush" Color="#9A6B00" />
@@ -20,7 +20,7 @@
                 <ResourceDictionary x:Key="Dark">
                     <SolidColorBrush x:Key="CerithSurfaceBrush" Color="#0C0E13" />
                     <SolidColorBrush x:Key="CerithTextBrush" Color="#EFE9DD" />
-                    <SolidColorBrush x:Key="CerithMutedTextBrush" Color="#8E94A0" />
+                    <SolidColorBrush x:Key="CerithMutedTextBrush" Color="#A1A7B3" />
                     <SolidColorBrush x:Key="CerithSeparatorBrush" Color="#232833" />
                     <SolidColorBrush x:Key="CerithAccentBrush" Color="#D9C8A9" />
                     <SolidColorBrush x:Key="CerithStaleBrush" Color="#D9A441" />

@@ -1,6 +1,6 @@
 # State
 
-Last rewritten: 2026-11-14.
+Last rewritten: 2026-12-11.
 
 ## Where the project is
 
@@ -8,8 +8,8 @@ Last strategic review: 2026-11-27 (D-033).
 
 - Done: M0 foundation, M1 hardware, M2 gaming, M3 AI telemetry and quotas, M4 widget engine (closed with known limits), M5 history implementation (store, gaming sessions, AI events, read API).
 - **M6 — Always-on app: code complete, waiting for the day of real use.** The app now starts, restarts and stops the service itself and both are single-instance. Full-screen games are detected automatically (D-034), not yet confirmed with a real game. M6 makes Cerith start and run by itself and detect games automatically. Its exit includes the day-long measurement that also closes M5.
-- Then M7 dashboard (a window in the UI app; the empty ControlCenter project goes away), M8 telemetry breadth, M9 overlay, M10 rules, M11 visual identity, M12 distribution (`docs/ROADMAP.md`).
-- Architecture: two user-level processes, TelemetryService (headless, records history) and the WinUI app (tray, widget, future dashboard). Not elevated, no Windows service, no driver (`docs/ARCHITECTURE.md`, Processes).
+- M7 started. History opens from the widget and tray with a numeric chart and recent sessions. Then M8 telemetry breadth, M9 overlay, M10 rules, M11 visual identity, M12 distribution (`docs/ROADMAP.md`).
+- Architecture: two user-level processes, TelemetryService (headless, records history) and the WinUI app (tray, widget, History window). Not elevated, no Windows service, no driver (`docs/ARCHITECTURE.md`, Processes).
 - The repository is public. CI runs Build and Test, Repository Quality and CodeQL on every PR. `main` is protected by the Protect Main ruleset (PR only, squash, `build` and `hygiene` required).
 
 The owner's goal is a complete build fit for the general public (`docs/ROADMAP.md`, M12).
@@ -29,7 +29,7 @@ The agent workflow was simplified on 2026-11-14 (D-027) and checked with a clean
 
 ## Direction (owner, 2026-11-14)
 
-Finish Cerith as a complete, reliable, distributable app. Function matters more than looks for now: collect verifiable telemetry, record it locally, query and analyse it. The current visual design is provisional; do not spend effort on redesign. The roadmap was resequenced for this (D-028, revised by D-033): make Cerith run by itself, then the dashboard.
+Finish Cerith as a complete, reliable, distributable app. Function matters more than looks for now: collect verifiable telemetry, record it locally, query and analyse it. The owner now wants a distinct native design verified in the running app alongside functional improvements. The roadmap was resequenced for this (D-028, revised by D-033): make Cerith run by itself, then the dashboard.
 
 Do not disturb the owner's use of the machine: never steal focus, change system settings or close running apps. Launch the widget only with `--secondary-display`. Never turn on start-with-Windows on the owner's machine during testing; only the owner switches it on.
 
@@ -37,4 +37,4 @@ Day-to-day work is led by the Standard tier, autonomously, milestone by mileston
 
 ## Next
 
-M6 code is complete; `CER-M6-004` (a day of real use) waits for the owner and blocks nothing. Next: `CER-M7-001` in `.agent/TASKS.md`.
+M6 code is complete; `CER-M6-004` (a day of real use) waits for the owner and blocks nothing. Next: `CER-M7-002` in `.agent/TASKS.md`.

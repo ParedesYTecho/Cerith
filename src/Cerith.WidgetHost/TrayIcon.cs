@@ -17,13 +17,14 @@ internal sealed class TrayIcon : IDisposable
     private const uint WmLButtonUp = 0x202, WmRButtonUp = 0x205, WmNull = 0;
     private const uint MfString = 0, MfChecked = 0x8, MfSeparator = 0x800;
     private const uint TpmRightButton = 2, TpmReturnCmd = 0x100;
-    private const uint IdToggleVisible = 1, IdToggleCompact = 2, IdQuit = 3, IdStartup = 4;
+    private const uint IdToggleVisible = 1, IdToggleCompact = 2, IdQuit = 3, IdStartup = 4, IdHistory = 5;
     private static readonly IntPtr IdiApplication = 32512;
     private static readonly UIntPtr SubclassId = 1;
 
     private readonly Window _window;
     private readonly Func<bool> _isCompact;
     private readonly Action _toggleCompact;
+    private readonly Action _showHistory;
     private readonly IntPtr _hwnd;
     private readonly IntPtr _icon;
     private readonly bool _ownsIcon;
@@ -31,11 +32,12 @@ internal sealed class TrayIcon : IDisposable
     private readonly SubclassProc _callback;
     private bool _disposed;
 
-    internal TrayIcon(Window window, Func<bool> isCompact, Action toggleCompact)
+    internal TrayIcon(Window window, Func<bool> isCompact, Action toggleCompact, Action showHistory)
     {
         _window = window;
         _isCompact = isCompact;
         _toggleCompact = toggleCompact;
+        _showHistory = showHistory;
         _hwnd = WinRT.Interop.WindowNative.GetWindowHandle(window);
         _ownsIcon = ExtractIconExW(Environment.ProcessPath, 0, IntPtr.Zero, out _icon, 1) > 0 && _icon != IntPtr.Zero;
         if (!_ownsIcon) _icon = LoadIconW(IntPtr.Zero, IdiApplication);
@@ -104,6 +106,7 @@ internal sealed class TrayIcon : IDisposable
         try
         {
             AppendMenuW(menu, MfString, IdToggleVisible, _window.AppWindow.IsVisible ? "Hide" : "Show");
+            AppendMenuW(menu, MfString, IdHistory, "History");
             AppendMenuW(menu, MfString, IdToggleCompact, _isCompact() ? "Expand" : "Compact");
             var startsWithWindows = StartupRegistration.IsEnabled();
             AppendMenuW(menu, startsWithWindows ? MfChecked : MfString, IdStartup, "Start with Windows");
@@ -114,6 +117,7 @@ internal sealed class TrayIcon : IDisposable
             var command = TrackPopupMenuEx(menu, TpmRightButton | TpmReturnCmd, point.X, point.Y, _hwnd, IntPtr.Zero);
             PostMessageW(_hwnd, WmNull, IntPtr.Zero, IntPtr.Zero);
             if (command == IdToggleVisible) ToggleVisible();
+            else if (command == IdHistory) _showHistory();
             else if (command == IdToggleCompact) _toggleCompact();
             else if (command == IdStartup) ToggleStartup(!startsWithWindows);
             else if (command == IdQuit) _window.Close();
