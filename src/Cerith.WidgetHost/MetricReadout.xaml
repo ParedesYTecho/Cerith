@@ -40,7 +40,7 @@
 
             <TextBlock x:Name="LabelText"
                        VerticalAlignment="Center"
-                       Style="{StaticResource CerithLabelTextStyle}" />
+                       Style="{StaticResource CerithLabelTextStyle}" FontSize="14" FontWeight="SemiBold" />
             <TextBlock x:Name="ValueText"
                        Grid.Column="1"
                        MaxWidth="176"
@@ -63,8 +63,8 @@
                          Margin="0,5,0,0"
                          VerticalAlignment="Top"
                          Fill="{ThemeResource CerithAccentBrush}" />
-                <TextBlock x:Name="StateText" Grid.Column="1" Style="{StaticResource CerithCaptionTextStyle}" />
-                <TextBlock x:Name="ConfidenceText" Grid.Column="2" Style="{StaticResource CerithCaptionTextStyle}" />
+                <TextBlock x:Name="StateText" Grid.Column="1" Style="{StaticResource CerithCaptionTextStyle}" FontSize="12" />
+                <TextBlock x:Name="ConfidenceText" Grid.Column="2" Style="{StaticResource CerithCaptionTextStyle}" FontSize="12" />
             </Grid>
         </Grid>
 

@@ -5,48 +5,14 @@ Version: 1.0
 ## High-level design
 
 ```text
-┌─────────────────────────────────────────────┐
-│             Cerith.ControlCenter           │
-│ editor · settings · history · diagnostics  │
-└──────────────────────┬──────────────────────┘
-                       │ IPC
-┌──────────────────────▼──────────────────────┐
-│              Cerith.WidgetHost             │
-│ desktop · taskbar · overlay · dashboard    │
-└──────────────────────┬──────────────────────┘
-                       │ subscriptions
-┌──────────────────────▼──────────────────────┐
-│                Cerith.Core                 │
-│ MetricBus · Registry · Snapshot contracts  │
-│ future rules · expressions · profiles      │
-└──────────────────────┬──────────────────────┘
-                       │
-┌──────────────────────▼──────────────────────┐
-│          Cerith.TelemetryService           │
-│ providers · refresh · cache · backoff      │
-└─────────┬────────────┬────────────┬─────────┘
-          │            │            │
-      Hardware       Gaming         AI
+Hardware · Gaming · AI
+         ↓
+TelemetryService → MetricBus → local Named Pipe → WidgetHost (WinUI, tray and live widget)
+                      ↓                             ↑
+                 HistoryRecorder → history.db → read-only History window
 ```
 
-## Initial solution structure
-
-```text
-Cerith/
-├─ Cerith.sln
-├─ src/
-│  ├─ Cerith.Core/
-│  ├─ Cerith.TelemetryService/
-│  ├─ Cerith.WidgetHost/
-│  └─ Cerith.ControlCenter/
-├─ tests/
-│  ├─ Cerith.Core.Tests/
-│  ├─ Cerith.Telemetry.Tests/
-│  └─ Cerith.Integration.Tests/
-└─ tools/
-```
-
-Do not create additional projects without a concrete requirement.
+Cerith.Core defines contracts and history storage. Both applications depend on Core. WidgetHost has no reference to TelemetryService. Tests cover Core, providers and integration across these boundaries.
 
 ## Cerith.Core
 
@@ -131,7 +97,7 @@ Cerith.TelemetryService.exe   headless, user context: providers, MetricBus, Name
 Cerith.WidgetHost.exe         the UI app: tray, widget, dashboard and settings windows; starts the service
 ```
 
-Two processes, not three. The service stays separate so recording continues when no window is open and a UI failure cannot stop it. Every UI surface lives in one WinUI process because each WinUI process pays a framework floor of roughly 110 MB of working set (`docs/PERFORMANCE.md`); a second UI process would double it for no user benefit. The empty `Cerith.ControlCenter` project is removed when the dashboard work starts. The UI process may be renamed `Cerith.exe` when packaging needs it.
+Two processes, not three. The service stays separate so recording continues when no window is open and a UI failure cannot stop it. Every UI surface lives in one WinUI process because each WinUI process pays a framework floor of roughly 110 MB of working set (`docs/PERFORMANCE.md`); a second UI process would double it for no user benefit. The UI process may be renamed `Cerith.exe` when packaging needs it.
 
 Both processes run as the signed-in user, not elevated and not as a Windows service: AI providers read the user's own local sessions, and no kernel driver is installed. Sensors that need elevation report Unavailable. An optional elevated hardware helper is a distribution-time decision.
 
@@ -203,7 +169,7 @@ The native surface creates one `MetricSubscription` for each distinct exact Metr
 
 ## Bounded configurable composition (CER-M4-013)
 
-M4 configuration uses a basic in-process WidgetHost dialog while ControlCenter has no executable UI. This placement does not establish the future M5 editor. The internal v1 definition is an ordered list of 1–16 Text/Bar/Ring rows, each bound to an exact MetricId and one of the existing numeric formats (`0`, `0.0`, `0.00`, `0.000`). Bar/Ring require explicit finite increasing ranges with finite positive spans; Text has no range. IDs retain case/spelling, have no discovery requirement, and are bounded to 256 UTF-8 bytes without control characters. Payloads are bounded to 64 KiB and limited JSON depth; duplicate/unknown properties, missing fields and unsupported versions are rejected. No descriptor, metric value, provider payload or credential is persisted. Defaults reproduce the existing seven components and remain unsaved until explicit Save and apply.
+Configuration runs in a WidgetHost dialog. The internal v1 definition is an ordered list of 1–16 Text/Bar/Ring rows, each bound to an exact MetricId and one of the existing numeric formats (`0`, `0.0`, `0.00`, `0.000`). Bar/Ring require explicit finite increasing ranges with finite positive spans; Text has no range. IDs retain case/spelling, have no discovery requirement, and are bounded to 256 UTF-8 bytes without control characters. Payloads are bounded to 64 KiB and limited JSON depth; duplicate/unknown properties, missing fields and unsupported versions are rejected. No descriptor, metric value, provider payload or credential is persisted. Defaults reproduce the existing seven components and remain unsaved until explicit Save and apply.
 
 One application-owned SQLite database in the user's local application-data Cerith directory stores one versioned composition value. Narrow system-directory `winsqlite3.dll` interop follows the existing UTF-8/Cdecl ABI pattern without referencing provider code or introducing a dependency. Fixed prepared statements bind payloads with explicit UTF-8 lengths and transient ownership. Operations use short bounded busy handling/cancellation, checked transactions and durable journaling; connections/statements always close. Existing storage must pass bounded ownership/schema/payload validation, including absence of unexpected objects. Empty, corrupt, unsupported or unreadable existing files are preserved with a persistent warning and cannot be overwritten. Only genuinely missing storage may be initialized: create and commit an owned private database in the same directory, close it, then publish it exclusively without replacing the target or orphan sidecars. A failed first save must not publish an empty layout that permanently blocks subsequent saves. Existing saves compare the loaded payload inside the write transaction and reject conflicting instances. No migration, repair or telemetry-history facility is introduced.
 

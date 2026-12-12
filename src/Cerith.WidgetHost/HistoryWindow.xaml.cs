@@ -1,0 +1,237 @@
+#nullable enable
+
+using System;
+using System.Collections.Generic;
+using System.IO;
+using System.Linq;
+using System.Threading.Tasks;
+using Cerith.Core;
+using Cerith.Core.History;
+using Microsoft.UI.Windowing;
+using Microsoft.UI.Xaml;
+using Microsoft.UI.Xaml.Controls;
+using Microsoft.UI.Xaml.Input;
+using Microsoft.UI.Xaml.Media;
+using Windows.Foundation;
+using Windows.Graphics;
+
+namespace Cerith.WidgetHost;
+
+public sealed partial class HistoryWindow : Window
+{
+    private static readonly double[] Hours = [0.25, 1, 6, 24, 168, 720];
+    private readonly Func<MetricId, MetricDescriptor?> _describe;
+    private HistoryChart? _chart;
+    private DateTimeOffset _from;
+    private TimeSpan _duration;
+    private bool _reading;
+    private bool _closed;
+    private string _summary = "";
+
+    internal HistoryWindow(Func<MetricId, MetricDescriptor?> describe, AppWindow owner)
+    {
+        _describe = describe;
+        InitializeComponent();
+        Title = "Cerith — History";
+        ExtendsContentIntoTitleBar = true;
+        SetTitleBar(TitleDrag);
+        MainWindow.ApplyCaptionTheme(this);
+        var work = DisplayArea.GetFromWindowId(owner.Id, DisplayAreaFallback.Primary).WorkArea;
+        AppWindow.Move(new PointInt32(work.X, work.Y));
+        Root.Loaded += (_, _) =>
+        {
+            var scale = Root.XamlRoot.RasterizationScale;
+            var width = Math.Min((int)(920 * scale), work.Width);
+            var height = Math.Min((int)(740 * scale), work.Height);
+            AppWindow.MoveAndResize(new RectInt32(work.X + (work.Width - width) / 2,
+                work.Y + (work.Height - height) / 2, width, height));
+            SetMinimum();
+            Root.XamlRoot.Changed += OnRootChanged;
+            Reload();
+        };
+        Closed += (_, _) =>
+        {
+            _closed = true;
+            if (Root.XamlRoot is { } root) root.Changed -= OnRootChanged;
+        };
+        Metric.SelectionChanged += OnSelection;
+        Span.SelectionChanged += OnSelection;
+    }
+
+    private void OnRootChanged(XamlRoot sender, XamlRootChangedEventArgs args) => SetMinimum();
+
+    private void SetMinimum()
+    {
+        if (AppWindow.Presenter is not OverlappedPresenter presenter) return;
+        var scale = Root.XamlRoot.RasterizationScale;
+        presenter.PreferredMinimumWidth = (int)Math.Ceiling(480 * scale);
+        presenter.PreferredMinimumHeight = (int)Math.Ceiling(430 * scale);
+    }
+
+    private void OnRefresh(object sender, RoutedEventArgs args) => Reload();
+    private void OnSelection(object sender, SelectionChangedEventArgs args)
+    {
+        if (!_reading) DispatcherQueue.TryEnqueue(Reload);
+    }
+
+    private sealed record ReportData(string[] Names, MetricId? Id, HistorySeries? Series, IReadOnlyList<HistorySession> Games);
+
+    private static ReportData Read(string? selected, DateTimeOffset from, DateTimeOffset to)
+    {
+        using var store = HistoryStore.OpenReader(HistoryStore.DefaultPath);
+        var names = store.ReadMetrics(numericOnly: true).Select(m => m.Value).ToArray();
+        var name = selected is not null && names.Contains(selected) ? selected :
+            names.FirstOrDefault(n => n == "cpu.total.usage") ?? names.FirstOrDefault();
+        var id = name is null ? null : new MetricId(name);
+        return new(names, id, id is null ? null : store.ReadSeries(id, from, to), store.ReadSessions(from, to));
+    }
+
+    private async void Reload()
+    {
+        if (_closed || _reading || Span.SelectedIndex < 0) return;
+        _reading = true;
+        Metric.IsEnabled = Span.IsEnabled = Refresh.IsEnabled = false;
+        _chart = null;
+        Trace.Data = Envelope.Data = null;
+        Report.Visibility = Activity.Visibility = Marker.Visibility = Visibility.Collapsed;
+        Message.Text = "Reading history…";
+        Message.Visibility = Visibility.Visible;
+        var selected = Metric.SelectedItem as string;
+        var to = DateTimeOffset.UtcNow;
+        _duration = TimeSpan.FromHours(Hours[Span.SelectedIndex]);
+        _from = to - _duration;
+        try
+        {
+            var data = await Task.Run(() => Read(selected, _from, to));
+            if (_closed) return;
+            Metric.ItemsSource = data.Names;
+            Metric.SelectedItem = data.Id?.Value;
+            Activity.Visibility = Visibility.Visible;
+            Sessions.Text = data.Games.Count == 0 ? "No gaming sessions recorded in this range." :
+                string.Join(Environment.NewLine, data.Games.Take(5).Select(game =>
+                    $"{game.Label}    ·    {game.Start.ToLocalTime():g}   —   {game.End?.ToLocalTime().ToString("g") ?? "Open"}")) +
+                (data.Games.Count > 5 ? $"\nShowing the newest 5 of {data.Games.Count}." : "");
+            if (data.Id is null || data.Series is not { Points.Count: > 0 } series)
+            {
+                Message.Text = data.Id is null ? "No numeric readings recorded yet. Refresh after the service collects samples."
+                    : "No fresh readings in this range. Try a longer interval.";
+                return;
+            }
+            var descriptor = _describe(data.Id);
+            Heading.Text = (descriptor?.DisplayName ?? data.Id.Value) +
+                (descriptor?.Unit is { Length: > 0 } unit ? $"  ({unit})" : "");
+            var chart = _chart = new HistoryChart(series);
+            Average.Text = Format(chart.Mean);
+            Minimum.Text = Format(chart.Minimum);
+            Maximum.Text = Format(chart.Maximum);
+            High.Text = chart.Minimum == chart.Maximum ? "" : Maximum.Text;
+            Low.Text = chart.Minimum == chart.Maximum ? "" : Minimum.Text;
+            Middle.Text = Format(chart.Minimum / 2 + chart.Maximum / 2);
+            var pattern = _duration.TotalHours >= 24 ? "d MMM HH:mm" : "HH:mm";
+            StartTime.Text = _from.ToLocalTime().ToString(pattern);
+            MidTime.Text = (_from + _duration / 2).ToLocalTime().ToString(pattern);
+            EndTime.Text = to.ToLocalTime().ToString(pattern);
+            var resolution = series.Resolution switch
+            {
+                HistoryResolution.Raw => "Raw readings",
+                HistoryResolution.Minute => "Minute means with range",
+                _ => "Hourly means with range"
+            };
+            Caption.Text = _summary = $"{chart.Count:N0} samples    ·    {resolution}    ·    Local time";
+            Message.Visibility = Visibility.Collapsed;
+            Report.Visibility = Visibility.Visible;
+            Draw();
+        }
+        catch (Exception error) when (error is IOException or NotSupportedException or InvalidDataException
+            or UnauthorizedAccessException or ArgumentException or OverflowException or FormatException)
+        {
+            if (!_closed) Message.Text = error is FileNotFoundException
+                ? "No history file yet. Start the telemetry service and refresh."
+                : "History could not be read. Check the service and refresh.";
+        }
+        finally
+        {
+            _reading = false;
+            if (!_closed) Metric.IsEnabled = Span.IsEnabled = Refresh.IsEnabled = true;
+        }
+    }
+
+    private static string Format(double value) => value.ToString(
+        Math.Abs(value) >= 1_000_000 || Math.Abs(value) is > 0 and < 0.01 ? "G6" : "N2");
+
+    private double X(HistorySeriesPoint point) => 2 + (Plot.ActualWidth - 4) * ((point.At - _from) / _duration);
+
+    private void OnWindowSizeChanged(object sender, SizeChangedEventArgs args)
+    {
+        if (Chart is not null) Chart.Height = Math.Clamp(args.NewSize.Height - 415, 110, 340);
+    }
+
+    private void OnPlotSizeChanged(object sender, SizeChangedEventArgs args) => Draw();
+
+    private void Draw()
+    {
+        if (_chart is not { } chart || Plot.ActualWidth < 5 || Plot.ActualHeight < 5) return;
+        Marker.Visibility = Visibility.Collapsed;
+        Caption.Text = _summary;
+        var height = Plot.ActualHeight;
+        double Y(double value) => chart.Maximum == chart.Minimum ? height / 2 :
+            2 + (height - 4) * ((chart.Maximum - value) / (chart.Maximum - chart.Minimum));
+        var trace = new PathGeometry();
+        var envelope = new PathGeometry();
+        var points = chart.Series.Points;
+        foreach (var range in chart.Segments)
+        {
+            var first = range.Start.Value;
+            var last = range.End.Value - 1;
+            var start = points[first];
+            var line = new PathFigure { StartPoint = new Point(X(start), Y(start.Average)), IsFilled = false };
+            var band = new PathFigure { StartPoint = new Point(X(start), Y(start.Max)), IsClosed = true };
+            var strokes = new PolyLineSegment();
+            var edges = new PolyLineSegment();
+            if (first == last)
+            {
+                line.StartPoint = new Point(X(start) - 1.5, Y(start.Average));
+                strokes.Points.Add(new Point(X(start) + 1.5, Y(start.Average)));
+                edges.Points.Add(new Point(X(start) + 1, Y(start.Max)));
+                edges.Points.Add(new Point(X(start) + 1, Y(start.Min)));
+            }
+            for (var i = first + 1; i <= last; i++)
+            {
+                var point = points[i];
+                strokes.Points.Add(new Point(X(point), Y(point.Average)));
+                if (chart.Series.Resolution != HistoryResolution.Raw)
+                    edges.Points.Add(new Point(X(point), Y(point.Max)));
+            }
+            line.Segments.Add(strokes);
+            trace.Figures.Add(line);
+            if (chart.Series.Resolution == HistoryResolution.Raw) continue;
+            for (var i = last; i >= first; i--) edges.Points.Add(new Point(X(points[i]), Y(points[i].Min)));
+            band.Segments.Add(edges);
+            envelope.Figures.Add(band);
+        }
+        Trace.Data = trace;
+        Envelope.Data = envelope;
+    }
+
+    private void OnInspect(object sender, PointerRoutedEventArgs args)
+    {
+        if (_chart is not { } chart || Plot.ActualWidth < 5) return;
+        var x = args.GetCurrentPoint(Plot).Position.X;
+        var point = chart.Series.Points[chart.Nearest(_from + _duration * (x / Plot.ActualWidth))];
+        if (Math.Abs(X(point) - x) > 10)
+        {
+            OnLeave(sender, args);
+            return;
+        }
+        Marker.Margin = new Thickness(X(point), 0, 0, 0);
+        Marker.Visibility = Visibility.Visible;
+        Caption.Text = $"{point.At.ToLocalTime():d MMM HH:mm:ss}    ·    {Format(point.Average)}" +
+            (point.Count > 1 ? $"    ·    {Format(point.Min)} – {Format(point.Max)}    ·    {point.Count:N0} samples" : "");
+    }
+
+    private void OnLeave(object sender, PointerRoutedEventArgs args)
+    {
+        Marker.Visibility = Visibility.Collapsed;
+        Caption.Text = _summary;
+    }
+}
