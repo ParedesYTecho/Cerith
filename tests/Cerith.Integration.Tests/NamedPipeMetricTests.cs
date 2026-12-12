@@ -20,6 +20,73 @@ namespace Cerith.Integration.Tests;
 public sealed class NamedPipeMetricTests
 {
     [TestMethod]
+    public async Task HandshakeDeadlineClosesSilentPeersButNotQuietSubscriptions()
+    {
+        using var bus = new MetricBus(1);
+        using var stop = new CancellationTokenSource(TimeSpan.FromSeconds(15));
+        var name = Name();
+        var id = new MetricId("metric.quiet");
+        var server = new NamedPipeMetricServer(name, bus, new MetricRegistry()).RunAsync(stop.Token);
+        try
+        {
+            await using var healthy = new NamedPipeMetricClient(name);
+            await healthy.ConnectAsync(id, stop.Token);
+            await using var silent = new NamedPipeClientStream(".", name, PipeDirection.InOut,
+                PipeOptions.Asynchronous | PipeOptions.CurrentUserOnly);
+            await silent.ConnectAsync(stop.Token);
+
+            Assert.AreEqual(0, await silent.ReadAsync(new byte[1], stop.Token));
+            await bus.PublishAsync(Snapshot(id), stop.Token);
+            await using var reader = healthy.ReadSnapshotsAsync(stop.Token).GetAsyncEnumerator();
+            Assert.IsTrue(await reader.MoveNextAsync());
+            Assert.AreEqual(id, reader.Current.MetricId);
+        }
+        finally
+        {
+            stop.Cancel();
+            await server.WaitAsync(TimeSpan.FromSeconds(5));
+        }
+    }
+
+    [TestMethod]
+    public async Task SilentReaderCannotBlockPublishingOrHealthyClientsIndefinitely()
+    {
+        using var bus = new MetricBus(1);
+        using var stop = new CancellationTokenSource(TimeSpan.FromSeconds(15));
+        var name = Name();
+        var id = new MetricId("metric.flow");
+        var server = new NamedPipeMetricServer(name, bus, new MetricRegistry()).RunAsync(stop.Token);
+        try
+        {
+            await using var stalled = new NamedPipeClientStream(".", name, PipeDirection.InOut,
+                PipeOptions.Asynchronous | PipeOptions.CurrentUserOnly);
+            await stalled.ConnectAsync(stop.Token);
+            await MetricIpcProtocol.WriteSubscribeAsync(stalled, id, stop.Token);
+            await MetricIpcProtocol.ReadAcceptedAsync(stalled, stop.Token);
+
+            await using var healthy = new NamedPipeMetricClient(name);
+            await healthy.ConnectAsync(id, stop.Token);
+            await using var reader = healthy.ReadSnapshotsAsync(stop.Token).GetAsyncEnumerator();
+            var payload = new string('x', 32_000);
+            for (var index = 0; index < 12; index++)
+            {
+                var sample = new MetricSnapshot(id, MetricValue.From(payload + index), DateTimeOffset.UtcNow,
+                    MetricState.Fresh, MetricConfidence.Measured);
+                var next = reader.MoveNextAsync().AsTask();
+                await bus.PublishAsync(sample, stop.Token);
+                Assert.IsTrue(await next.WaitAsync(stop.Token));
+                Assert.AreEqual(sample.Value, reader.Current.Value);
+            }
+            Assert.IsFalse(server.IsCompleted);
+        }
+        finally
+        {
+            stop.Cancel();
+            await server.WaitAsync(TimeSpan.FromSeconds(5));
+        }
+    }
+
+    [TestMethod]
     public async Task ConcurrentClientsKeepExactSubscriptionsAndShutDownTogether()
     {
         using var bus = new MetricBus(1);
