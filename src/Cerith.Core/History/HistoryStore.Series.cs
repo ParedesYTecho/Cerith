@@ -27,7 +27,7 @@ public sealed partial class HistoryStore
     {
         var ids = new List<MetricId>();
         using var statement = _db.Prepare(numericOnly
-            ? $"SELECT name FROM metric WHERE kind IN ({NumericKinds}) ORDER BY name"
+            ? $"SELECT name FROM metric WHERE kind IN ({(DecimalIndexReady ? NumericKinds : LegacyNumericKinds)}) ORDER BY name"
             : "SELECT name FROM metric ORDER BY name");
         while (statement.Step()) ids.Add(new MetricId(statement.Text(0)!));
         return ids;
@@ -48,7 +48,8 @@ public sealed partial class HistoryStore
         _db.Execute("BEGIN");
         try
         {
-            if (!TryLookup(id, out var metric) || metric.Kind is not (MetricValueKind.Double or MetricValueKind.Int64))
+            if (!TryLookup(id, out var metric) || !IsNumeric(metric.Kind) ||
+                (metric.Kind == MetricValueKind.Decimal && !DecimalIndexReady))
                 return new HistorySeries(resolution, []);
 
             var start = from.ToUnixTimeMilliseconds();
@@ -157,6 +158,4 @@ public sealed partial class HistoryStore
             ? (current.N + n, Math.Min(current.Min, min), Math.Max(current.Max, max), current.Sum + sum)
             : (n, min, max, sum);
     }
-
-    private static double Number(MetricValue value) => value.Kind == MetricValueKind.Double ? value.AsDouble() : value.AsInt64();
 }

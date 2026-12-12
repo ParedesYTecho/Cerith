@@ -68,10 +68,10 @@ public sealed partial class HistoryStore
         }
 
         if (_sessionId is null || snapshot.State != MetricState.Fresh || snapshot.Value is not { } numeric) return;
-        if (numeric.Kind is not (MetricValueKind.Double or MetricValueKind.Int64)) return;
+        if (!IsNumeric(numeric.Kind)) return;
         var metric = _metrics[snapshot.MetricId.Value].Id;
         if (!_stats.TryGetValue(metric, out var aggregate)) _stats[metric] = aggregate = new Aggregate();
-        var number = numeric.Kind == MetricValueKind.Double ? numeric.AsDouble() : numeric.AsInt64();
+        var number = Number(numeric);
         aggregate.Count++;
         aggregate.Min = Math.Min(aggregate.Min, number);
         aggregate.Max = Math.Max(aggregate.Max, number);
