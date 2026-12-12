@@ -78,25 +78,31 @@ internal sealed class PresentMonTelemetryProvider : IDisposable
         ObjectDisposedException.ThrowIf(_disposed, this);
         cancellationToken.ThrowIfCancellationRequested();
 
-        if (_readForeground is not null) FollowForeground();
+        if (_readForeground is not null)
+            SelectTarget(_selector.Next(_readForeground(), !_targetStopped && !_targetIdentityFailed, _clock()));
         if (_processId is null) StopTarget();
         else if (!_targetStopped && !_targetIdentityFailed) ReadNext(cancellationToken);
 
-        // A process on probation is not yet known to be a game: publish neither its name nor its numbers.
+        if (_probation)
+        {
+            SelectTarget(_selector.Observe(_lastReading.State == MetricState.Fresh, _clock()));
+            if (_processId is null) StopTarget();
+        }
+
+        // Open or close the history session before the frame measurements from this same poll.
+        var observedAt = DateTimeOffset.UtcNow;
+        await PublishApplicationAsync(observedAt, cancellationToken).ConfigureAwait(false);
         var reading = _probation && !_targetStopped ? new PresentMonReading(MetricState.Unavailable) : _lastReading;
-        await PublishAsync(_fps, reading.State, reading.Fps, reading.ErrorCode, cancellationToken)
+        await PublishAsync(_fps, reading.State, reading.Fps, reading.ErrorCode, observedAt, cancellationToken)
             .ConfigureAwait(false);
         await PublishAsync(_frameTime, reading.State, reading.FrameTimeMilliseconds, reading.ErrorCode,
-            cancellationToken).ConfigureAwait(false);
-        await PublishAsync(_p1, reading.P1State, reading.P1Fps, reading.P1ErrorCode, cancellationToken)
+            observedAt, cancellationToken).ConfigureAwait(false);
+        await PublishAsync(_p1, reading.P1State, reading.P1Fps, reading.P1ErrorCode, observedAt, cancellationToken)
             .ConfigureAwait(false);
-        await PublishApplicationAsync(cancellationToken).ConfigureAwait(false);
     }
 
-    private void FollowForeground()
+    private void SelectTarget(GameTarget target)
     {
-        var target = _selector.Next(_readForeground!(), !_targetStopped && !_targetIdentityFailed,
-            _lastReading.State == MetricState.Fresh, _clock());
         _probation = target.Probation;
         if (target.ProcessId == _processId) return;
 
@@ -342,12 +348,12 @@ internal sealed class PresentMonTelemetryProvider : IDisposable
     }
 
     private async ValueTask PublishAsync(MetricDescriptor descriptor, MetricState state, double? value,
-        string? errorCode, CancellationToken cancellationToken)
+        string? errorCode, DateTimeOffset observedAt, CancellationToken cancellationToken)
     {
         var hasValue = state == MetricState.Fresh && value.HasValue;
         var snapshot = new MetricSnapshot(descriptor.Id,
             hasValue ? MetricValue.From(value!.Value) : null,
-            DateTimeOffset.UtcNow,
+            observedAt,
             state,
             hasValue ? MetricConfidence.Measured : MetricConfidence.Unknown,
             source: "PresentMon",
@@ -355,13 +361,13 @@ internal sealed class PresentMonTelemetryProvider : IDisposable
         await _bus.PublishAsync(snapshot, cancellationToken).ConfigureAwait(false);
     }
 
-    private async ValueTask PublishApplicationAsync(CancellationToken cancellationToken)
+    private async ValueTask PublishApplicationAsync(DateTimeOffset observedAt, CancellationToken cancellationToken)
     {
         var state = _probation && !_targetStopped ? MetricState.Unavailable : _applicationState;
         var hasValue = state == MetricState.Fresh && _applicationName is not null;
         var snapshot = new MetricSnapshot(_application.Id,
             hasValue ? MetricValue.From(_applicationName!) : null,
-            DateTimeOffset.UtcNow,
+            observedAt,
             state,
             hasValue ? MetricConfidence.Measured : MetricConfidence.Unknown,
             source: "Windows",

@@ -1,10 +1,14 @@
 #nullable enable
 
 using System;
+using System.Collections.Generic;
 using System.Diagnostics;
+using System.IO;
+using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
 using Cerith.Core;
+using Cerith.Core.History;
 using Cerith.TelemetryService;
 using Microsoft.VisualStudio.TestTools.UnitTesting;
 
@@ -20,57 +24,126 @@ public sealed class GameDetectionTests
     private static TimeSpan Seconds(double value) => TimeSpan.FromSeconds(value);
 
     [TestMethod]
+    public void CaptureThatFinishesOnDeadlineCannotProveTheGame()
+    {
+        var selector = Probing();
+        Step(selector, Game, true, true, Seconds(14));
+        Step(selector, Game, true, true, Seconds(16));
+        Assert.IsTrue(selector.Next(Game, true, Seconds(16.5)).Probation);
+        Assert.IsNull(selector.Observe(true, Seconds(17)).ProcessId);
+    }
+
+    [TestMethod]
+    [DataRow(6, false)]
+    [DataRow(6, true)]
+    [DataRow(17, true)]
+    public async Task OldFramesCannotConfirmAGameAfterSilenceOrTimeout(int second, bool fresh)
+    {
+        using var bus = new MetricBus(1);
+        var clock = TimeSpan.Zero;
+        using var provider = new PresentMonTelemetryProvider(new MetricRegistry(), bus, null,
+            _ => new Capture(() => fresh || clock < Seconds(second)), _ => "SomeGame",
+            readForeground: () => new ForegroundSample(Environment.ProcessId, "SomeGame", true),
+            clock: () => clock);
+
+        foreach (var time in new[] { 0, 2, 2.5, (double)second })
+        {
+            clock = Seconds(time);
+            var result = await PublishAsync(provider, bus);
+            Assert.IsNull(result.Application.Value);
+            Assert.IsNull(result.Fps.Value);
+        }
+    }
+
+    [TestMethod]
+    public async Task FirstConfirmedFrameBelongsToTheSessionAndSharesItsTimestamp()
+    {
+        using var bus = new MetricBus(1);
+        using var provider = new PresentMonTelemetryProvider(new MetricRegistry(), bus, Environment.ProcessId,
+            _ => new SteadyCapture(), _ => "Chosen");
+        var samples = new List<MetricSnapshot>();
+        using var tap = bus.Tap(samples.Add);
+
+        var dir = Directory.CreateTempSubdirectory("cerith-game-");
+        try
+        {
+            var path = Path.Combine(dir.FullName, "history.db");
+            using (var recorder = new HistoryRecorder(bus, HistoryStore.OpenWriter(path), HistoryRetention.Default,
+                TimeSpan.FromSeconds(30), 16))
+            {
+                await provider.PublishNextAsync();
+                recorder.Flush();
+            }
+            using var store = HistoryStore.OpenReader(path);
+            var game = store.ReadSessions(DateTimeOffset.UnixEpoch, DateTimeOffset.UtcNow.AddSeconds(1)).Single();
+            var stat = game.Stats.Single(s => s.MetricId.Value == "game.fps.display");
+            Assert.AreEqual((1L, 60d), (stat.Count, stat.Average));
+            Assert.AreEqual(4, samples.Count);
+            Assert.AreEqual(1, samples.Select(s => s.ObservedAt).Distinct().Count());
+        }
+        finally { dir.Delete(recursive: true); }
+    }
+
+    private sealed class Capture(Func<bool> fresh) : IPresentMonCapture
+    {
+        public PresentMonReading Poll() => fresh()
+            ? new(MetricState.Fresh, 60, 16.6) : new(MetricState.Unavailable);
+        public void Dispose() { }
+    }
+
+    [TestMethod]
     public void BrowsersShellAndWindowedAppsNeverBecomeTargets()
     {
         var selector = new GameTargetSelector();
         foreach (var sample in new[] { new ForegroundSample(1, "MSEdge", true), new ForegroundSample(2, "explorer", true), Desktop })
             for (var second = 0; second < 10; second++)
-                Assert.IsNull(selector.Next(sample, true, true, Seconds(second)).ProcessId);
+                Assert.IsNull(Step(selector, sample, true, true, Seconds(second)).ProcessId);
     }
 
     [TestMethod]
     public void FullscreenProcessIsProbedOnlyAfterTheDwell()
     {
         var selector = new GameTargetSelector();
-        Assert.IsNull(selector.Next(Game, true, false, Seconds(0)).ProcessId);
-        Assert.IsNull(selector.Next(Desktop, true, false, Seconds(1.5)).ProcessId);
-        Assert.IsNull(selector.Next(Game, true, false, Seconds(2)).ProcessId);
-        Assert.IsNull(selector.Next(Game, true, false, Seconds(3.5)).ProcessId);
-        Assert.AreEqual(new GameTarget(100, true), selector.Next(Game, true, false, Seconds(4)));
+        Assert.IsNull(Step(selector, Game, true, false, Seconds(0)).ProcessId);
+        Assert.IsNull(Step(selector, Desktop, true, false, Seconds(1.5)).ProcessId);
+        Assert.IsNull(Step(selector, Game, true, false, Seconds(2)).ProcessId);
+        Assert.IsNull(Step(selector, Game, true, false, Seconds(3.5)).ProcessId);
+        Assert.AreEqual(new GameTarget(100, true), Step(selector, Game, true, false, Seconds(4)));
     }
 
     [TestMethod]
     public void ThreeSecondsOfFramesProveTheGameAndAltTabKeepsIt()
     {
         var selector = Probing();
-        Assert.IsTrue(selector.Next(Game, true, true, Seconds(3)).Probation);
-        Assert.IsTrue(selector.Next(Game, true, false, Seconds(4)).Probation);
-        Assert.IsTrue(selector.Next(Game, true, true, Seconds(5)).Probation);
-        Assert.IsTrue(selector.Next(Game, true, true, Seconds(7)).Probation);
-        Assert.AreEqual(new GameTarget(100, false), selector.Next(Game, true, true, Seconds(8)));
-        Assert.AreEqual(new GameTarget(100, false), selector.Next(Desktop, true, false, Seconds(600)));
-        Assert.AreEqual(new GameTarget(null, false), selector.Next(Desktop, false, false, Seconds(601)));
+        Assert.IsTrue(Step(selector, Game, true, true, Seconds(3)).Probation);
+        Assert.IsTrue(Step(selector, Game, true, false, Seconds(4)).Probation);
+        Assert.IsTrue(Step(selector, Game, true, true, Seconds(5)).Probation);
+        Assert.IsTrue(Step(selector, Game, true, true, Seconds(7)).Probation);
+        Assert.AreEqual(new GameTarget(100, false), Step(selector, Game, true, true, Seconds(8)));
+        Assert.AreEqual(new GameTarget(100, false), Step(selector, Desktop, true, false, Seconds(600)));
+        Assert.AreEqual(new GameTarget(null, false), Step(selector, Desktop, false, false, Seconds(601)));
     }
 
     [TestMethod]
     public void AnotherFullscreenGameReplacesTheTargetAfterTheDwell()
     {
         var selector = Probing();
-        selector.Next(Game, true, true, Seconds(3));
-        selector.Next(Game, true, true, Seconds(6));
-        Assert.AreEqual(100, selector.Next(OtherGame, true, true, Seconds(7)).ProcessId);
-        Assert.AreEqual(new GameTarget(200, true), selector.Next(OtherGame, true, true, Seconds(9)));
+        Step(selector, Game, true, true, Seconds(3));
+        Step(selector, Game, true, true, Seconds(4));
+        Step(selector, Game, true, true, Seconds(6));
+        Assert.AreEqual(100, Step(selector, OtherGame, true, true, Seconds(7)).ProcessId);
+        Assert.AreEqual(new GameTarget(200, true), Step(selector, OtherGame, true, true, Seconds(9)));
     }
 
     [TestMethod]
     public void AProcessThatShowsNoFramesIsDroppedAndLeftAloneForAMinute()
     {
         var selector = Probing();
-        Assert.AreEqual(100, selector.Next(Game, true, false, Seconds(16)).ProcessId);
-        Assert.IsNull(selector.Next(Game, true, false, Seconds(17)).ProcessId);
-        Assert.IsNull(selector.Next(Game, true, false, Seconds(70)).ProcessId);
-        Assert.IsNull(selector.Next(Game, true, false, Seconds(77)).ProcessId);
-        Assert.AreEqual(100, selector.Next(Game, true, false, Seconds(79)).ProcessId);
+        Assert.AreEqual(100, Step(selector, Game, true, false, Seconds(16)).ProcessId);
+        Assert.IsNull(Step(selector, Game, true, false, Seconds(17)).ProcessId);
+        Assert.IsNull(Step(selector, Game, true, false, Seconds(70)).ProcessId);
+        Assert.IsNull(Step(selector, Game, true, false, Seconds(77)).ProcessId);
+        Assert.AreEqual(100, Step(selector, Game, true, false, Seconds(79)).ProcessId);
     }
 
     [TestMethod]
@@ -96,7 +169,9 @@ public sealed class GameDetectionTests
 
         clock = Seconds(3);
         await PublishAsync(provider, bus);
-        clock = Seconds(6);
+        clock = Seconds(4);
+        await PublishAsync(provider, bus);
+        clock = Seconds(5);
         var proven = await PublishAsync(provider, bus);
         Assert.AreEqual(MetricState.Fresh, proven.Fps.State);
         Assert.AreEqual("SomeGame", proven.Application.Value!.Value.AsString());
@@ -115,11 +190,17 @@ public sealed class GameDetectionTests
         Assert.AreEqual("Chosen", result.Application.Value!.Value.AsString());
     }
 
+    private static GameTarget Step(GameTargetSelector selector, ForegroundSample sample, bool alive, bool fresh, TimeSpan at)
+    {
+        selector.Next(sample, alive, at);
+        return selector.Observe(fresh, at);
+    }
+
     private static GameTargetSelector Probing()
     {
         var selector = new GameTargetSelector();
-        selector.Next(Game, true, false, Seconds(0));
-        Assert.AreEqual(new GameTarget(100, true), selector.Next(Game, true, false, Seconds(2)));
+        Step(selector, Game, true, false, Seconds(0));
+        Assert.AreEqual(new GameTarget(100, true), Step(selector, Game, true, false, Seconds(2)));
         return selector;
     }
 
@@ -135,10 +216,8 @@ public sealed class GameDetectionTests
 
     private static async Task<MetricSnapshot> ReadAsync(MetricBus bus, MetricId id, CancellationToken cancellationToken)
     {
-        // The bus replays the latest value on subscribe, so wait for one published after this point.
-        var after = DateTimeOffset.UtcNow;
         await foreach (var snapshot in bus.Subscribe(id, cancellationToken))
-            if (snapshot.ObservedAt >= after) return snapshot;
+            return snapshot;
         throw new AssertFailedException("Metric subscription ended before a snapshot arrived.");
     }
 
