@@ -320,6 +320,8 @@ This describes what is on `main`. Per-run evidence lives in the PRs that landed 
 
 ![WidgetHost composition details, dark theme, live CPU and RAM](assets/widgethost-dark.png)
 
+[Minimum overview in dark mode](assets/overview-dark.png) · [Light mode](assets/overview-light.png). Both show live readings at 96 DPI.
+
 [History in dark mode](assets/history-dark.png) · [History in light mode](assets/history-light.png). Both show real CPU samples from the local history store.
 
 ### Identity and tokens
@@ -344,14 +346,14 @@ The window draws its own title bar: crescent-and-star mark, wordmark, then icon 
 
 All components bind by exact `MetricId` and share one subscription per id.
 
-- **MetricReadout** — label, value with its unit set smaller beside it, state and confidence. A state dot carries the colour: accent for Fresh and Unlimited, amber for Stale (value dimmed), red for Error, neutral for Unavailable/Stopped/Waiting. Valueless states show `—` in muted text, never zero. Long error codes wrap without pushing confidence off the row.
+- **MetricReadout** — label, value with its unit set smaller beside it, state and confidence. A state dot carries the colour: accent for Fresh and Unlimited, amber for Stale (value dimmed), red for Error, neutral for Unavailable/Stopped/Waiting. Valueless states show `—` in muted text, never zero. Common errors have short explanations. Hover over the state for the original code. Long codes wrap.
 - **MetricBar / MetricRing** — a readout plus a fill over an explicit finite range chosen by the component, never inferred from the metric. Out-of-range, non-numeric and valueless states show no fill and say why. The ring is static geometry because the stock determinate `ProgressRing` painted values that depended on the previous value.
 - **MetricSparkline** — a readout plus a line over at most 60 observed Fresh samples held in memory, positioned by their real timestamps. Stale freezes the line; valueless states clear it. Nothing is persisted or interpolated.
 
 ### Views
 
 - **History** — open from the widget footer or tray. One secondary window reads local history on demand. Pick a recorded Double, Int64 or Decimal metric and 15 minutes, 1, 6 or 24 hours, 7 or 30 days. Refresh takes a new snapshot. The current subscription supplies a name and unit when available. Other metrics retain their exact id. Values are in source units. Min, max and sample-weighted mean cover retained Fresh readings. The line shows raw observations or bucket means with a min/max band. Hover near a point for its local timestamp and values. Raw state breaks, raw intervals over two seconds and missing aggregate buckets split the line. Sparse sources appear as isolated marks. Up to five overlapping sessions are shown, newest first. An open record does not confirm the game is still running.
-- **Overview** — the distinct configured metrics as readouts. Paging controls appear only when they do not fit.
+- **Overview** — the distinct configured metrics as readouts. The state and confidence sit below the label. An empty reading omits redundant Unknown confidence visually, keeping it in the accessible name and details. A metric explicitly described as `percentage` with unit `%` shows a 0–100% trace for up to 60 recent Fresh readings, using the existing subscription. It clears on a gap over two seconds or a non-Fresh reading. Slow quota sources use History for trends. Paging controls appear only when rows do not fit.
 - **Composition details** — every configured component in order, scrollable.
 - **Compact** — the first two metrics in a small window with keep-on-top; Expand restores the previous bounds.
 - **Configure metrics** — a dialog to add, remove, reorder and edit components (kind, `MetricId`, number format, range). Save validates and persists before replacing live subscriptions; Cancel changes nothing. Corrupt or unsupported stored layouts are preserved and never overwritten.

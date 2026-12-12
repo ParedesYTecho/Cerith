@@ -17,6 +17,18 @@ public sealed class MetricPresentationTests
         new(PercentDescriptor.Id, "0.0");
 
     [TestMethod]
+    [DataRow("route_unsupported", "Error · Unsupported connection")]
+    [DataRow("history_disabled", "Error · History is disabled")]
+    [DataRow("rate_limited", "Error · Rate limit reached")]
+    public void ExplainCommonFailuresWithoutInventingValues(string code, string expected)
+    {
+        var result = MetricPresentation.Create(Percent, PercentDescriptor,
+            Snapshot(MetricState.Error, MetricConfidence.Unknown, null, "source", code));
+        Assert.AreEqual(expected, result.StateText);
+        Assert.AreEqual("—", result.ValueText);
+    }
+
+    [TestMethod]
     public void FreshNonZeroPresentsValueAndMeasuredConfidence()
     {
         var result = Present(MetricState.Fresh, MetricConfidence.Measured, MetricValue.From(42.25));

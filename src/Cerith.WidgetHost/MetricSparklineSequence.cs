@@ -7,7 +7,7 @@ using Cerith.Core;
 namespace Cerith.WidgetHost;
 
 // Private to the visual component; the transport intentionally does not retain history.
-internal sealed class MetricSparklineSequence(MetricRangeSpec spec)
+internal sealed class MetricSparklineSequence(MetricRangeSpec spec, bool overview = false)
 {
     private const int MaxSamples = 60;
     internal readonly record struct Sample(DateTimeOffset Time, double Fraction);
@@ -24,6 +24,9 @@ internal sealed class MetricSparklineSequence(MetricRangeSpec spec)
 
     internal bool Apply(MetricDescriptor? descriptor, MetricSnapshot? snapshot)
     {
+        if (overview && (descriptor is not { Unit: "%", SemanticType: "percentage" } ||
+                         snapshot?.State != MetricState.Fresh))
+            return Clear();
         if (snapshot?.State is not (MetricState.Fresh or MetricState.Stale))
         {
             return Clear();
@@ -39,6 +42,7 @@ internal sealed class MetricSparklineSequence(MetricRangeSpec spec)
         var changed = false;
         if (_samples.Count > 0 &&
             (_source != snapshot.Source || _confidence != snapshot.Confidence || _metadata != metadata ||
+             (overview && snapshot.ObservedAt - _samples[^1].Time > TimeSpan.FromSeconds(2)) ||
              snapshot.ObservedAt.UtcTicks < _samples[^1].Time.UtcTicks))
             changed = Clear();
 
