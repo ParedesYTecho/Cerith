@@ -360,6 +360,53 @@ public sealed class CodexQuotaProviderTests
     }
 
     [TestMethod]
+    [DataRow("rotate")]
+    [DataRow("interrupted")]
+    [DataRow("inflight")]
+    [DataRow("switch")]
+    public async Task RateLimitSurvivesCredentialChangesWithoutCarryingQuotaAcrossOwners(string transition)
+    {
+        using var harness = new Harness();
+        void Rotate() => harness.WriteAuth("synthetic-access-B", "synthetic-account-primary", "synthetic-subject-A", "synthetic-user-A");
+
+        harness.Handler.EnqueueJson(harness.Fixture);
+        await harness.Provider.PollOnceAsync();
+        harness.Time.Advance(CodexQuotaProvider.PollInterval);
+        harness.Handler.Enqueue((_, _) =>
+        {
+            if (transition == "inflight") Rotate();
+            var response = new HttpResponseMessage(HttpStatusCode.TooManyRequests);
+            response.Headers.RetryAfter = new RetryConditionHeaderValue(TimeSpan.FromMinutes(20));
+            return Task.FromResult(response);
+        });
+        await harness.Provider.PollOnceAsync();
+        if (transition == "interrupted")
+        {
+            File.WriteAllText(Path.Combine(harness.Home, "auth.json"), "{");
+            Assert.IsNull((await ReadOneAsync(harness, Ids[0])).Value);
+        }
+        if (transition == "switch")
+            harness.WriteAuth("synthetic-access-B", "synthetic-account-secondary", "synthetic-subject-B", "synthetic-user-B");
+        else if (transition != "inflight")
+            Rotate();
+
+        harness.Time.Advance(TimeSpan.FromMinutes(5));
+        harness.Handler.EnqueueStatus(HttpStatusCode.ServiceUnavailable);
+        await harness.Provider.PollOnceAsync();
+        Assert.AreEqual(2, harness.Handler.Requests.Length);
+        if (transition is "switch" or "interrupted")
+        {
+            var pending = await ReadOneAsync(harness, Ids[0]);
+            Assert.AreEqual(MetricState.Unavailable, pending.State);
+            Assert.IsNull(pending.ErrorCode);
+            Assert.IsNull(pending.Value);
+        }
+        harness.Time.Advance(TimeSpan.FromMinutes(15));
+        await harness.Provider.PollOnceAsync();
+        Assert.AreEqual(3, harness.Handler.Requests.Length);
+    }
+
+    [TestMethod]
     public async Task RateLimitHonorsLongRetryAfterWithoutEarlyRequest()
     {
         using var harness = new Harness();
