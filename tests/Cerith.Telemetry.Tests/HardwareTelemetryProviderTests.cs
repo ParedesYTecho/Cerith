@@ -3,6 +3,7 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
+using System.Net.NetworkInformation;
 using System.Threading.Tasks;
 using Cerith.Core;
 using Cerith.TelemetryService;
@@ -15,6 +16,27 @@ namespace Cerith.Telemetry.Tests;
 public sealed class HardwareTelemetryProviderTests
 {
     [TestMethod]
+    [DataRow("cpu.total.usage")]
+    [DataRow("network.0.usage")]
+    public async Task CachedCpuAndNetworkValuesCannotStandInForAnUnobservedInterval(string id)
+    {
+        using var bus = new MetricBus(1);
+        var cpu = new Device("cpu", HardwareType.Cpu);
+        var nic = new Device("nic", HardwareType.Network);
+        cpu.Expose("CPU Total", 73);
+        nic.Expose("Network Utilization", 42);
+        using var provider = new HardwareTelemetryProvider(new MetricRegistry(), bus, () => [cpu, nic],
+            () => new CpuTimes(1, 250, 500, 800), () => []);
+        var points = new Dictionary<string, MetricSnapshot>();
+        using var tap = bus.Tap(s => points.Add(s.MetricId.Value, s));
+
+        await provider.PublishNextAsync();
+
+        Assert.AreEqual(MetricState.Unavailable, points[id].State, id);
+        Assert.IsNull(points[id].Value);
+    }
+
+    [TestMethod]
     public async Task MultiplePackagesDoNotRegisterOrReportOneSocketAsTheSystemTotal()
     {
         using var bus = new MetricBus(1);
@@ -23,7 +45,8 @@ public sealed class HardwareTelemetryProviderTests
         var b = new Device("b", HardwareType.Cpu);
         a.Expose("CPU Total", 20);
         b.Expose("CPU Total", 80);
-        using var provider = new HardwareTelemetryProvider(registry, bus, () => [b, a]);
+        var times = new CpuTimes(1, 250, 500, 800);
+        using var provider = new HardwareTelemetryProvider(registry, bus, () => [b, a], () => times);
         var points = new Dictionary<string, MetricSnapshot>();
         using var tap = bus.Tap(s => points.Add(s.MetricId.Value, s));
         await provider.PublishNextAsync();
@@ -32,6 +55,12 @@ public sealed class HardwareTelemetryProviderTests
         Assert.IsNull(points["cpu.total.usage"].Value);
         Assert.AreEqual(1, points.Keys.Count(k => k.StartsWith("cpu.", StringComparison.Ordinal)));
         Assert.IsTrue(points.ContainsKey("ram.usage"));
+
+        points.Clear();
+        times = new CpuTimes(1, 280, 550, 850);
+        await provider.PublishNextAsync();
+        Assert.AreEqual(70d, points["cpu.total.usage"].Value!.Value.AsDouble());
+        Assert.AreEqual("GetSystemTimes", points["cpu.total.usage"].Source);
     }
 
     [TestMethod]
@@ -39,7 +68,7 @@ public sealed class HardwareTelemetryProviderTests
     {
         using var bus = new MetricBus(1);
         var gpu = new Device("gpu", HardwareType.GpuIntel);
-        using var provider = new HardwareTelemetryProvider(new MetricRegistry(), bus, () => [gpu]);
+        using var provider = new HardwareTelemetryProvider(new MetricRegistry(), bus, () => [gpu], () => new CpuTimes(2, 0, 0, 0));
         var readings = new List<MetricSnapshot>();
         using var tap = bus.Tap(s => { if (s.MetricId.Value == "gpu.0.usage") readings.Add(s); });
         await provider.PublishNextAsync();
@@ -57,7 +86,196 @@ public sealed class HardwareTelemetryProviderTests
         Assert.IsNull(readings[3].Value);
     }
 
-    private sealed class Device(string name, HardwareType type) : Hardware(name, new Identifier(name), new Settings())
+    [TestMethod]
+    public async Task CpuFailureDropsTheBaselineAndNeverRestampsAnOldLoad()
+    {
+        using var bus = new MetricBus(1);
+        var cpu = new Device("cpu", HardwareType.Cpu);
+        cpu.Expose("CPU Total", 73);
+        var samples = new Queue<CpuTimes?>([
+            new(1, 100, 150, 100), new(1, 125, 200, 150), null,
+            new(1, 400, 450, 200), new(1, 500, 550, 200), new(2, 0, 0, 0),
+            new(1, 520, 600, 210), new(1, 520, 650, 260)
+        ]);
+        using var provider = new HardwareTelemetryProvider(new MetricRegistry(), bus, () => [cpu], samples.Dequeue);
+        var results = new List<MetricSnapshot>();
+        using var tap = bus.Tap(s => { if (s.MetricId.Value == "cpu.total.usage") results.Add(s); });
+        for (var remaining = samples.Count; remaining > 0; remaining--)
+            await provider.PublishNextAsync();
+        Assert.AreEqual(0, samples.Count);
+
+        CollectionAssert.AreEqual(new[] { MetricState.Unavailable, MetricState.Fresh, MetricState.Error,
+            MetricState.Unavailable, MetricState.Fresh, MetricState.Unavailable, MetricState.Unavailable, MetricState.Fresh },
+            results.Select(s => s.State).ToArray());
+        Assert.IsTrue(results.All(s => s.Source == "GetSystemTimes"));
+        Assert.AreEqual("cpu_refresh_failed", results[2].ErrorCode);
+        Assert.IsTrue(results.Where(s => s.State != MetricState.Fresh).All(s =>
+            s.Value is null && s.Confidence == MetricConfidence.Unknown));
+        CollectionAssert.AreEqual(new[] { 75d, 0d, 100d }, results.Where(s => s.Value.HasValue)
+            .Select(s => s.Value!.Value.AsDouble()).ToArray());
+    }
+
+    [TestMethod]
+    public void CpuNeverGuessesWhenTimeDoesNotAdvanceOrCountersDisagree()
+    {
+        CpuTimes? baseline = new(1, 10, 100, 100);
+        Assert.IsNull(CpuTimes.Observe(ref baseline, baseline).Usage);
+        Assert.AreEqual("invalid_cpu_times", CpuTimes.Observe(ref baseline, new(1, 15, 103, 105)).Error);
+        Assert.IsNull(baseline);
+        Assert.IsNull(CpuTimes.Observe(ref baseline, new(1, 15, 103, 105)).Usage);
+        Assert.AreEqual("invalid_cpu_times", CpuTimes.Observe(ref baseline, new(1, 1, 2, 1)).Error);
+        Assert.AreEqual("cpu_refresh_failed", CpuTimes.Observe(ref baseline, new(0, 0, 0, 0)).Error);
+        Assert.IsNull(baseline);
+    }
+
+    [TestMethod]
+    public async Task NetworkRatesRequireAdjacentSuccessfulSamplesAndAStableLink()
+    {
+        using var bus = new MetricBus(1);
+        var nic = new Device("test", HardwareType.Network);
+        nic.Expose("Network Utilization", 42);
+        var clock = new Clock();
+        var adapter = new Adapter();
+        var enumerationFails = false;
+        var present = true;
+        using var provider = new HardwareTelemetryProvider(new MetricRegistry(), bus, () => present ? [nic] : [],
+            () => new CpuTimes(2, 0, 0, 0), () => enumerationFails ? throw new NetworkInformationException() : [adapter], clock);
+        var events = new Dictionary<string, MetricSnapshot>();
+        using var tap = bus.Tap(s =>
+        {
+            events.Add(s.MetricId.Value, s);
+            clock.Utc = clock.Utc.AddMilliseconds(10); // Delivery time is not the time of the underlying sample.
+        });
+
+        async Task Poll(long received, long sent, double? down, double? up, double? usage, bool failure = false)
+        {
+            events.Clear();
+            adapter.Stats = new Statistics(received, sent);
+            clock.Ticks += 1500; // 1.5 s, not 1500 TimeSpan ticks.
+            await provider.PublishNextAsync();
+            var at = events["network.0.download.bytes_per_second"].ObservedAt;
+            Check("download.bytes_per_second", down);
+            Check("upload.bytes_per_second", up);
+            Check("usage", usage);
+            Assert.AreEqual(events["ram.usage"].ObservedAt, events["ram.used.bytes"].ObservedAt);
+
+            void Check(string suffix, double? expected)
+            {
+                var point = events["network.0." + suffix];
+                Assert.AreEqual(at, point.ObservedAt);
+                Assert.AreEqual("GetIPStatistics", point.Source);
+                Assert.AreEqual(failure ? MetricState.Error : expected.HasValue ? MetricState.Fresh : MetricState.Unavailable,
+                    point.State, suffix);
+                Assert.AreEqual(failure ? "network_refresh_failed" : null, point.ErrorCode);
+                Assert.AreEqual(expected, point.Value?.AsDouble());
+            }
+        }
+
+        await Poll(1500, 3000, null, null, null);
+        await Poll(1650, 3300, 100, 200, 30);
+        await Poll(15, 3450, null, 100, null);
+        await Poll(165, 5, 100, null, null);
+        await Poll(165, 5, 0, 0, 0);
+        adapter.Fail = true;
+        await Poll(165, 5, null, null, null, failure: true);
+        adapter.Fail = false;
+        await Poll(999, 999, null, null, null);
+        await Poll(1149, 999, 100, 0, 10);
+        adapter.Up = false;
+        await Poll(1149, 999, null, null, null);
+        adapter.Up = true;
+        await Poll(2200, 9900, null, null, null);
+        adapter.Index++;
+        await Poll(2500, 9990, null, null, null);
+        await Poll(2650, 9990, 100, 0, 10);
+        clock.Ticks -= 1500;
+        await Poll(3000, 9990, null, null, null);
+        enumerationFails = true;
+        await Poll(3150, 9990, null, null, null, failure: true);
+        enumerationFails = false;
+        await Poll(3300, 9990, null, null, null);
+        present = false;
+        await Poll(3450, 9990, null, null, null);
+        present = true;
+        await Poll(3600, 9990, null, null, null);
+        await Poll(5100, 11490, 1000, 1000, null); // Full duplex can exceed the nominal one-way rate.
+        adapter.LinkSpeed = 0;
+        await Poll(5250, 11490, 100, 0, null);
+        adapter.LinkSpeed = 8000;
+        await Poll(5400, 11490, 100, 0, null);
+        adapter.Index = 0;
+        await Poll(5550, 11490, null, null, null);
+    }
+
+    private sealed class Clock : TimeProvider
+    {
+        public long Ticks { get; set; }
+        public DateTimeOffset Utc { get; set; } = DateTimeOffset.UnixEpoch;
+        public override long TimestampFrequency => 1000;
+        public override long GetTimestamp() => Ticks;
+        public override DateTimeOffset GetUtcNow() => Utc;
+    }
+
+    private sealed class Adapter : NetworkInterface
+    {
+        public bool Up { get; set; } = true;
+        public int Index { get; set; } = 1;
+        public bool Fail { get; set; }
+        public Statistics Stats { get; set; } = new(0, 0);
+        public override string Id => "test";
+        public long LinkSpeed { get; set; } = 8000;
+        public override long Speed => LinkSpeed;
+        public override OperationalStatus OperationalStatus => Up ? OperationalStatus.Up : OperationalStatus.Down;
+        public override bool Supports(NetworkInterfaceComponent component) => component == NetworkInterfaceComponent.IPv4;
+        public override IPInterfaceProperties GetIPProperties() => new Properties(Index);
+        public override IPInterfaceStatistics GetIPStatistics() => Fail ? throw new NetworkInformationException() : Stats;
+    }
+
+    private sealed class Statistics(long received, long sent) : IPInterfaceStatistics
+    {
+        public override long BytesReceived => received;
+        public override long BytesSent => sent;
+        public override long IncomingPacketsDiscarded => throw new NotSupportedException();
+        public override long IncomingPacketsWithErrors => throw new NotSupportedException();
+        public override long IncomingUnknownProtocolPackets => throw new NotSupportedException();
+        public override long NonUnicastPacketsReceived => throw new NotSupportedException();
+        public override long NonUnicastPacketsSent => throw new NotSupportedException();
+        public override long OutgoingPacketsDiscarded => throw new NotSupportedException();
+        public override long OutgoingPacketsWithErrors => throw new NotSupportedException();
+        public override long OutputQueueLength => throw new NotSupportedException();
+        public override long UnicastPacketsReceived => throw new NotSupportedException();
+        public override long UnicastPacketsSent => throw new NotSupportedException();
+    }
+
+    private sealed class Properties(int index) : IPInterfaceProperties
+    {
+        public override IPv4InterfaceProperties GetIPv4Properties() => new IPv4(index);
+        public override IPv6InterfaceProperties GetIPv6Properties() => throw new NotSupportedException();
+        public override bool IsDnsEnabled => throw new NotSupportedException();
+        public override string DnsSuffix => throw new NotSupportedException();
+        public override bool IsDynamicDnsEnabled => throw new NotSupportedException();
+        public override UnicastIPAddressInformationCollection UnicastAddresses => throw new NotSupportedException();
+        public override MulticastIPAddressInformationCollection MulticastAddresses => throw new NotSupportedException();
+        public override IPAddressInformationCollection AnycastAddresses => throw new NotSupportedException();
+        public override IPAddressCollection DnsAddresses => throw new NotSupportedException();
+        public override GatewayIPAddressInformationCollection GatewayAddresses => throw new NotSupportedException();
+        public override IPAddressCollection DhcpServerAddresses => throw new NotSupportedException();
+        public override IPAddressCollection WinsServersAddresses => throw new NotSupportedException();
+    }
+
+    private sealed class IPv4(int index) : IPv4InterfaceProperties
+    {
+        public override int Index => index;
+        public override bool UsesWins => throw new NotSupportedException();
+        public override bool IsDhcpEnabled => throw new NotSupportedException();
+        public override bool IsAutomaticPrivateAddressingActive => throw new NotSupportedException();
+        public override bool IsAutomaticPrivateAddressingEnabled => throw new NotSupportedException();
+        public override bool IsForwardingEnabled => throw new NotSupportedException();
+        public override int Mtu => throw new NotSupportedException();
+    }
+
+    private sealed class Device(string name, HardwareType type) : Hardware(name,
+        type == HardwareType.Network ? new Identifier("nic", name) : new Identifier(name), new Settings())
     {
         public override HardwareType HardwareType => type;
         public override void Update() { }
