@@ -1,6 +1,9 @@
 #nullable enable
 
 using System;
+using System.Collections.Generic;
+using System.Linq;
+using System.Threading.Tasks;
 using Cerith.Core;
 using Cerith.TelemetryService;
 using LibreHardwareMonitor.Hardware;
@@ -11,6 +14,87 @@ namespace Cerith.Telemetry.Tests;
 [TestClass]
 public sealed class HardwareTelemetryProviderTests
 {
+    [TestMethod]
+    public async Task MultiplePackagesDoNotRegisterOrReportOneSocketAsTheSystemTotal()
+    {
+        using var bus = new MetricBus(1);
+        var registry = new MetricRegistry();
+        var a = new Device("a", HardwareType.Cpu);
+        var b = new Device("b", HardwareType.Cpu);
+        a.Expose("CPU Total", 20);
+        b.Expose("CPU Total", 80);
+        using var provider = new HardwareTelemetryProvider(registry, bus, () => [b, a]);
+        var points = new Dictionary<string, MetricSnapshot>();
+        using var tap = bus.Tap(s => points.Add(s.MetricId.Value, s));
+        await provider.PublishNextAsync();
+
+        Assert.AreEqual(MetricState.Unavailable, points["cpu.total.usage"].State);
+        Assert.IsNull(points["cpu.total.usage"].Value);
+        Assert.AreEqual(1, points.Keys.Count(k => k.StartsWith("cpu.", StringComparison.Ordinal)));
+        Assert.IsTrue(points.ContainsKey("ram.usage"));
+    }
+
+    [TestMethod]
+    public async Task LateActivationRemovalAndAmbiguityAreReevaluatedAfterEachRefresh()
+    {
+        using var bus = new MetricBus(1);
+        var gpu = new Device("gpu", HardwareType.GpuIntel);
+        using var provider = new HardwareTelemetryProvider(new MetricRegistry(), bus, () => [gpu]);
+        var readings = new List<MetricSnapshot>();
+        using var tap = bus.Tap(s => { if (s.MetricId.Value == "gpu.0.usage") readings.Add(s); });
+        await provider.PublishNextAsync();
+        gpu.Expose("GPU Core", 25);
+        await provider.PublishNextAsync();
+        gpu.Expose("GPU Core", 65);
+        await provider.PublishNextAsync();
+        gpu.Clear();
+        await provider.PublishNextAsync();
+
+        CollectionAssert.AreEqual(new[] { MetricState.Unavailable, MetricState.Fresh, MetricState.Error, MetricState.Unavailable },
+            readings.Select(s => s.State).ToArray());
+        Assert.AreEqual(25d, readings[1].Value!.Value.AsDouble());
+        Assert.AreEqual("ambiguous_sensor", readings[2].ErrorCode);
+        Assert.IsNull(readings[3].Value);
+    }
+
+    private sealed class Device(string name, HardwareType type) : Hardware(name, new Identifier(name), new Settings())
+    {
+        public override HardwareType HardwareType => type;
+        public override void Update() { }
+        public void Expose(string sensor, float load) => ActivateSensor(new Load(this, sensor, load));
+        public void Clear() => _active.Clear();
+    }
+
+    private sealed class Settings : ISettings
+    {
+        public bool Contains(string name) => false;
+        public void SetValue(string name, string value) => throw new NotSupportedException();
+        public string GetValue(string name, string value) => value;
+        public void Remove(string name) => throw new NotSupportedException();
+    }
+
+    private sealed class Load(IHardware device, string name, float load) : ISensor
+    {
+        public string Name { get; set; } = name;
+        public SensorType SensorType => SensorType.Load;
+        public float? Value => load;
+        public IHardware Hardware => device;
+        public Identifier Identifier => new(device.Identifier, Name);
+        public int Index => 0;
+        public bool IsDefaultHidden => false;
+        public IControl Control => throw new NotSupportedException();
+        public float? Max => throw new NotSupportedException();
+        public float? Min => throw new NotSupportedException();
+        public IReadOnlyList<IParameter> Parameters => [];
+        public IEnumerable<SensorValue> Values => [];
+        public TimeSpan ValuesTimeWindow { get; set; }
+        public void Accept(IVisitor visitor) => visitor.VisitSensor(this);
+        public void Traverse(IVisitor visitor) => throw new NotSupportedException();
+        public void ResetMin() => throw new NotSupportedException();
+        public void ResetMax() => throw new NotSupportedException();
+        public void ClearValues() => throw new NotSupportedException();
+    }
+
     [TestMethod]
     public void DiagnosticSummarySeparatesMeasuredZeroAbsenceAndKnownFailure()
     {
