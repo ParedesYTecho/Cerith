@@ -245,6 +245,14 @@ internal sealed class CodexQuotaProvider : IDisposable
                     finalRead.Status == CodexAuthStatus.Ready &&
                     StringComparer.Ordinal.Equals(finalRead.Identity!.StableId, requestAuth.StableId);
 
+                // A 429 throttles this endpoint even when the credential changed during the request.
+                // Keep the monotonic deadline independent of owner-specific snapshots.
+                if (failureCode == "rate_limited")
+                {
+                    _rateLimitFailures++;
+                    SetRetryNotBeforeLocked(retryAfter ?? GetBackoffDelay(_rateLimitFailures));
+                }
+
                 if (!acceptResult)
                 {
                     ScheduleNextPollLocked(PollInterval);
@@ -259,15 +267,12 @@ internal sealed class CodexQuotaProvider : IDisposable
                 }
                 else if (failureCode == "rate_limited")
                 {
-                    _rateLimitFailures++;
-                    var delay = retryAfter ?? GetBackoffDelay(_rateLimitFailures);
-                    SetRetryNotBeforeLocked(delay);
                     PreserveCacheOnFailureLocked("rate_limited", MetricState.Error, receivedAt);
                     ScheduleNextPollLocked(PollInterval);
                 }
                 else if (failureCode is not null)
                 {
-                    if (failureCode != "rate_limited") _rateLimitFailures = 0;
+                    _rateLimitFailures = 0;
                     if (failureCode is "offline" or "timeout" or "upstream_unavailable")
                         PreserveCacheOnFailureLocked(failureCode, noCacheFailureState, receivedAt);
                     else
@@ -434,8 +439,6 @@ internal sealed class CodexQuotaProvider : IDisposable
             {
                 InvalidateOwnerWorkLocked();
                 ClearCacheLocked(observedAt);
-                _rateLimitFailures = 0;
-                _retryNotBeforeTimestamp = 0;
             }
             _activeAuth = null;
             _rejectedToken = null;
@@ -444,24 +447,20 @@ internal sealed class CodexQuotaProvider : IDisposable
             return;
         }
 
-        var changedOwner = _activeAuth is not null &&
+        var newOwner = _activeAuth is null ||
             !StringComparer.Ordinal.Equals(_activeAuth.StableId, read.Identity.StableId);
         var changedToken = _activeAuth is not null &&
             !StringComparer.Ordinal.Equals(_activeAuth.AccessToken, read.Identity.AccessToken);
-        if (changedOwner)
+        if (newOwner)
         {
             InvalidateOwnerWorkLocked();
             ClearCacheLocked(observedAt);
             ClearToStateLocked(MetricState.Unavailable, null, observedAt);
             _rejectedToken = null;
-            _rateLimitFailures = 0;
-            _retryNotBeforeTimestamp = 0;
         }
         else if (changedToken)
         {
             InvalidateOwnerWorkLocked();
-            _rateLimitFailures = 0;
-            _retryNotBeforeTimestamp = 0;
             if (_rejectedToken is not null &&
                 !StringComparer.Ordinal.Equals(_rejectedToken, read.Identity.AccessToken))
             {
