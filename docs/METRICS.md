@@ -156,6 +156,9 @@ One sample can feed:
 - multiple widgets.
 
 CER-M1-001 uses `cpu.total.usage` as a provider-independent percentage (`double`, `%`). A finite reading in the 0–100 domain is `Fresh`/`Measured`; a missing reading is `Unavailable`/`Unknown`, and a failed refresh or invalid reading is `Error`/`Unknown` with a sanitized code. No missing or invalid reading is published as zero.
+With zero or multiple discovered CPU packages, the total remains Unavailable. [LHM 0.9.6 CpuLoad](https://github.com/LibreHardwareMonitor/LibreHardwareMonitor/blob/v0.9.6/LibreHardwareMonitorLib/Hardware/Cpu/CpuLoad.cs) starts each package at index zero in the Windows times array. Per-package values would be misleading. Multi-socket behavior has been tested with simulated devices only.
+
+Each refresh matches currently active sensors after updating the device. A channel can appear late, become ambiguous or disappear. This does not detect a driver returning an old value with no explicit failure.
 
 CER-M1-002 adds the following measured metrics. RAM uses one `GlobalMemoryStatusEx` physical-memory sample: `ram.total.bytes` and `ram.available.bytes` are the API values, `ram.used.bytes = total - available`, and `ram.usage = 100 × used / total`. Byte values are `long`; usage is `double`. A zero total, inconsistent available value, or failed API call produces `Error` without a value. This baseline does not activate LHM's Memory/SPD group.
 

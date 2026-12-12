@@ -22,23 +22,29 @@ internal sealed class HardwareTelemetryProvider : IDisposable
     {
         IsCpuEnabled = true, IsGpuEnabled = true, IsStorageEnabled = true, IsNetworkEnabled = true
     };
+    private readonly Func<IList<IHardware>> _discover;
     private readonly MetricBus _bus;
-    private readonly (IHardware Hardware, MetricDescriptor Descriptor, ISensor? Sensor, SensorType Type, bool Ambiguous)[] _sensors;
+    private readonly (IHardware Hardware, MetricDescriptor Descriptor, SensorType Type, string? Name)[] _sensors;
     private readonly MetricDescriptor[] _memory;
+    private readonly MetricDescriptor _total = new(new MetricId("cpu.total.usage"), "CPU Total Usage", "percentage",
+        MetricValueKind.Double, unit: "%");
     public (int Cpu, int Gpu, int Storage, int Network) Discovered { get; private set; }
 
-    public HardwareTelemetryProvider(MetricRegistry registry, MetricBus bus)
+    public HardwareTelemetryProvider(MetricRegistry registry, MetricBus bus, Func<IList<IHardware>>? discover = null)
     {
         ArgumentNullException.ThrowIfNull(registry);
         _bus = bus ?? throw new ArgumentNullException(nameof(bus));
         try
         {
-            _computer.Open();
-            var bindings = new List<(IHardware, MetricDescriptor, ISensor?, SensorType, bool)>();
-            var hardware = _computer.Hardware;
-            foreach (var cpu in hardware.Where(h => h.HardwareType == HardwareType.Cpu))
-                Add(cpu, "cpu.total.usage", "CPU Total Usage", "percentage", "%", MetricValueKind.Double,
-                    SensorType.Load, "CPU Total");
+            if (discover is null) _computer.Open();
+            _discover = discover ?? (() => _computer.Hardware);
+            var bindings = new List<(IHardware, MetricDescriptor, SensorType, string?)>();
+            var hardware = _discover();
+            var cpus = hardware.Where(h => h.HardwareType == HardwareType.Cpu).ToArray();
+            // LHM 0.9.6 indexes system-wide times from zero for each package.
+            if (cpus.Length == 1) bindings.Add((cpus[0], _total, SensorType.Load, "CPU Total"));
+            else if (!registry.TryRegister(_total))
+                throw new InvalidOperationException($"Metric registration failed: {_total.Id}");
 
             var gpus = hardware
                 .Where(h => h.HardwareType is HardwareType.GpuAmd or HardwareType.GpuNvidia or HardwareType.GpuIntel)
@@ -69,7 +75,7 @@ internal sealed class HardwareTelemetryProvider : IDisposable
                 .OrderBy(h => h.Identifier.ToString(), StringComparer.Ordinal).ToArray();
             var network = hardware.Where(h => h.HardwareType == HardwareType.Network)
                 .OrderBy(h => h.Identifier.ToString(), StringComparer.Ordinal).ToArray();
-            Discovered = (hardware.Count(h => h.HardwareType == HardwareType.Cpu), gpus.Length, storage.Length, network.Length);
+            Discovered = (cpus.Length, gpus.Length, storage.Length, network.Length);
             if (storage.Select(h => h.Identifier.ToString()).Distinct(StringComparer.Ordinal).Count() != storage.Length ||
                 network.Select(h => h.Identifier.ToString()).Distinct(StringComparer.Ordinal).Count() != network.Length)
                 throw new InvalidOperationException("Duplicate storage or network identifiers.");
@@ -112,9 +118,8 @@ internal sealed class HardwareTelemetryProvider : IDisposable
             void Add(IHardware hardware, string id, string title, string semantic, string unit, MetricValueKind valueKind,
                 SensorType type, string? name)
             {
-                var matches = hardware.Sensors.Where(s => s.SensorType == type && (name is null || s.Name == name)).ToArray();
                 bindings.Add((hardware, new MetricDescriptor(new MetricId(id), title, semantic, valueKind, unit: unit),
-                    matches.Length == 1 ? matches[0] : null, type, matches.Length > 1));
+                    type, name));
             }
         }
         catch
@@ -127,12 +132,21 @@ internal sealed class HardwareTelemetryProvider : IDisposable
     public async ValueTask<HardwareDiagnosticSummary> PublishNextAsync(CancellationToken cancellationToken = default)
     {
         var diagnostics = new HardwareDiagnosticSummary();
-        var present = _computer.Hardware.ToHashSet(ReferenceEqualityComparer.Instance);
+        if (Discovered.Cpu != 1)
+            await Publish(_total.Id, null, MetricState.Unavailable, HardwareSource, null, diagnostics, cancellationToken);
+        var present = _discover().ToHashSet(ReferenceEqualityComparer.Instance);
         foreach (var group in _sensors.GroupBy(s => s.Hardware))
         {
             string? refreshError = null;
-            var removed = group.Key.HardwareType is HardwareType.Storage or HardwareType.Network && !present.Contains(group.Key);
-            try { if (!removed) group.Key.Update(); }
+            ISensor[] sensors = [];
+            try
+            {
+                if (present.Contains(group.Key))
+                {
+                    group.Key.Update();
+                    sensors = group.Key.Sensors;
+                }
+            }
             catch (Exception) when (!cancellationToken.IsCancellationRequested)
             {
                 refreshError = group.Key.HardwareType switch
@@ -148,13 +162,23 @@ internal sealed class HardwareTelemetryProvider : IDisposable
                 var state = MetricState.Unavailable;
                 MetricValue? value = null;
                 string? error = refreshError;
-                if (error is null && binding.Ambiguous) error = "ambiguous_sensor";
                 try
                 {
+                    ISensor? match = null;
+                    foreach (var sensor in sensors)
+                    {
+                        if (sensor.SensorType != binding.Type || (binding.Name is not null && sensor.Name != binding.Name)) continue;
+                        if (match is not null)
+                        {
+                            error = "ambiguous_sensor";
+                            break;
+                        }
+                        match = sensor;
+                    }
                     // LHM 0.9.6 turns missing TotalFreeSize into a Free Space value of zero.
                     var freeSpaceKnown = !binding.Descriptor.Id.Value.EndsWith(".free.bytes", StringComparison.Ordinal) ||
-                        binding.Hardware.Sensors.Any(s => s.SensorType == SensorType.Load && s.Name == "Used Space" && s.Value.HasValue);
-                    if (!removed && freeSpaceKnown && error is null && binding.Sensor?.Value is float reading)
+                        sensors.Any(s => s.SensorType == SensorType.Load && s.Name == "Used Space" && s.Value.HasValue);
+                    if (freeSpaceKnown && error is null && match?.Value is float reading)
                     {
                         var positive = binding.Hardware.HardwareType == HardwareType.Storage &&
                             binding.Descriptor.Id.Value.EndsWith(".total.bytes", StringComparison.Ordinal);
