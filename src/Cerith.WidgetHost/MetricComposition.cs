@@ -47,7 +47,7 @@ internal sealed class MetricComposition
         foreach (var row in Rows) row.Validate();
     }
 
-    internal static MetricComposition Default => new([
+    internal static MetricComposition Default => new((CompositionRow[])[
         new(CompositionKind.Text, "cpu.total.usage", "0.0"),
         new(CompositionKind.Bar, "cpu.total.usage", "0.0", 0, 100),
         new(CompositionKind.Ring, "cpu.total.usage", "0.0", 0, 100),
