@@ -422,7 +422,15 @@ public sealed partial class HistoryStore : IDisposable
     {
         using var statement = _db.Prepare("SELECT id, name, kind FROM metric");
         while (statement.Step())
-            _metrics[statement.Text(1)!] = (statement.Int64(0), (MetricValueKind)statement.Int64(2));
+        {
+            if (!statement.IsInteger(0) || !statement.IsText(1) || !statement.IsInteger(2))
+                throw new InvalidDataException("Invalid metric catalog entry.");
+            var name = statement.Text(1);
+            var kind = statement.Int64(2);
+            if (string.IsNullOrWhiteSpace(name) || name != name.Trim() || kind is < 0 or > int.MaxValue ||
+                !Enum.IsDefined((MetricValueKind)kind) || !_metrics.TryAdd(name, (statement.Int64(0), (MetricValueKind)kind)))
+                throw new InvalidDataException("Invalid metric catalog entry.");
+        }
     }
 
     private static bool TryDecimal(string? text, out decimal value) =>
