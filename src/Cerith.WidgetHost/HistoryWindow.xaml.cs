@@ -20,7 +20,6 @@ namespace Cerith.WidgetHost;
 public sealed partial class HistoryWindow : Window
 {
     private static readonly double[] Hours = [0.25, 1, 6, 24, 168, 720];
-    private readonly Func<MetricId, MetricDescriptor?> _describe;
     private HistoryChart? _chart;
     private DateTimeOffset _from;
     private TimeSpan _duration;
@@ -28,9 +27,8 @@ public sealed partial class HistoryWindow : Window
     private bool _closed;
     private string _summary = "";
 
-    internal HistoryWindow(Func<MetricId, MetricDescriptor?> describe, AppWindow owner)
+    internal HistoryWindow(AppWindow owner)
     {
-        _describe = describe;
         InitializeComponent();
         Title = "Cerith — History";
         ExtendsContentIntoTitleBar = true;
@@ -74,16 +72,27 @@ public sealed partial class HistoryWindow : Window
         if (!_reading) DispatcherQueue.TryEnqueue(Reload);
     }
 
-    private sealed record ReportData(string[] Names, MetricId? Id, HistorySeries? Series, IReadOnlyList<HistorySession> Games);
+    private sealed record ReportData(string[] Names, string? Selected, HistorySeries? Series, IReadOnlyList<HistorySession> Games);
+
+    private static string Label(HistoryMetric metric)
+    {
+        var name = $"#{metric.SeriesId}  {metric.MetricId.Value}";
+        if (metric.IsLegacy) return name + "  (legacy: identity unknown)";
+        var unit = metric.Unit is null ? "" : $"  ({metric.Unit})";
+        var window = metric.WindowDuration is { } duration ? $"  [{duration:c}]" : "";
+        return $"{name}{unit}{window}  {metric.Source ?? "source unknown"}";
+    }
 
     private static ReportData Read(string? selected, DateTimeOffset from, DateTimeOffset to)
     {
         using var store = HistoryStore.OpenReader(HistoryStore.DefaultPath);
-        var names = store.ReadMetrics(numericOnly: true).Select(m => m.Value).ToArray();
-        var name = selected is not null && names.Contains(selected) ? selected :
-            names.FirstOrDefault(n => n == "cpu.total.usage") ?? names.FirstOrDefault();
-        var id = name is null ? null : new MetricId(name);
-        return new(names, id, id is null ? null : store.ReadSeries(id, from, to), store.ReadSessions(from, to));
+        var catalog = store.ReadCatalog(numericOnly: true);
+        var names = catalog.Select(Label).ToArray();
+        var index = Array.IndexOf(names, selected);
+        if (index < 0) index = Math.Max(0, catalog.ToList().FindIndex(m => m.MetricId.Value == "cpu.total.usage"));
+        if (catalog.Count == 0) return new(names, null, null, store.ReadSessions(from, to));
+        var metric = catalog[index];
+        return new(names, names[index], store.ReadSeries(metric.MetricId, from, to, metric.SeriesId), store.ReadSessions(from, to));
     }
 
     private async void Reload()
@@ -105,21 +114,19 @@ public sealed partial class HistoryWindow : Window
             var data = await Task.Run(() => Read(selected, _from, to));
             if (_closed) return;
             Metric.ItemsSource = data.Names;
-            Metric.SelectedItem = data.Id?.Value;
+            Metric.SelectedItem = data.Selected;
             Activity.Visibility = Visibility.Visible;
             Sessions.Text = data.Games.Count == 0 ? "No gaming sessions recorded in this range." :
                 string.Join(Environment.NewLine, data.Games.Take(5).Select(game =>
                     $"{game.Label}    ·    {game.Start.ToLocalTime():g}   —   {game.End?.ToLocalTime().ToString("g") ?? "Open"}")) +
                 (data.Games.Count > 5 ? $"\nShowing the newest 5 of {data.Games.Count}." : "");
-            if (data.Id is null || data.Series is not { Points.Count: > 0 } series)
+            if (data.Selected is null || data.Series is not { Points.Count: > 0 } series)
             {
-                Message.Text = data.Id is null ? "No numeric readings recorded yet. Refresh after the service collects samples."
+                Message.Text = data.Selected is null ? "No numeric readings recorded yet. Refresh after the service collects samples."
                     : "No fresh readings in this range. Try a longer interval.";
                 return;
             }
-            var descriptor = _describe(data.Id);
-            Heading.Text = (descriptor?.DisplayName ?? data.Id.Value) +
-                (descriptor?.Unit is { Length: > 0 } unit ? $"  ({unit})" : "");
+            Heading.Text = data.Selected;
             var chart = _chart = new HistoryChart(series);
             Average.Text = Format(chart.Mean);
             Minimum.Text = Format(chart.Minimum);

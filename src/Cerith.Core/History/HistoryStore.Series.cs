@@ -27,8 +27,8 @@ public sealed partial class HistoryStore
     {
         var ids = new List<MetricId>();
         using var statement = _db.Prepare(numericOnly
-            ? $"SELECT name FROM metric WHERE kind IN ({(DecimalIndexReady ? NumericKinds : LegacyNumericKinds)}) ORDER BY name"
-            : "SELECT name FROM metric ORDER BY name");
+            ? $"SELECT DISTINCT name FROM metric WHERE kind IN ({(DecimalIndexReady ? NumericKinds : LegacyNumericKinds)}) ORDER BY name"
+            : "SELECT DISTINCT name FROM metric ORDER BY name");
         while (statement.Step()) ids.Add(new MetricId(statement.Text(0)!));
         return ids;
     }
@@ -37,7 +37,7 @@ public sealed partial class HistoryStore
     /// Numeric samples in [from, to). Prefer raw up to two hours, minutes up to three days,
     /// then hours. Fall back to retained aggregates if a finer tier has been pruned.
     /// </summary>
-    public HistorySeries ReadSeries(MetricId id, DateTimeOffset from, DateTimeOffset to)
+    public HistorySeries ReadSeries(MetricId id, DateTimeOffset from, DateTimeOffset to, long? seriesId = null)
     {
         ArgumentNullException.ThrowIfNull(id);
         var span = to - from;
@@ -48,7 +48,7 @@ public sealed partial class HistoryStore
         _db.Execute("BEGIN");
         try
         {
-            if (!TryLookup(id, out var metric) || !IsNumeric(metric.Kind) ||
+            if (!TryLookup(id, seriesId, out var metric) || !IsNumeric(metric.Kind) ||
                 (metric.Kind == MetricValueKind.Decimal && !DecimalIndexReady))
                 return new HistorySeries(resolution, []);
 
@@ -66,7 +66,7 @@ public sealed partial class HistoryStore
             {
                 var points = new List<HistorySeriesPoint>();
                 var gap = false;
-                foreach (var point in ReadRaw(id, from, to, int.MaxValue))
+                foreach (var point in ReadRaw(id, from, to, int.MaxValue, metric.Id))
                 {
                     if (point.State != MetricState.Fresh || point.Value is not { } value)
                     {

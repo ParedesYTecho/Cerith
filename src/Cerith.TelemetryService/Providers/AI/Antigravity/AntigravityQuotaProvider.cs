@@ -27,6 +27,7 @@ internal sealed class AntigravityQuotaProvider : IDisposable
     ];
 
     private readonly MetricBus _bus;
+    private readonly QuotaScope _history = new();
     private readonly MetricDescriptor[] _descriptors;
     private readonly Func<CancellationToken, Task<AntigravityQuotaAcquisition>> _acquire;
     private readonly Func<AntigravityOwnerKey, CancellationToken, Task<AntigravityOwnerVerification>> _verifyOwner;
@@ -534,7 +535,7 @@ internal sealed class AntigravityQuotaProvider : IDisposable
 
     private MetricSnapshot Snapshot(int index, MetricValue? value, DateTimeOffset observedAt, MetricState state,
         MetricConfidence confidence, string? errorCode) =>
-        new(_descriptors[index].Id, value, observedAt, state, confidence, Source, errorCode);
+        new(_descriptors[index].Id, value, observedAt, state, confidence, Source, errorCode) { Scope = _activeOwner is null ? null : _history.ForGeneration(_ownerGeneration) };
 
     private async Task PollLoopAsync(CancellationToken cancellationToken)
     {

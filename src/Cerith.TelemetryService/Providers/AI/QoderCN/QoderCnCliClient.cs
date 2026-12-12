@@ -27,6 +27,7 @@ internal sealed class QoderCnCliClient
 
     private readonly string? _executablePath;
     private readonly TimeSpan _processTimeout;
+    private readonly QuotaScope _history = new();
 
     public QoderCnCliClient()
         : this(FindExecutableFromPath(Environment.GetEnvironmentVariable("PATH")), ProcessTimeout)
@@ -69,7 +70,7 @@ internal sealed class QoderCnCliClient
             process = candidate;
             stderrDrain = DrainStandardErrorAsync(process.StandardError.BaseStream);
             return await QueryUsageAsync(process.StandardInput.BaseStream, process.StandardOutput.BaseStream,
-                linked.Token).ConfigureAwait(false);
+                linked.Token, _history).ConfigureAwait(false);
         }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
         {
@@ -210,7 +211,7 @@ internal sealed class QoderCnCliClient
     }
 
     internal static async Task<QoderCnQuotaReading> QueryUsageAsync(Stream input, Stream output,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken, QuotaScope? history = null)
     {
         ArgumentNullException.ThrowIfNull(input);
         ArgumentNullException.ThrowIfNull(output);
@@ -259,7 +260,7 @@ internal sealed class QoderCnCliClient
         }
 
         var payload = Encoding.UTF8.GetBytes(usageResponse.GetRawText());
-        return QoderCnQuotaParser.Parse(payload);
+        return QoderCnQuotaParser.Parse(payload) with { Scope = history?.ForVerifiedOwner(accountBeforeUserId) };
     }
 
     private static async Task<JsonElement> RequestAsync(Stream input, QoderCnCliOutputReader reader, string type,

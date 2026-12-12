@@ -3,6 +3,8 @@
 using System;
 using System.IO;
 using System.Linq;
+using System.Text;
+using System.Threading.Tasks;
 using Cerith.Core;
 using Cerith.Core.History;
 using Microsoft.VisualStudio.TestTools.UnitTesting;
@@ -33,6 +35,181 @@ public sealed class HistoryStoreTests
 
     private static MetricSnapshot Gap(MetricId id, DateTimeOffset at, MetricState state) =>
         new(id, null, at, state, MetricConfidence.Unknown);
+
+    private static void UseLegacyCatalog(SqliteHandle db, int version)
+    {
+        db.Execute($"PRAGMA user_version={version}");
+        db.Execute("ALTER TABLE metric RENAME TO current_metric");
+        db.Execute("CREATE TABLE metric(id INTEGER PRIMARY KEY,name TEXT NOT NULL UNIQUE,kind INTEGER NOT NULL)");
+        db.Execute("INSERT INTO metric SELECT id,name,kind FROM current_metric");
+        db.Execute("DROP TABLE current_metric");
+    }
+
+    [TestMethod]
+    [DataRow("DROP TABLE metric")]
+    [DataRow("INSERT INTO sample VALUES(42,1,0,0,7,NULL)")]
+    [DataRow("INSERT INTO rollup VALUES(60000,42,0,1,7,7,7)")]
+    [DataRow("INSERT INTO session_stat VALUES(1,42,1,7,7,7)")]
+    public void UpgradeCannotReassignOrphanedHistoryToNewCatalogEntries(string damage)
+    {
+        using (HistoryStore.OpenWriter(DbPath)) { }
+        using (var raw = new SqliteHandle(DbPath, readOnly: false, busyMilliseconds: 500))
+        {
+            UseLegacyCatalog(raw, 4);
+            raw.Execute(damage);
+        }
+        Assert.ThrowsExactly<InvalidDataException>(() => HistoryStore.OpenWriter(DbPath).Dispose());
+        using var check = new SqliteHandle(DbPath, readOnly: true, busyMilliseconds: 500);
+        Assert.AreEqual(4L, check.ScalarInt64("PRAGMA user_version"));
+        Assert.AreEqual(damage == "DROP TABLE metric" ? 0L : 3L, check.ScalarInt64("SELECT count(*) FROM pragma_table_info('metric')"));
+        Assert.AreEqual(damage == "DROP TABLE metric" ? 0L : 1L, check.ScalarInt64(
+            "SELECT (SELECT count(*) FROM sample)+(SELECT count(*) FROM rollup)+(SELECT count(*) FROM session_stat)"));
+    }
+
+    [TestMethod]
+    public void UpgradeNeverAttributesLegacySamplesRollupsOrStatsToTheCurrentDescriptor()
+    {
+        var registry = new MetricRegistry();
+        registry.TryRegister(new(Cpu, "Load", "percentage", MetricValueKind.Double, unit: "%"));
+        using (var seed = HistoryStore.OpenWriter(DbPath))
+        {
+            seed.Append([Fresh(HistoryStore.SessionMetric, MetricValue.From("demo"), T0), Fresh(Cpu, MetricValue.From(11d), T0)]);
+            seed.Maintain(T0.AddHours(2), HistoryRetention.Default);
+        }
+        using (var raw = new SqliteHandle(DbPath, readOnly: false, busyMilliseconds: 500))
+            UseLegacyCatalog(raw, 4);
+        long oldId;
+        using (var reader = HistoryStore.OpenReader(DbPath))
+        {
+            var old = reader.ReadCatalog(numericOnly: true).Single();
+            Assert.IsTrue(old.IsLegacy);
+            oldId = old.SeriesId;
+        }
+
+        for (var pass = 0; pass < 2; pass++)
+        {
+            using var store = HistoryStore.OpenWriter(DbPath, registry);
+            store.Append([Fresh(Cpu, MetricValue.From(99d), T0)]);
+            var catalog = store.ReadCatalog(numericOnly: true);
+            Assert.AreEqual(2, catalog.Count);
+            var prior = catalog.Single(m => m.IsLegacy);
+            var current = catalog.Single(m => !m.IsLegacy);
+            Assert.AreEqual(oldId, prior.SeriesId);
+            Assert.IsNull(prior.Unit);
+            Assert.AreEqual("%", current.Unit);
+            Assert.AreEqual(oldId, store.ReadSessions(T0, T0.AddHours(1)).Single().Stats.Single().SeriesId);
+            foreach (var m in catalog)
+            {
+                var value = m.IsLegacy ? 11d : 99d;
+                Assert.AreEqual(value, store.ReadRaw(Cpu, T0, T0.AddHours(1), seriesId: m.SeriesId).Single().Value!.Value.AsDouble());
+                foreach (var width in new[] { TimeSpan.FromMinutes(1), TimeSpan.FromHours(1) })
+                {
+                    var bucket = store.ReadRollup(Cpu, width, T0, T0.AddHours(1), m.SeriesId).Single();
+                    Assert.AreEqual((value, 1L), (bucket.Average, bucket.Count));
+                }
+                Assert.AreEqual(value, store.ReadSeries(Cpu, T0, T0.AddDays(7), m.SeriesId).Points.Single().Average);
+            }
+            Assert.ThrowsExactly<InvalidOperationException>(() => store.ReadSeries(Cpu, T0, T0.AddHours(1)));
+            Assert.ThrowsExactly<InvalidOperationException>(() => store.ReadRaw(Cpu, T0, T0.AddHours(1)));
+            Assert.ThrowsExactly<InvalidOperationException>(() => store.ReadRollup(Cpu, TimeSpan.FromHours(1), T0, T0.AddHours(1)));
+        }
+    }
+
+    [TestMethod]
+    [DataRow("gpu")]
+    [DataRow("network")]
+    [DataRow("storage")]
+    public void ReplacementAndReorderingDoNotSpliceOrdinalSeries(string prefix)
+    {
+        var first = new MetricId(prefix + ".0.usage");
+        var second = new MetricId(prefix + ".1.usage");
+        void Discover(double a, double b)
+        {
+            var registry = new MetricRegistry();
+            foreach (var id in new[] { first, second })
+                registry.TryRegister(new(id, "Adapter", "percentage", MetricValueKind.Double, unit: "%"));
+            using var writer = HistoryStore.OpenWriter(DbPath, registry);
+            writer.Append([Fresh(first, MetricValue.From(a), T0), Fresh(second, MetricValue.From(b), T0),
+                Fresh(first, MetricValue.From(a), T0.AddSeconds(1)), Fresh(second, MetricValue.From(b), T0.AddSeconds(1))]);
+        }
+        Discover(10, 20);
+        Discover(20, 10);
+        Discover(90, 10);
+        using var store = HistoryStore.OpenReader(DbPath);
+        var all = store.ReadCatalog();
+        Assert.AreEqual(6, all.Count);
+        var series = all.Where(m => m.MetricId == first)
+            .Select(m => store.ReadSeries(first, T0, T0.AddHours(1), m.SeriesId)).ToArray();
+        CollectionAssert.AreEquivalent(new[] { 10d, 20d, 90d }, series.Select(s => s.Points.First().Average).ToArray());
+        Assert.IsTrue(series.All(s => s.Points.Count == 2 && s.Points.First().Average == s.Points.Last().Average));
+        Assert.AreEqual(0, store.ReadRaw(second, T0, T0.AddHours(1), seriesId: all.First(m => m.MetricId == first).SeriesId).Count);
+    }
+
+    [TestMethod]
+    public void SameNameAndSourceWithChangedUnitsAndUntrustedLabelsRemainDistinct()
+    {
+        foreach (var unit in new[] { "%", "B", "unit-canary" })
+        {
+            var registry = new MetricRegistry();
+            registry.TryRegister(new(Cpu, "Sensor", "value", MetricValueKind.Double, unit: unit));
+            using var store = HistoryStore.OpenWriter(DbPath, registry);
+            store.Append([
+                new(Cpu, MetricValue.From(10d), T0, MetricState.Fresh, MetricConfidence.Measured, "Windows"),
+                new(Cpu, MetricValue.From(20d), T0, MetricState.Fresh, MetricConfidence.Measured, "source-canary"),
+                new(Cpu, MetricValue.From(30d), T0, MetricState.Fresh, MetricConfidence.Measured, "other-canary")
+            ]);
+        }
+        using var reader = HistoryStore.OpenReader(DbPath);
+        var catalog = reader.ReadCatalog();
+        Assert.AreEqual(9, catalog.Count);
+        CollectionAssert.AreEquivalent(new string?[] { "%", "B", null }, catalog.Where(m => m.Source == "Windows").Select(m => m.Unit).ToArray());
+        Assert.IsFalse(Encoding.UTF8.GetString(File.ReadAllBytes(DbPath)).Contains("canary", StringComparison.Ordinal));
+    }
+
+    [TestMethod]
+    public async Task QuotaEpochAndWindowSeparateCollisionsGapsAndAggregatesButDoNotTravelOnIpc()
+    {
+        var id = new MetricId("ai.codex.quota.primary.remaining");
+        var a = new MetricScope();
+        var b = new MetricScope();
+        MetricSnapshot Sample(MetricScope? scope, int? hours, double? value = null) =>
+            new(id, value is null ? null : MetricValue.From(value.Value), value is null ? T0.AddSeconds(1) : T0,
+                value is null ? MetricState.Unavailable : MetricState.Fresh,
+                value is null ? MetricConfidence.Unknown : MetricConfidence.Measured, "Codex.Usage.ReadOnly.v1")
+            { Scope = scope, WindowDuration = hours is null ? null : TimeSpan.FromHours(hours.Value) };
+
+        using var store = HistoryStore.OpenWriter(DbPath);
+        var result = store.Append([Sample(a, 5, 10), Sample(b, 5, 20), Sample(b, 24, 30), Sample(b, null, 40),
+            Sample(a, 5), Sample(b, 5), Sample(b, 24), Sample(b, null), Sample(b, 5),
+            Sample(null, 5, 100), Sample(b, 0, 100)]);
+        Assert.AreEqual(new HistoryAppendResult(9, 2), result);
+        var catalog = store.ReadCatalog();
+        Assert.AreEqual(4, catalog.Count);
+        Assert.IsTrue(catalog.All(m => store.ReadRaw(id, T0, T0.AddHours(1), seriesId: m.SeriesId).Count == 2));
+        store.Maintain(T0.AddDays(100), HistoryRetention.Default);
+        var means = catalog.Select(m => store.ReadSeries(id, T0, T0.AddDays(7), m.SeriesId).Points.Single().Average);
+        CollectionAssert.AreEquivalent(new[] { 10d, 20d, 30d, 40d }, means.ToArray());
+        using var wire = new MemoryStream();
+        await MetricIpcProtocol.WriteSnapshotAsync(wire, Sample(a, 5, 10));
+        Assert.IsFalse(Encoding.UTF8.GetString(wire.ToArray()).Contains(a.Epoch, StringComparison.Ordinal));
+        wire.Position = 0;
+        var decoded = await MetricIpcProtocol.ReadSnapshotAsync(wire);
+        Assert.IsNull(decoded.Scope);
+        Assert.IsNull(decoded.WindowDuration);
+    }
+
+    [TestMethod]
+    public void SameInstantDifferentOriginsKeepSeparateSessionStats()
+    {
+        using var store = HistoryStore.OpenWriter(DbPath);
+        store.Append([
+            Fresh(HistoryStore.SessionMetric, MetricValue.From("demo"), T0),
+            new(Cpu, MetricValue.From(10d), T0, MetricState.Fresh, MetricConfidence.Measured, "LibreHardwareMonitor"),
+            new(Cpu, MetricValue.From(90d), T0, MetricState.Fresh, MetricConfidence.Measured, "GetSystemTimes")
+        ]);
+        var stats = store.ReadSessions(T0, T0.AddMinutes(1)).Single().Stats;
+        CollectionAssert.AreEquivalent(new[] { 10d, 90d }, stats.Select(stat => stat.Average).ToArray());
+    }
 
     [TestMethod]
     [DataRow(null, 1)]
@@ -65,7 +242,7 @@ public sealed class HistoryStoreTests
         using (HistoryStore.OpenWriter(DbPath)) { }
         using (var legacy = new SqliteHandle(DbPath, readOnly: false, busyMilliseconds: 500))
         {
-            legacy.Execute("PRAGMA user_version=3");
+            UseLegacyCatalog(legacy, 3);
             legacy.Execute("INSERT INTO metric VALUES(42,'test.credits',3)");
             legacy.Execute("INSERT INTO sample VALUES(42,1,0,0,NULL,'1.25'),(42,2,0,0,NULL,'3.5')");
             legacy.Execute("CREATE TRIGGER blocked BEFORE UPDATE ON sample WHEN OLD.at=2 BEGIN SELECT RAISE(FAIL,'blocked'); END");
@@ -122,7 +299,7 @@ public sealed class HistoryStoreTests
         }
         using (var legacy = new SqliteHandle(DbPath, readOnly: false, busyMilliseconds: 500))
         {
-            legacy.Execute("PRAGMA user_version=3");
+            UseLegacyCatalog(legacy, 3);
             legacy.Execute("INSERT INTO metric VALUES(42,'test.credits',3)");
             var start = T0.ToUnixTimeMilliseconds();
             for (var index = 0; index < 550; index++)
