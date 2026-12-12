@@ -35,6 +35,97 @@ public sealed class HistoryStoreTests
         new(id, null, at, state, MetricConfidence.Unknown);
 
     [TestMethod]
+    public void DecimalMigrationFailurePreservesVersionAndRollsBackPartialUpdates()
+    {
+        using (HistoryStore.OpenWriter(DbPath)) { }
+        using (var legacy = new SqliteHandle(DbPath, readOnly: false, busyMilliseconds: 500))
+        {
+            legacy.Execute("PRAGMA user_version=3");
+            legacy.Execute("INSERT INTO metric VALUES(42,'test.credits',3)");
+            legacy.Execute("INSERT INTO sample VALUES(42,1,0,0,NULL,'1.25'),(42,2,0,0,NULL,'3.5')");
+            legacy.Execute("CREATE TRIGGER blocked BEFORE UPDATE ON sample WHEN OLD.at=2 BEGIN SELECT RAISE(FAIL,'blocked'); END");
+        }
+        Assert.ThrowsExactly<IOException>(() => HistoryStore.OpenWriter(DbPath));
+        using var check = new SqliteHandle(DbPath, readOnly: true, busyMilliseconds: 500);
+        Assert.AreEqual(3L, check.ScalarInt64("PRAGMA user_version"));
+        Assert.AreEqual(2L, check.ScalarInt64("SELECT count(*) FROM sample WHERE num IS NULL AND txt IS NOT NULL"));
+    }
+
+    [TestMethod]
+    public void DecimalCreditsKeepExactRawTextAndFreshOnlyAnalysisAcrossRetention()
+    {
+        var id = new MetricId("test.credits");
+        const decimal exact = 1.25000000000000000000000001m;
+        using var store = HistoryStore.OpenWriter(DbPath);
+        store.Append([
+            Fresh(HistoryStore.SessionMetric, MetricValue.From("sample"), T0),
+            Fresh(id, MetricValue.From(exact), T0),
+            new(id, MetricValue.From(999m), T0.AddSeconds(1), MetricState.Stale, MetricConfidence.Measured),
+            Fresh(id, MetricValue.From(2.75m), T0.AddSeconds(2)),
+            Gap(HistoryStore.SessionMetric, T0.AddSeconds(3), MetricState.Stopped)
+        ]);
+        Assert.AreEqual(exact, store.ReadRaw(id, T0, T0.AddMinutes(1))[0].Value!.Value.AsDecimal());
+        Assert.AreEqual(id, store.ReadMetrics(numericOnly: true).Single());
+        var raw = store.ReadSeries(id, T0, T0.AddMinutes(1));
+        Assert.AreEqual(2, raw.Points.Count);
+        Assert.IsTrue(raw.Points[1].BreakBefore);
+        Assert.AreEqual(2d, store.ReadSessions(T0, T0.AddHours(1)).Single().Stats.Single().Average);
+        Assert.AreEqual(2d, store.ReadSeries(id, T0, T0.AddDays(1)).Points.Single().Average);
+
+        store.Maintain(T0.AddHours(2), HistoryRetention.Default);
+        var late = Fresh(id, MetricValue.From(5m), T0.AddSeconds(4));
+        store.Append([late, late]);
+        store.Maintain(T0.AddDays(1), HistoryRetention.Default);
+        Assert.AreEqual(0, store.ReadRaw(id, T0, T0.AddHours(1)).Count);
+        Assert.AreEqual(3L, store.ReadSeries(id, T0, T0.AddHours(1)).Points.Single().Count);
+        store.Maintain(T0.AddDays(100), HistoryRetention.Default);
+        var hour = store.ReadSeries(id, T0, T0.AddHours(1)).Points.Single();
+        Assert.AreEqual(3L, hour.Count);
+        Assert.AreEqual(3d, hour.Average);
+        Assert.AreEqual(1.25d, hour.Min);
+        Assert.AreEqual(5d, hour.Max);
+    }
+
+    [TestMethod]
+    public void UpgradeIndexesRetainedTextCreditsOnceAcrossClosedAndOpenBuckets()
+    {
+        var id = new MetricId("test.credits");
+        using (var store = HistoryStore.OpenWriter(DbPath))
+        {
+            store.Append([Fresh(Cpu, MetricValue.From(5d), T0)]);
+            store.Maintain(T0.AddHours(2), HistoryRetention.Default);
+        }
+        using (var legacy = new SqliteHandle(DbPath, readOnly: false, busyMilliseconds: 500))
+        {
+            legacy.Execute("PRAGMA user_version=3");
+            legacy.Execute("INSERT INTO metric VALUES(42,'test.credits',3)");
+            var start = T0.ToUnixTimeMilliseconds();
+            for (var index = 0; index < 550; index++)
+                legacy.Execute($"INSERT INTO sample VALUES(42,{start + index},0,0,NULL,'1.25')");
+            legacy.Execute($"INSERT INTO sample VALUES(42,{start + 7200000},0,0,NULL,'4.75')");
+            legacy.Execute($"INSERT INTO sample VALUES(42,{start + 800},0,0,NULL,'bad')");
+        }
+        using (var reader = HistoryStore.OpenReader(DbPath))
+        {
+            Assert.AreEqual(Cpu, reader.ReadMetrics(numericOnly: true).Single());
+            Assert.AreEqual(0, reader.ReadSeries(id, T0, T0.AddMinutes(1)).Points.Count);
+            Assert.AreEqual(1.25m, reader.ReadRaw(id, T0, T0.AddSeconds(1), limit: 1).Single().Value!.Value.AsDecimal());
+        }
+        for (var pass = 0; pass < 2; pass++)
+        {
+            using var store = HistoryStore.OpenWriter(DbPath);
+            var series = store.ReadSeries(id, T0, T0.AddDays(7));
+            Assert.AreEqual(2, series.Points.Count);
+            Assert.AreEqual(550L, series.Points[0].Count);
+            Assert.AreEqual(1.25d, series.Points[0].Average);
+            Assert.AreEqual(4.75d, series.Points[1].Average);
+            Assert.AreEqual(550, store.ReadSeries(id, T0, T0.AddMinutes(1)).Points.Count);
+            Assert.AreEqual(1L, store.ReadSeries(Cpu, T0, T0.AddDays(7)).Points.Single().Count);
+            store.Maintain(T0.AddHours(4), HistoryRetention.Default);
+        }
+    }
+
+    [TestMethod]
     public void RoundTripsEveryValueKindWithStateAndConfidence()
     {
         using var store = HistoryStore.OpenWriter(DbPath);

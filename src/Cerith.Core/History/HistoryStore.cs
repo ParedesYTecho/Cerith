@@ -25,10 +25,23 @@ public readonly record struct HistoryAppendResult(int Written, int Rejected);
 /// </summary>
 public sealed partial class HistoryStore : IDisposable
 {
-    private const int SchemaVersion = 3, ApplicationId = 0x43455248;
+    private const int SchemaVersion = 4, ApplicationId = 0x43455248;
     private const long MinuteMs = 60_000, HourMs = 3_600_000, RollupDelayMs = 5 * MinuteMs;
     private const int MaxTextBytes = 1024;
-    private const string NumericKinds = "1,2"; // MetricValueKind.Double, Int64
+    private static readonly string LegacyNumericKinds = $"{(int)MetricValueKind.Double},{(int)MetricValueKind.Int64}";
+    private static readonly string NumericKinds = $"{LegacyNumericKinds},{(int)MetricValueKind.Decimal}";
+    private bool DecimalIndexReady => _writer || _db.ScalarInt64("PRAGMA user_version") >= 4;
+
+    private static bool IsNumeric(MetricValueKind? kind) =>
+        kind is MetricValueKind.Double or MetricValueKind.Int64 or MetricValueKind.Decimal;
+
+    private static double Number(MetricValue value) => value.Kind switch
+    {
+        MetricValueKind.Double => value.AsDouble(),
+        MetricValueKind.Int64 => value.AsInt64(),
+        MetricValueKind.Decimal => (double)value.AsDecimal(),
+        _ => throw new ArgumentException("Expected numeric metric.", nameof(value))
+    };
 
     private readonly SqliteHandle _db;
     private readonly bool _writer;
@@ -72,12 +85,13 @@ public sealed partial class HistoryStore : IDisposable
             db.Execute("CREATE TABLE IF NOT EXISTS ai_event(source TEXT NOT NULL, at INTEGER NOT NULL, model TEXT NOT NULL, provider TEXT NOT NULL, " +
                        "input INTEGER NOT NULL, output INTEGER NOT NULL, reasoning INTEGER NOT NULL, cache_read INTEGER NOT NULL, " +
                        "cache_write INTEGER NOT NULL, PRIMARY KEY(source, at)) WITHOUT ROWID");
+            var store = new HistoryStore(db, writer: true);
+            store.LoadMetrics();
+            if (existing < 4) store.IndexRetainedDecimals();
             db.Execute($"PRAGMA application_id={ApplicationId}");
             db.Execute($"PRAGMA user_version={SchemaVersion}");
             db.Execute("COMMIT");
 
-            var store = new HistoryStore(db, writer: true);
-            store.LoadMetrics();
             store.CloseOpenSessions();
             return store;
         }
@@ -125,7 +139,7 @@ public sealed partial class HistoryStore : IDisposable
             {
                 var at = snapshot.ObservedAt.ToUnixTimeMilliseconds();
                 var late = at < minuteUntil && snapshot.State == MetricState.Fresh &&
-                    snapshot.Value?.Kind is MetricValueKind.Double or MetricValueKind.Int64;
+                    IsNumeric(snapshot.Value?.Kind);
                 if (!TryWrite(snapshot, late, out var changed, out var compressed))
                 {
                     rejected++;
@@ -334,7 +348,11 @@ public sealed partial class HistoryStore : IDisposable
             case MetricValueKind.Boolean: number = value.AsBoolean() ? 1L : 0L; return true;
             case MetricValueKind.TimeSpan: number = value.AsTimeSpan().Ticks; return true;
             case MetricValueKind.DateTimeOffset: number = value.AsDateTimeOffset().ToUnixTimeMilliseconds(); return true;
-            case MetricValueKind.Decimal: text = value.AsDecimal().ToString(CultureInfo.InvariantCulture); return true;
+            case MetricValueKind.Decimal:
+                // The raw value stays exact. Only charts and aggregates use the binary64 projection.
+                text = value.AsDecimal().ToString(CultureInfo.InvariantCulture);
+                number = Number(value);
+                return true;
             case MetricValueKind.String:
                 text = value.AsString();
                 return Encoding.UTF8.GetByteCount(text) <= MaxTextBytes;
@@ -349,8 +367,8 @@ public sealed partial class HistoryStore : IDisposable
         {
             var text = row.Text(4);
             if (text is null) return null;
-            return kind == MetricValueKind.String ? MetricValue.From(text)
-                : MetricValue.From(decimal.Parse(text, CultureInfo.InvariantCulture));
+            if (kind == MetricValueKind.String) return MetricValue.From(text);
+            return TryDecimal(text, out var value) ? MetricValue.From(value) : null;
         }
 
         if (row.IsNull(3)) return null;
@@ -405,6 +423,49 @@ public sealed partial class HistoryStore : IDisposable
         using var statement = _db.Prepare("SELECT id, name, kind FROM metric");
         while (statement.Step())
             _metrics[statement.Text(1)!] = (statement.Int64(0), (MetricValueKind)statement.Int64(2));
+    }
+
+    private static bool TryDecimal(string? text, out decimal value) =>
+        decimal.TryParse(text, NumberStyles.AllowLeadingSign | NumberStyles.AllowDecimalPoint,
+            CultureInfo.InvariantCulture, out value);
+
+    // Prior writers kept decimals only in txt. Project surviving rows within the schema transaction.
+    private void IndexRetainedDecimals()
+    {
+        var minuteUntil = Meta("minute_until");
+        var hourUntil = Meta("hour_until");
+        foreach (var (metric, kind) in _metrics.Values)
+        {
+            if (kind != MetricValueKind.Decimal) continue;
+            using var update = _db.Prepare("UPDATE sample SET num=?3 WHERE metric=?1 AND at=?2");
+            var cursor = long.MinValue;
+            var rows = new List<(long At, string? Text)>(512);
+            while (true)
+            {
+                rows.Clear();
+                using (var read = _db.Prepare($"SELECT at,txt FROM sample WHERE metric=?1 AND at>?2 AND num IS NULL " +
+                    $"AND state={(int)MetricState.Fresh} ORDER BY at LIMIT 512"))
+                {
+                    read.Bind(1, metric);
+                    read.Bind(2, cursor);
+                    while (read.Step()) rows.Add((read.Int64(0), read.Text(1)));
+                }
+                if (rows.Count == 0) break;
+
+                foreach (var (at, text) in rows)
+                {
+                    cursor = at;
+                    if (!TryDecimal(text, out var value)) continue;
+                    update.Reset();
+                    update.Bind(1, metric);
+                    update.Bind(2, at);
+                    update.Bind(3, (double)value);
+                    update.StepDone();
+                    if (at < minuteUntil) ExtendBucket(metric, at, MinuteMs, (double)value);
+                    if (at < hourUntil) ExtendBucket(metric, at, HourMs, (double)value);
+                }
+            }
+        }
     }
 
     private void RollUpMinutes(long safeNow)
