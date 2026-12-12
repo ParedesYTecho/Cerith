@@ -15,36 +15,14 @@ jobs:
     steps:
       - name: Checkout
         uses: actions/checkout@v7
-        with:
-          fetch-depth: 0
 
-      - name: Reject obvious private artifacts
+      - name: Reject tracked files covered by repository exclusions
         shell: pwsh
         run: |
-          $bad = @(
-            '\.env$',
-            '\.pfx$',
-            '\.p12$',
-            '\.pem$',
-            '\.key$',
-            '\.har$',
-            'credentials\.json$',
-            'auth\.json$'
-          )
-
-          $tracked = git ls-files
-          $matches = @()
-
-          foreach ($file in $tracked) {
-            foreach ($pattern in $bad) {
-              if ($file -match $pattern) {
-                $matches += $file
-              }
-            }
-          }
-
-          if ($matches.Count -gt 0) {
-            Write-Error ("Tracked private/sensitive-looking artifacts:`n" + ($matches -join "`n"))
+          $excluded = @(git -c core.ignorecase=true ls-files --cached --ignored --exclude-from=.gitignore)
+          if ($LASTEXITCODE -ne 0) { throw "Git could not check the tracked files." }
+          if ($excluded.Count -gt 0) {
+            throw "$($excluded.Count) tracked file(s) match .gitignore. Check locally with git -c core.ignorecase=true ls-files -ci --exclude-from=.gitignore"
           }
 
       - name: Show tracked-file count

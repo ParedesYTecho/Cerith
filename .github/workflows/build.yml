@@ -25,7 +25,7 @@ jobs:
         run: dotnet restore Cerith.sln
 
       - name: Build
-        run: dotnet build Cerith.sln --configuration Release --no-restore
+        run: dotnet build Cerith.sln --configuration Release --no-restore -warnaserror
 
       - name: Test Core contracts
         run: dotnet test tests/Cerith.Core.Tests/Cerith.Core.Tests.csproj --configuration Release --no-build --verbosity normal
