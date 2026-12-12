@@ -1,50 +1,15 @@
-## What
+## Outcome
 
-Describe the concrete change.
+What changes for a user or maintainer? Include the previous failure or limitation.
 
-## Why
+## Evidence
 
-Why is this needed?
+- Release build and test counts, including skips
+- Regression before and after, or why it does not apply
+- Independent review for high-risk changes, with findings resolved
+- For visible changes, sanitized native captures and themes, sizes and DPI tested
+- For measurement claims, link the protocol and results
 
-## Scope
+## Boundaries
 
-List important files/modules changed.
-
-## New files
-
-For each new file, explain why it deserves to exist.
-
-- None / list here.
-
-## New dependencies
-
-- None / list package + justification + license.
-
-## Verification
-
-- [ ] build
-- [ ] relevant tests
-- [ ] manual verification if applicable
-- [ ] UI screenshots if visible behavior changed
-- [ ] performance measured if performance is claimed
-- [ ] no secrets/private data added
-- [ ] diff reviewed for AI slop / unrelated changes
-
-Commands/results:
-
-```text
-...
-```
-
-## Telemetry correctness
-
-If this changes telemetry/provider behavior:
-
-- source:
-- measured vs estimated:
-- missing/error behavior:
-- fixture/provenance:
-
-## Risks / follow-up
-
-...
+State any missing evidence, remaining risks and recovery steps. For telemetry, name the source, units, acquisition and missing-data behavior. For new dependencies, record the alternative, license and impact. Check that the diff, logs and images are safe to publish.

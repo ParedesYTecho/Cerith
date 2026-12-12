@@ -1,6 +1,6 @@
 # Code Quality Policy — Zero AI Slop
 
-Cerith is expected to become a public open-source project.
+Every tracked file in Cerith is public.
 
 The codebase must look intentional even if much of the implementation is assisted by AI.
 

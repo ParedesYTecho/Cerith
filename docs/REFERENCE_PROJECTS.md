@@ -17,6 +17,44 @@ A project listed here may contribute product ideas, observed edge cases, provide
 
 When implementation-specific behavior matters, revalidate it against official sources and current upstream code. Record the upstream revision/commit when the exact behavior becomes a durable dependency or design input.
 
+## Implementation review for the public build
+
+These are observations at the linked revisions. Use them to design tests. A reference working on another OS or reading the same private endpoint does not validate our Windows path. No code, assets or dependencies were imported. Licensing below identifies the upstream project at review time. Check individual files, vendored code, D-035 and the Windows linking exception before reuse.
+
+### Hardware on an ordinary Windows account
+
+| Implementation | Finding and decision for Cerith |
+| --- | --- |
+| LibreHardwareMonitor 0.9.6, MPL-2.0, [Intel discrete GPU](https://github.com/LibreHardwareMonitor/LibreHardwareMonitor/blob/v0.9.6/LibreHardwareMonitorLib/Hardware/Gpu/IntelDiscreteGpu.cs#L484-L514), [NVIDIA](https://github.com/LibreHardwareMonitor/LibreHardwareMonitor/blob/v0.9.6/LibreHardwareMonitorLib/Hardware/Gpu/NvidiaGpu.cs#L705-L725) | Some sensors activate only after updates. A non-null cached value does not prove a new hardware read. Re-resolve missing channels after updates. Require evidence of successful refresh before assigning new observation times. Equality of values proves neither failure nor success. |
+| [LHM network](https://github.com/LibreHardwareMonitor/LibreHardwareMonitor/blob/v0.9.6/LibreHardwareMonitorLib/Hardware/Network/Network.cs#L49-L110) and [.NET 10 interface statistics](https://github.com/dotnet/runtime/blob/v10.0.0/src/libraries/System.Net.NetworkInformation/src/System/Net/NetworkInformation/SystemIPInterfaceStatistics.cs#L39-L55), MIT for .NET | Counter reset in either direction and clock conversion deserve independent fixtures. Compare 64-bit counters with monotonic elapsed time via Stopwatch.GetElapsedTime. Withhold the first rate, negative deltas and discontinuities. Do not mix interface indices across topology changes. |
+| [Rainmeter CPU](https://github.com/rainmeter/rainmeter/blob/d4469c37e14c8603f3b643a616494447885a223c/Library/MeasureCPU.cpp#L81-L88), GPL-2.0, [Windows GetSystemTimes](https://learn.microsoft.com/windows/win32/api/processthreadsapi/nf-processthreadsapi-getsystemtimes) | A package load is not necessarily system load. Check multiple sockets, core weighting and processor groups over 64 logical processors. No averaging per-package percentages. |
+| [System Informer GPU](https://github.com/winsiderss/systeminformer/blob/4083a645e67a1ac669a92b348e31d163c8907125/plugins/ExtendedTools/gpumon.c#L1103-L1131), MIT, [Windows adapter performance data](https://learn.microsoft.com/windows-hardware/drivers/ddi/d3dkmthk/ns-d3dkmthk-_d3dkmt_adapter_perfdata) | Pilot per-adapter temperature and fan RPM against a vendor reading. Test unsupported drivers. Relative power is not watts. |
+| psutil 7.0.0, BSD-3-Clause, [disk](https://github.com/giampaolo/psutil/blob/release-7.0.0/psutil/arch/windows/disk.c#L60-L66), [power](https://github.com/giampaolo/psutil/blob/release-7.0.0/psutil/arch/windows/sensors.c#L14-L31) | Start with Windows volume capacity and battery status. Preserve user-available versus total free bytes, removable media, no battery and unknown charge. Volume metrics never stand in for physical-drive health. |
+
+### Frames and native surfaces
+
+| Implementation | Finding and decision for Cerith |
+| --- | --- |
+| [PresentMon 2.6.0](https://github.com/GameTechDev/PresentMon/blob/v2.6.0/IntelPresentMon/Core/source/win/OverlayWindow.cpp#L44-L108), MIT, and [GameOverlay.Net](https://github.com/michel-pi/GameOverlay.Net/blob/b43c9d9a2dc3e3423b63732f279a357d8fb1f263/source/GameOverlay/Windows/OverlayWindow.cs#L298-L313), MIT, archived | Prototype a non-activating transparent external window in WidgetHost, with click-through and foreground visibility. Test borderless, exclusive full screen and focus changes. No injection or archived runtime dependency. |
+| [CapFrameX 1.9.2](https://github.com/CXWorld/CapFrameX/blob/v1.9.2/source/CapFrameX.Statistics.NetStandard/FrametimeStatisticProvider.cs#L364-L402), MIT with separate third-party notices | Percentiles, low-tail averages and time-weighted lows answer different questions. A whole-session percentile needs frame intervals and swap-chain coverage. Never average rolling P1 readings and call it session P1. |
+| [Xbox Game Bar samples](https://github.com/microsoft/XboxGameBarSamples/blob/bd53d41dce2590727bd393cbafe9425a7e0cb3ae/Samples/WidgetAdvSampleCS/Widget1.xaml.cs#L41-L79), MIT, [OBS 33.0.3](https://github.com/obsproject/obs-studio/blob/33.0.3/libobs-winrt/winrt-capture.cpp#L245-L336), GPL-2.0-or-later | Pinning and opacity need explicit lifecycle handling. Game Bar is a separate host option. Capture APIs deal with pixels and belong only in an explicit diagnostic session. |
+| [WinUI Gallery](https://github.com/microsoft/WinUI-Gallery/blob/07ff476140efb9ed8de5e4778160b34d8bbf358f/WinUIGallery/SampleSupport/SamplePages/AppWindowTitleBarThemeWindow.xaml.cs#L22), [PowerToys Settings](https://github.com/microsoft/PowerToys/blob/acd29a23137b9eac6e026b7722a8c6161ed06306/src/settings-ui/Settings.UI/SettingsXAML/Views/DashboardPage.xaml), [Files](https://github.com/files-community/Files/blob/81b4f590773adc4ace03a21a4010eaeedf5f0ae2/src/Files.App/Views/HomePage.xaml), MIT | Use the AppWindow caption theme, flexible columns and optional disclosure. Keep one clearly labelled chart, precise axis labels, a visible parameter selection and brief session context. Reserve complex controls for drill-down. Retain Cerith's own orbital identity and typography. |
+
+### Quotas and activity
+
+| Implementation | Finding and decision for Cerith |
+| --- | --- |
+| [Gengchou 2.5.3](https://github.com/ynjmxn/gengchou/blob/v2.5.3/src/poller.rs#L2185), MIT, [AI Limits 0.7.1](https://github.com/napxlexn/ailimits/blob/v0.7.1/src/providers/codex.rs#L293-L314), GPL-3.0-or-later, [OpenUsage 0.8.1](https://github.com/robinebers/openusage/blob/v0.8.1/Sources/OpenUsage/Providers/Codex/CodexUsageMapper.swift#L48), MIT | Windows can swap positions. Match a duration only when present and supported. Preserve fractional percentages and unknown duration. Never clamp corrupt values or infer five hours from a slot. Shared quota backends count as one source. |
+| [TokenTracker 1.5.44 Codex reconciliation](https://github.com/xiufengsun/TokenTracker/blob/v1.5.44/src/lib/codex-usage-record.js), [Claude ingestion](https://github.com/xiufengsun/TokenTracker/blob/v1.5.44/src/lib/rollout.js#L5590), MIT, [CodexBar 0.86.0](https://github.com/steipete/CodexBar/blob/v0.86.0/Sources/CodexBarCore/Vendored/CostUsage/CostUsageScanner%2BRequestIdentity.swift#L24), MIT with vendored code | Record and cumulative events may describe the same work. Use one authoritative representation for each supported producer version. Test compaction, forks, copied roots, retries, resets, incomplete final lines and crash recovery. A per-file offset alone is insufficient. |
+| [Codex CLI 0.177.1 protocol](https://github.com/openai/codex/blob/rust-v0.177.1/codex-rs/protocol/src/protocol.rs#L2647-L2661), Apache-2.0 | Qualify response-level usage against actual rollout fixtures before enabling it. Deduplicate with a local keyed digest where a stable id exists. Keep total, cached and reasoning fields separate. Do not retain raw identities or combine turn and thread totals. |
+| [Claude Code monitoring](https://code.claude.com/docs/en/monitoring-usage#api-request-event), [status line](https://code.claude.com/docs/en/statusline), [SDK usage](https://code.claude.com/docs/en/agent-sdk/cost-tracking#read-output-tokens-from-the-result-message), proprietary | Verify finality of output counts against completed messages. Treat stream updates as provisional. Probe a local structured source before adding an optional hook. Never overwrite an existing hook or mix allowance with token counts. |
+
+### Retention and analysis
+
+[ActivityWatch core](https://github.com/ActivityWatch/aw-core/blob/cec453ae276b35a87b40e7950825ffaf57ece67b/aw_transform/heartbeats.py#L26) merges equal adjacent heartbeats under a time constraint and [indexes time boundaries](https://github.com/ActivityWatch/aw-core/blob/cec453ae276b35a87b40e7950825ffaf57ece67b/aw_datastore/storages/sqlite.py#L48) (MPL-2.0). Compress repeated states without losing the session boundary. Never extend activity through an outage. Profile overlapping range queries before adding indexes.
+
+[Prometheus](https://github.com/prometheus/prometheus/blob/d1b193ef81573662daefb7d03f52f08eb9f25d11/promql/functions.go#L1450) handles numeric precision explicitly in range means (Apache-2.0). Define precision at the storage boundary and preserve counts, sums and extrema. Validate unequal populations and overflow. [Grafana](https://github.com/grafana/grafana/blob/694da9fe856c9e42629e256a7ab24d42b4230dda/public/app/plugins/panel/timeseries/TimeSeriesPanel.tsx#L80) separates graphable fields and warnings from interaction (AGPL-3.0). Select only supported fields in the reader, and distinguish missing history, unavailable data and failures. No web runtime is needed.
+
 ## Product and telemetry references
 
 ### LibreHardwareMonitor
@@ -101,7 +139,7 @@ High-value lessons:
 - monotonic freshness logic is separated from wall-clock reset/countdown presentation;
 - performance claims are backed by a reproducible audit rather than intuition.
 
-Boundary: AI Limits is GPL-3.0-or-later. Treat implementation code as research unless a future license decision explicitly permits reuse. Visual/interaction ideas may be reinterpreted originally in Cerith's native component system; do not transplant code or branding.
+AI Limits uses GPL-3.0-or-later. D-035 permits considering focused adaptations after checking provenance and notices. Keep branding and native layout original.
 
 ### TokenTracker
 
@@ -229,4 +267,4 @@ Outcome: useful adversarial designs were separated from unsupported proof. No Sh
 
 ## Additional quota-source comparisons — 2026-10-02
 
-Claude subscriber coverage and Grok shared-weekly acquisition were checked against the preserved TokenTracker, Gengchou and AI Limits clones plus usage-monitor, ai-quota-deck, usage, claudecounter, claude-usage-tracker and current CodexBar source. Exact repository/revision/path/license observations and accepted/rejected lessons are recorded once in [AI_QUOTA_REFERENCE_MATRIX.md](AI_QUOTA_REFERENCE_MATRIX.md#github-acquisition-comparison-follow-up--2026-10-02). The first-party Grok billing gate and passive logs change the acquisition candidates; they do not authorize architecture/code copying or replace owner/live validation. AGPL/GPL artifacts remain research-only; an unverified license is not permission to copy. No monitor was installed or executed.
+Claude subscriber coverage and Grok shared-weekly acquisition were checked against the preserved TokenTracker, Gengchou and AI Limits clones plus usage-monitor, ai-quota-deck, usage, claudecounter, claude-usage-tracker and current CodexBar source. Exact repository/revision/path/license observations and accepted/rejected lessons are recorded once in [AI_QUOTA_REFERENCE_MATRIX.md](AI_QUOTA_REFERENCE_MATRIX.md#github-acquisition-comparison-follow-up--2026-10-02). The first-party Grok billing gate and passive logs change the acquisition candidates; they do not authorize architecture/code copying or replace owner/live validation. Use D-035 for current reuse policy. Require verified provenance and license review. No monitor was installed or executed.

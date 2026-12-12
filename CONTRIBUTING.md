@@ -1,6 +1,6 @@
 # Contributing to Cerith
 
-Cerith is currently in early foundation development.
+Cerith is a Windows developer build. See the [roadmap](docs/ROADMAP.md) and [open work](.agent/TASKS.md) for priorities.
 
 ## Principles
 

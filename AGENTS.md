@@ -3,12 +3,12 @@
 Cerith is a native Windows telemetry suite (hardware, gaming, AI quotas/activity) built on one
 `MetricId` contract: providers → `MetricSnapshot` → `MetricBus` → Named Pipe → native WinUI surfaces.
 
-These instructions apply to every agent and model. Project memory lives in this repository, never in chat history.
+Use these rules with any coding agent. Repository files and GitHub are the handoff. No model tier owns strategy. See [.agent/MODEL_ROUTING.md](.agent/MODEL_ROUTING.md) for capability selection, optional tools and quota limits.
 
 ## Start of session
 
 1. Read `.agent/STATE.md` and `.agent/TASKS.md` (both are short by design).
-2. `git status --short` and `git fetch`.
+2. Check `git status --short --branch`, `git fetch`, existing worktrees and open PRs. Preserve unrelated work. Confirm the current writer and base before editing.
 3. Read only the canonical docs your task touches. For UI work that is the "Implemented native surface" section of `docs/UI_UX.md`.
 
 Do not read the whole repository or old history to "get context". Git log and merged PRs are the history.
@@ -41,17 +41,17 @@ dotnet build Cerith.sln -c Release
 dotnet test Cerith.sln -c Release --no-build
 ```
 
-Both must pass with zero warnings and zero failures before any push. Judge by exit code and counts: tool output follows the machine's language. CI runs the same on every PR.
+Both must pass with zero warnings and zero failures before any push. Check the exit code, nonzero test count and unexpected skips. Output follows the machine language. CI runs the three projects separately.
 
 ## Workflow
 
 - One task = one branch from `main` = one PR. Branch names: `feat/…`, `fix/…`, `docs/…`, `chore/…`.
 - One writer per task. Parallel writers need separate git worktrees and disjoint files. Reviewers are read-only.
 - Keep PRs small and based on `main`. Do not stack draft PRs on other draft PRs.
-- Squash-merge when CI is green and the definition of done is met. Delete the branch and any worktree afterwards.
+- Before squash, verify CI at the reviewed head, base freshness and resolved threads. Match the head commit on merge. Confirm integration before removing only your own task branch and worktree.
 - `main` is protected by the **Protect Main** ruleset: changes arrive only by pull request, squash only, linear history, branch up to date with `main`, review threads resolved, and the `build` and `hygiene` checks green. Do not add other protection or try to bypass it.
 - Never force-push or rewrite shared history.
-- When a task offers several options, take the first, ship it as one small PR and continue. Ask the owner only for destructive or irreversible actions, spending, secrets, or a product decision that needs their judgement.
+- Choose the smallest high-priority outcome supported by evidence and continue after integration. Ask the owner only for destructive or irreversible actions, spending, secrets, or a product decision that needs their judgement.
 
 ## Definition of done
 
@@ -60,19 +60,19 @@ Verification is proportional to risk. It is not a ceremony.
 - **Always:** Release build clean, all tests pass, you re-read the final diff, CI green on the PR head.
 - **Logic change:** a test that fails without the change.
 - **UI change:** run the app, look at it (light and dark, default and minimum size), attach a screenshot to the PR. Avoid stealing focus from the user; prefer a secondary monitor when one exists.
-- **High-risk change** (concurrency, IPC, persistence, security, provider semantics): one independent review by a different session or stronger model. One good review is enough.
+- **High-risk change** (concurrency, IPC, persistence, security, provider semantics): one independent read-only review in a separate context. Reproduce relevant findings and recheck fixes. The reviewer can use any capable model.
 - **Performance claim:** measure it and record the number in `docs/PERFORMANCE.md`.
 
 If a check cannot be run (for example, hardware not present), state the limit in the PR and in the relevant doc and move on. An unverifiable gate must not keep finished work unmerged.
 
-Evidence (test counts, run IDs, hashes, measurements of one run) belongs in the PR description. Docs hold only durable facts.
+Keep counts, checks and review receipts in the PR. Record durable behavior, open limitations and comparable performance measurements in the domain docs.
 
 ## End of session
 
 1. Update `.agent/TASKS.md`: remove finished tasks, keep open ones accurate.
 2. Rewrite `.agent/STATE.md` if the current picture changed. Replace text; do not append checkpoints.
 3. Record durable decisions in `.agent/DECISIONS.md` and durable knowledge in the matching canonical doc.
-4. Leave no uncommitted work, stray worktrees or orphan branches.
+4. Leave integrated work clean. If interrupted, preserve local changes and identify the branch, status and next action for the next writer. Never push incomplete work to satisfy housekeeping.
 
 `STATE.md` stays under 60 lines and `TASKS.md` lists open work only. Write them in plain sentences that a new agent can act on.
 

@@ -1,59 +1,29 @@
-# Open tasks
+# Open work
 
-Only open work is listed. Finished tasks live in git history and merged PRs. Task IDs continue the `CER-M<milestone>-<n>` series.
+Pick one independently verifiable outcome. [Roadmap](../docs/ROADMAP.md) defines stage dependencies and release gates. Use PRs for completed work. Work needing physical evidence can run alongside other tasks.
 
-## CER-M6-004 — One day of real use (closes M5 and M6)
+## P0 · Reliability and privacy before expansion
 
-Status: open, **ready for the owner**; it blocks nothing. Needs the owner's machine; do not disturb their use.
+- **CER-M6-005 · Writer ownership.** `SingleInstance` uses Local session objects while the database is per user and the pipe name is fixed. Test concurrent Windows logins and accounts. Prove one writer per store, correctly scoped clients, safe activation and shutdown. Test simultaneous launch, crash recovery and stale version pairing.
+- **CER-M5-005 · Recorded identity.** `HistoryStore` keys by id and kind. Preserve source, unit and opaque device/account boundaries without writing raw identifiers. Prove that reordered adapters, hardware replacement, account changes and quota duration changes cannot silently join series. Define behavior for old rows with unknown metadata.
+- **CER-M5-006 · Recording health.** Surface last successful commit and maintenance failure alongside the live loss counters. Verify recovery after denied access, full disk, busy WAL, crash and resume. Bound work under sustained queue pressure. Confirm reader isolation when session summaries change mid-query.
+- **CER-M3-007 · Source permission.** Review default activation before distribution. Make network and local history behavior discoverable and individually controllable. Recheck all provider ToString, error, alias and event metadata paths with secret canaries. Keep custom or managed Codex routes unsupported until an independently validated acquisition path exists. Never silently send credentials to an override.
+- **CER-M1-005 · Trust sensor timestamps.** LHM may keep a value after a native read fails. Compare failure and recovery with a verified API. Cover multiple processor packages and groups without guessing. For NIC rates test one-direction counter resets, reconnects and actual monotonic timer frequency.
+- **CER-M6-004 · Real day.** Run the published pair on a standard account with a real game and eligible AI activity. Follow [performance](../docs/PERFORMANCE.md). Check false positives from video, app switches, rejected PID reuse, launcher handoff, sleep and service restart. Compare sessions with independent start/stop evidence. Keep protected and windowed game limitations explicit.
 
-Owner: run `./publish.ps1`, start `publish\Cerith.WidgetHost.exe`, turn on "Start with Windows" from the tray menu if wanted, and use the PC normally for a day, including at least one game.
+## P1 · Next user journeys
 
-Then record in `docs/PERFORMANCE.md`: history size per day and rows per hour, service CPU and memory, and the UI app's idle CPU and memory. Check that gaming sessions and AI events were recorded. Automatic detection (D-034) has not been seen with a real game: check that a played game (ideally also one with anti-cheat) appears as a session and that no desktop or video application does. Tune raw retention if the file is too large.
+- **CER-M7-002 · Session drill-down.** Select a session, constrain range, show retained resolution, units, gaps and synchronized series. Explain rolling P1. Check first confirmed and last recorded boundaries, clock changes, many sessions and keyboard navigation. Limit session reads to what the UI displays.
+- **CER-M7-003 · AI analysis.** Show reset boundaries and observed activity separately. Provide time, model and source filters. Add local retention controls, safe preview and range export. No inferred billing or totals across missing coverage.
+- **CER-M8-001 · Local activity.** OpenCode polls only the latest eligible message and `ai_event(source, at)` cannot disambiguate same-millisecond activity. Define idempotent event identity before totals. Qualify Codex then Claude Code with versioned synthetic fixtures, copied roots, forks, replay and privacy review. Reject prompt, file path and response retention. Revisit namespaced identifiers without admitting arbitrary text.
+- **CER-M8-002 · Standard account coverage.** Validate first-party volume free space, network byte rates, uptime and battery status. Preserve absent devices and user-available versus total free bytes.
+- **CER-M4-019 · Setup and accessibility.** Try a source health view, keyboard-first composition, long localized values, high contrast, reduced motion, screen reader and startup without focus theft. Validate time to a useful reading.
+- **CER-M4-020 · Lifecycle.** Test tray actions, Explorer restart and authorized sign-in startup on a test profile. Check shutdown and restart with the service already running.
+- **CER-M4-021 · Physical DPI.** Reproduce the reported sparkline range clipping at 144 DPI and minimum size. Verify mixed-scale compact restore, which may restore the old pixel bounds. Keep this open until physical validation.
 
-## CER-M7-002 — Session drill-down
+## Distribution and owner choices
 
-Before showing game summaries, verify that detection uses the current capture and records the first confirmed frame metrics. Then select a session to constrain the history range. Show retained resolution, source units and gaps. Separate rolling P1 observations from any whole-session percentile.
+- **CER-M12-001.** Complete the notice bundle including MPL file checks. Exercise the [release checklist](../PUBLIC_READINESS_CHECKLIST.md) on a clean Windows profile. Verify future-schema behavior and restore procedures before rolling out upgrades.
+- Owner decisions remain on name and mark clearance, security alert settings, signing and distribution. Confirm secret scanning, push protection and Dependabot alerts directly in GitHub before changing them. Do not change branch protections.
 
-## CER-M8-001 — Claude Code and Codex CLI local activity
-
-Status: open, owner request of 2026-11-27 (more AI tools, not only OpenCode). Both tools write local session logs; `docs/AI_TELEMETRY.md` lists them (Claude Code evidence-blocked, Codex CLI deferred) because only one collector was needed to close M3, not because it is impossible. Read first-party formats and the MIT TokenTracker readers (adaptable with attribution, D-035); publish counters and model only, never prompts, responses, code or paths; synthetic fixtures; independent privacy review. Follow with other tools the owner uses.
-
-## CER-M12-001 — Binary release notice bundle
-
-Status: open, before any binary release. Complete `THIRD-PARTY-NOTICES.md` with the full licence texts and copyright lines of everything a publish folder contains, and check MPL files for the "Incompatible With Secondary Licenses" notice.
-
-## M4 carried-forward limits
-
-M4 is closed (D-033). These remain open and block nothing.
-
-## CER-M4-019 — Refine the native surfaces
-
-Status: open, no owner.
-
-Tokens, custom title bar and state colours are on `main` (see `docs/UI_UX.md`). Remaining ideas, in order of value: restyle the configuration dialog with the same tokens; a first motion token for value and state changes that respects reduced motion; high-contrast check; the app takes focus when it starts, also at sign-in.
-
-## CER-M4-020 — Tray menu check
-
-Status: open, small. Click through the tray menu by hand once (Show/Hide, Compact/Expand, Start with Windows, Quit) and after an Explorer restart.
-
-## CER-M4-021 — Sparkline range text at 144 DPI
-
-Status: open. M4 exit criterion 1. At physical 144 DPI, minimum window size and a large value, the sparkline's wrapped range text was partially clipped. First reproduce it (Windows display scale 150% on one monitor is enough); then fix the cause or record why it is not a product defect. Do not close this without a 144 DPI run.
-
-## Housekeeping
-
-- `docs/TESTING_QA.md` and `docs/PERFORMANCE.md` still contain dense per-run receipts; condense them to durable facts when next touched.
-- `docs/ARCHITECTURE.md` and `docs/TESTING_QA.md` still name specific models and reviewers from October; remove those names when condensing.
-- Eleven local-only `codex/CER-M3-004-*` research branches exist on the owner's machine; they are not on GitHub.
-
-## Owner decisions pending
-
-These need the owner; do not act on them. Continue with other work meanwhile.
-
-- Enable GitHub secret scanning, push protection and Dependabot alerts on the repository (free for public repositories; currently disabled).
-- Clear the product name and brand mark (provisional).
-- Click through the tray menu once (CER-M4-020) and run the widget at 150% display scale (CER-M4-021); both need the owner's desktop.
-
-## Strategic (reserved, see `MODEL_ROUTING.md`)
-
-Nothing pending. Add an item here when a milestone needs replanning or a cross-cutting architecture decision.
+M9–M11 scope and later experiments are in [ROADMAP](../docs/ROADMAP.md). Keep this list focused on executable work.

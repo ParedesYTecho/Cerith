@@ -1,275 +1,80 @@
-# Cerith Roadmap
+# Cerith release roadmap
 
-## M0 — Foundation
+The release should let a Windows user install Cerith, understand what is collected, see what is happening, investigate an incident and remove Cerith without losing control of their data. No stable release yet. D-036 replaces the historical sequence. Open work lives in [.agent/TASKS.md](../.agent/TASKS.md). Evidence belongs in PRs.
 
-### M0.1 Repository / safety
+## Execution order
 
-- canonical docs;
-- Git hygiene;
-- code-quality policy;
-- security baseline;
-- CI skeleton;
-- agent workflow;
-- dependency/license discipline.
+1. **P0.** Protect recorded data, user privacy and process reliability. These issues block a public build. Run the M5/M6 day test in parallel with independent work. Fix any loss or disclosure before expanding the affected source.
+2. **P1.** Make history explain a real session, add verifiable local AI activity and close non-elevated hardware gaps. Build first-run and packaging prototypes early so a clean Windows profile informs the design. M7 and M8 can alternate after their individual prerequisites.
+3. **P2.** Deliver an optional overlay, local rules and personalisation after their inputs are stable. Apply the visual and accessibility bar to every PR now. Release decisions require M12 evidence.
 
-### M0.2 Metric Core
+Pick the smallest vertical slice with a reproducible user outcome. The exits below constrain behaviour. Choose the simplest implementation supported by evidence and revise an ADR if the trade-off changes. No percentages of completion based on source counts.
 
-- MetricId;
-- MetricDescriptor;
-- MetricSnapshot;
-- MetricState;
-- MetricConfidence;
-- MetricRegistry;
-- MetricBus.
+## Foundations on main
 
-### M0.3 Runtime skeleton
+| Stage | Delivered | Boundary to preserve |
+| --- | --- | --- |
+| M0 · contracts | Registry, MetricId, snapshots, bounded bus and local IPC | State, confidence, units, source and observation time remain distinct. |
+| M1 · hardware | LHM sensors and Windows memory | Topology, drivers and permissions limit availability. No driver installation or blanket elevation. |
+| M2 · gaming | PresentMon displayed FPS, frame time, rolling P1 and application label | Source limitations and the exact statistic are in [METRICS](METRICS.md). |
+| M3 · AI | Eleven quota integrations and one bounded OpenCode activity reader | Dispositions of 17 quota targets and 42 activity targets describe research coverage. See [AI telemetry](AI_TELEMETRY.md) and [quotas](PROVIDERS_AI_QUOTAS.md). |
+| M4 · widget | Configurable WinUI readouts, bar, ring, sparkline, compact mode and tray | Physical DPI, contrast and long-value checks carry into M11. |
 
-- TelemetryService;
-- WidgetHost;
-- ControlCenter shell;
-- IPC prototype;
-- diagnostics.
+## M5 and M6 · Trustworthy recording and unattended operation · P0
 
-For M0, ControlCenter shell means the existing project and dependency direction; its functional UI waits for a concrete capability. Diagnostics means only the runtime baseline: TelemetryService reports ready with the pipe and `synthetic.counter`, then normal shutdown; WidgetHost shows Connecting, the value, or unavailable. Hardware/provider health diagnostics belong to M1.
+**Depends on M0–M4.** SQLite raw, minute and hour tiers, sessions and observed AI events are implemented. The app starts the user-level service and offers optional sign-in startup. The full-day exit remains open.
 
-Exit:
+- Verify queue overflow, late arrivals, duplicates, partial retention, power loss, lock contention, access denied, corruption, forward schema and recovery. Make failures visible to the user. Protect writer ownership across concurrent Windows logins. Scope IPC consistently with instance identity.
+- Persist enough descriptor and device identity to prevent unit or adapter changes from joining unrelated series. Keep identifiers local and opaque. Preserve v4 exact Decimal raw reads and approximate aggregates when exporting.
+- Verify sleep/resume, service restart, sign-in, tray recovery, game detection, focus changes and offline operation. Measure the current visible and hidden pair separately.
 
-```text
-SyntheticProvider
-→ normalized MetricSnapshot
-→ MetricBus
-→ WidgetHost
-→ visible value
-```
+**Close when** a real day including a game and an eligible AI source has a reconciled timeline and bounded storage. Record CPU, private memory, working set, wakeups, drops, row rates and database plus WAL growth in [performance](PERFORMANCE.md). Any absent source gets a dated limitation and a reproducible follow-up. A short run cannot certify the day.
 
-with tests, this runtime diagnostic baseline and the measured IPC baseline (D-016).
+## M7 · Analysis · P1
 
-## M1 — Hardware MVP
+**Depends on M5 read APIs.** History is available from the widget and tray. It draws numeric series and recent sessions. The following slices can ship separately.
 
-**M1 — Hardware MVP: DONE**.
+1. Select a gaming session and compare synchronized CPU, GPU and frame measurements, showing observed coverage and gaps. Separate whole-session frame statistics from summaries of rolling values.
+2. Inspect allowance windows and resets by account boundary. Show local activity separately by source, model and interval, with explicit deduplication and completeness. Never infer usage across resets or missing samples. Label any price estimate with currency, schedule and date.
+3. Inspect source, unit, confidence, state and age for each series, including historical-only metrics. Add keyboard point navigation and a table alternative. Add a range or session export with preview, CSV formula safety, UTC offsets and schema version.
+4. Expose retention, per-source switches and explicit deletion with scope and confirmation. Confirm pausing recording and removing a source preserve the chosen data policy.
 
-- LibreHardwareMonitor;
-- CPU;
-- GPU;
-- RAM;
-- VRAM;
-- basic fans;
-- storage/network basics;
-- diagnostics.
+**Close when** a user can investigate yesterday's slow session, explain a weekly quota reset and export only the chosen range. Tests cover sparse data, no history, mixed resolutions, clock changes, DST, large files and UI responsiveness during reads.
 
-Exit evidence: CER-M1-001/002/003 provide the LHM CPU/GPU/VRAM/fan, Windows RAM and Storage/Network basics; CER-M1-004 adds sanitized discovery and sample diagnostics plus disconnect/reconnect behavior. The non-elevated host produced CPU/RAM/GPU/VRAM/fan and Network readings but LHM discovered zero Storage. A separate elevated run of the unchanged LHM 0.9.6 service discovered four Storage devices and published `storage.0.usage`, `storage.0.total.bytes` and `storage.0.free.bytes` as coherent Fresh/Measured values. This proves a positive Storage path only with elevation on this host; non-elevated Storage remains unavailable here. A targeted console-signal test also observed `TelemetryService stopped.` and exit code 0. Deferred throughput, absent sensors, internal LHM failures, persistent device identity and topology limits remain explicit in `docs/METRICS.md`. At the time of this M1 exit, M2 was next; no M2 work was part of that exit.
+## M8 · Source coverage · P1
 
-Later hardware telemetry expansion (non-blocking; not part of the M1 exit):
+**Depends on M0 contracts and M5 identity.** Each new source needs a versioned evidence trail, permission boundary, safe fixtures and a consumer. Use the [implementation comparisons](REFERENCE_PROJECTS.md#implementation-review-for-the-public-build).
 
-- verified CPU-fan telemetry when a CPU_FAN identity can be established;
-- GPU fan RPM and, when exposed with verified semantics, fan control/duty percentage;
-- additional CPU/GPU clocks, power, voltage and temperature metrics;
-- supported vendor-specific sensors whose source and units can be independently verified;
-- no guessing that an ambiguous motherboard fan channel is CPU, chassis or PSU;
-- fan control and custom fan curves are a separate future capability, not part of this read-only telemetry expansion.
+- **AI.** Qualify Codex response events, then Claude completed messages. Define optional counts and opaque event identity before accumulating activity. Verify forks, compaction, copy, replay, rotation, provider outages and account changes. Enable a new quota only with independent semantic evidence.
+- **Hardware.** Prioritise non-elevated volume capacity, NIC byte deltas, battery and uptime. Validate adapter stability, counter resets and hotplug. Then evaluate vendor clocks, energy, temperature and identified fan channels. Keep power units, percentage and RPM separate.
+- **Gaming.** Compare per-swap-chain frame intervals with an independent trace. Surface presentation, display, latency, pacing and P0.1 only with adequate source coverage. Do not infer frame generation. Offer bounded local diagnostics with inspected exports.
 
-## M2 — Gaming MVP
+**Close when** the agreed Windows source set works end to end from discovery to history, an unavailable source leaves other domains working and every deferred source has a reason and trigger. No blanket parity claim.
 
-- PresentMon;
-- FPS;
-- frame time;
-- 1% low;
-- active game/session summary.
+## M9 · Additional surfaces · P2
 
-Later:
+**Depends on M4 bindings and M6 target identity.** First build a foreground-only, non-activating external overlay with explicit enablement, click-through and an immediate hide action. Use one subscription per distinct metric. Document unsupported exclusive full screen and protected games. Evaluate Game Bar or a taskbar surface only after testing supportability.
 
-- Application FPS, Displayed FPS and Presented FPS as distinct concepts;
-- 0.1% low;
-- frame pacing;
-- dropped/repeated-frame information;
-- frame type and generated-frame distinctions where the provider can prove them;
-- advanced latency;
-- optional RTSS integration where it adds independently validated value.
+**Close when** a supported game keeps focus, input and frame delivery through Alt-Tab, DPI change and target exit. Compare frame times with the overlay off and on under the same workload. Disable unsupported paths safely. No process injection.
 
-Do not infer generated FPS by subtracting two rates unless the provider semantics and frame classification make that derivation valid.
+## M10 · Rules and profiles · P2
 
-Current status: M2 DONE. CER-M2-001 (displayed FPS and frame time) is DONE via product PR #31, squash `9902cc19ff0f2911ab4ee0ece2337d12b1d9edcf` (approved head `086db95e29124900854e29d2b70caa16b3f43889`). CER-M2-002 (displayed FPS P1) is DONE via product PR #36, squash `0a7ce2ee87aa27e65efea804fa4c0767faa17cbf` (approved head `cf49247d53808f3cb0653708316c8cc732450c2a`). CER-M2-003 (selected game/session summary) is DONE via product PR #38, squash `5364ec7824f424e0206c9ebdecf826e16484d60d` (approved head `561450d391234c98294fdd5fc6e99336575a13d1`; integrated tree matches). Its explicit-target identity, lifecycle and privacy contract are in D-022 and `docs/METRICS.md`; the live service-loss probe confirmed label continuity and frame-metric recovery without TelemetryService restart or retarget. M3 progress is recorded in its section below.
+**Depends on M0 state semantics and M7 queries for historical rules.** Start with local thresholds, hold time, hysteresis, cooldown, quiet hours and an explanation of the last evaluation. Define precedence for manual, gaming, coding and desktop profiles. Persist only validated rules. No command execution.
 
-### Post-M2 diagnostic validation mode (future; non-blocking)
+**Close when** replayed fixtures produce deterministic transitions across gaps, stale data, restarts and sleep. A user can preview, disable, reset and recover a profile without notification storms.
 
-After M2 is complete, evaluate a user-invoked **Test / Diagnostic Session** flow in ControlCenter. The intent is development, troubleshooting and telemetry validation, not always-on logging.
+## M11 · Identity, accessibility and personalisation · P1 throughout, P2 editor
 
-A diagnostic session should be able to:
+**Depends on M4 and M7.** Build a native Home with useful presets and source health, compact glance and inspectable details. Reuse shared type, spacing, state and motion tokens. Preserve the orbital mark pending clearance. Make setup and configuration keyboard-first. Test before deciding whether a canvas adds value over a simpler ordered editor.
 
-- capture every Cerith metric sample available for the selected game/session, including state, confidence, source and timestamps;
-- capture relevant sanitized provider/runtime diagnostics, lifecycle transitions, sampling cadence and version/environment metadata needed to reproduce a problem;
-- keep the capture local by default and make its contents inspectable before export;
-- export a deterministic session bundle suitable for offline analysis;
-- optionally align and compare Cerith results with an independently collected reference trace from another telemetry tool, without treating that tool as infallible ground truth;
-- report disagreements explicitly instead of silently normalizing them away.
+**Close when** a fresh user reaches a real reading or an actionable explanation without setup guesswork. Measure time to first useful view against the 30-second target. Verify light, dark, high contrast, reduced motion, localized long values, text scaling, 100–200% DPI, mixed displays and screen reader navigation. Validate undo or cancel and corrupt layout recovery.
 
-This mode must not collect secrets, arbitrary personal data, command lines, private paths or unrelated system activity merely because it is called “diagnostic”. Its overhead must be measured, and diagnostic-mode overhead must not be confused with normal runtime overhead.
+## M12 · Public distribution · P0 release gate
 
-This future capability does not change M2 acceptance criteria and does not start before M2 closes.
+**Prototype after M6. Release after evidence from M5–M11.** Choose package and runtime deployment using a clean standard-user VM. Test the chosen installer, current and missing runtime, optional PresentMon, first-run source disclosure and controls, upgrade, rollback and uninstall with a data-retention choice. Treat elevation as a separate decision. No silent administrator requests. Establish signed update provenance and an incident response path before shipping updates.
 
-## M3 — AI Telemetry & Quotas
+**Close when** the [release checklist](../PUBLIC_READINESS_CHECKLIST.md) passes on the exact candidate. Include dependency licences, notices and corresponding source, owner clearance for name and signing, sanitized diagnostics, reproducible performance results and a documented support matrix. Any feature cut from the public scope needs an explicit recorded decision. Publishing, purchasing and signing require separate authorization.
 
-Current status: DONE after CER-M3-006; M4 is ACTIVE through the first bounded CER-M4-001 slice and M7 is NOT STARTED. CER-M3-001 source reconnaissance/contract is DONE. CER-M3-002 Codex is DONE: implementation, automated conformance, official usage-UI comparison, bounded official Codex app-server corroboration and CI completed; PR #43 was squash-merged as `3c3db6dd1102ec3ed2d95b6234e5550df08ab34a`.
+## Beyond this release
 
-D-024 supersedes only the **future sequential ordering** portion of D-023. D-023 remains historical authority for why Codex was the first vertical slice. M3 now continues as a broad AI-telemetry expansion rather than a fixed Claude-then-Antigravity sequence.
-
-### M3.A — quota / allowance acquisition
-
-Target the **17 usage-limit integrations confirmed to exist in the pinned reference source** and recorded in `AI_TELEMETRY.md`. This is reference-source coverage, not proof that all 17 semantics or Windows/runtime paths are already validated in Cerith. Start from the working Codex contract and validate each provider independently.
-
-Requirements:
-
-- prefer safe reuse of existing official local authorization;
-- allow a one-time explicit setup when genuinely required;
-- ordinary future startups must not require repeated provider setup;
-- preserve account/workspace/project identity boundaries;
-- keep quota, credits, balance, billing and activity semantically separate;
-- never invent missing values;
-- use sanitized fixtures and bounded live validation;
-- record shared-upstream limitations instead of pretending multiple clients are independent sources;
-- isolate provider-specific implementation paths so bounded workers can proceed in parallel without sharing write ownership.
-
-The exact acquisition mechanism remains provider-specific: documented API, official-client-observed endpoint, CLI, local RPC, credential-backed request or another verified source. An undocumented/internal source is a risk to manage, not automatically a reason to discard an integration already demonstrated by a current reference implementation.
-
-### M3.B — local AI tool activity acquisition
-
-Target the **42-product activity catalog confirmed in the pinned TokenTracker reference** and recorded in `AI_TELEMETRY.md`. The catalog mixes passive, hook-driven, local-database and remote acquisition paths; Cerith validates platform/source semantics per collector rather than claiming blanket local/Windows parity.
-
-The goal is local-first structured telemetry such as:
-
-- model/provider identity;
-- input/output/cache/reasoning token counters when actually reported;
-- timestamps and bounded session/activity identity;
-- project attribution when the source exposes it safely;
-- cost inputs/estimates with explicit provenance.
-
-Do not ingest prompt/completion bodies or source code merely because a log contains them. Cost estimates are derived telemetry and never substitute provider-reported billing/quota.
-
-### CER-M3-003 — expansion plan and foundation contract
-
-DONE via PR #45 squash `2aa865ef35000680a3110ff7134b836bd966ef82`. It records the reference audit, target catalogs, auth/setup policy, milestone mapping and parallel ownership boundaries. It introduced no product runtime infrastructure.
-
-### CER-M3-004 — AI quota expansion wave 1
-
-DONE. PR #47 was squash-merged as `55a43fb02055e25ab60e18e0406aafd508ffd502` after final independent PASS on `03d9907b491d27bf0d23b67f2953cff17a4465f9`; the reviewed and merged trees are identical. Eleven accepted quota integrations are canonical, counting Codex. Candidate Release validation passed 433/433 tests, zero skipped; Build and Test and Repository Quality passed, while CodeQL was SKIPPED, not a security PASS. At the time of this quota-wave merge, M3 remained ACTIVE / INCOMPLETE; the later exit audit is recorded under CER-M3-006.
-
-### CER-M3-005 — first passive/local activity slice
-
-PR #50 carries the first passive/local M3.B OpenCode activity implementation through the existing MetricSnapshot → MetricBus → Named Pipe → MetricId subscription path. PR #50 was squash-merged as 8dfd5f56aa63355bd0d952d774a5d84af750afa2, closing CER-M3-005 as DONE. The source contract is qualified to OpenCode 1.17.9 through the selected message's parent `session.version`; no session identity or content is exposed. Owner build/test receipts, coexistence proof and the host limitation are recorded in PR #50; PR #50 and Git history are authoritative for independent review, exact-head hosted checks and the merge result. Real host activity remains `LIVE_NOT_AVAILABLE_ON_THIS_HOST / activity_absent`; synthetic tests are not live evidence. CER-M3-006 records evidence-backed dispositions for all 42 M3.B targets and the literal M3 exit audit below. At the time of CER-M3-005, M4 and M7 had not started. M4 is now ACTIVE / INCOMPLETE as recorded below; M7 remains NOT STARTED.
-
-The minimum pre-wave foundation is ownership, not a new framework: provider-specific source/test/fixture paths are exclusive to one write owner, while shared registration/lifecycle/dependencies/docs belong to one integration owner. No ProviderManager, Factory, universal auth layer or other shared runtime abstraction is justified before multiple accepted providers demonstrate the same concrete need.
-
-The 17-provider usage-limit catalog remains research reference scope; provider dispositions and existing live/auth limitations remain in the task record. Claude, Gemini CLI / Code Assist and Grok Build remain EVIDENCE_BLOCKED; Qoder International, Kimi and Devin remain DEFERRED_AFTER_M3_QUOTA_WAVE. No 17/17 or blanket live-verification claim follows from this merge. Future provider work retains one owner per provider path and one owner for shared integration files, with independent review and Advisor/user authorization before merge.
-
-A worker that proves one-time human authorization is necessary documents the exact mechanism and returns any shared setup/storage requirement to the integration owner instead of silently introducing a global auth system.
-
-M3 cannot exit by classifying the entire target catalog as blocked/deferred. Before each implementation wave starts, its committed provider/collector set must be explicit. M3 exit requires, at minimum:
-
-- the completed Codex quota slice plus additional accepted quota integrations from the broad catalog;
-- at least one accepted passive/local activity collector flowing through MetricSnapshot → MetricBus → IPC → a MetricId consumer;
-- verified coexistence showing absent, slow or failing AI integrations do not stop quota, hardware or gaming acquisition;
-- every remaining target either implemented with verified semantics or explicitly tracked as blocked/deferred with concrete evidence.
-
-Breadth targets are not permission to fabricate parity, and blocked/deferred classification cannot substitute for delivering the committed wave.
-
-#### CER-M3-006 exit audit result
-
-CER-M3-006 is DONE in the post-merge state recorded by the disposition/exit PR. The 42-row matrix in AI_TELEMETRY.md accounts for every catalog target: 1 IMPLEMENTED_ACCEPTED (OpenCode), 27 EVIDENCE_BLOCKED and 14 DEFERRED_AFTER_M3. The matrix gives target-specific source, Windows, field, privacy, semantic-risk and revisit evidence. These activity statuses do not change the quota catalog.
-
-The M3.A gate is satisfied by the accepted Codex quota slice plus 10 additional accepted integrations (11 total); all remaining quota targets retain their existing evidence-backed blocked/deferred statuses in PROVIDERS_AI_QUOTAS.md.
-
-The M3.B implementation gate is satisfied by the OpenCode 1.17.9 passive SQLite slice and its MetricSnapshot → MetricBus → Named Pipe → MetricId consumer path. PR #50 is integrated at 8dfd5f56aa63355bd0d952d774a5d84af750afa2. No session identity or content is published. The host probe selected no eligible assistant, so live activity remains LIVE_NOT_AVAILABLE_ON_THIS_HOST / activity_absent and source-version qualification was not observed on that host.
-
-The coexistence gate is supported by HardwarePresentMonCodexCursorAndAntigravityPublishIndependentlyOnTheSameBus (4/4): an absent OpenCode database reports Unavailable while CPU/RAM, PresentMon gaming, Codex, Antigravity and Cursor metrics publish on the shared bus; Cursor cases cover success, missing, auth failure and a synthetic pending request that times out after 100 ms. The provider-failure isolation selection also includes opencode-activity (12/12). These are synthetic/local acceptance receipts, not proof of live provider activity.
-
-The target-accounting gate is satisfied by the individual evidence-backed dispositions above; the delivered OpenCode slice prevents a paperwork-only exit. No M4 surface, M7 history, public plugin SDK, remote/multi-PC path or unrelated hardware/gaming expansion entered M3. M3 is DONE; subsequent CER-M4-001 work starts M4 without changing this M3 scope; M7 remains NOT STARTED.
-
-## M4 — Widget Engine & Compact Surfaces
-
-Status: DONE with known limits (D-033).
-
-Delivered: readout, bar, ring and sparkline components bound by exact `MetricId` with one shared subscription per id; configuration dialog and persisted ordered composition; light/dark themes with Cerith design tokens; overview and details views; compact floating mode with keep-on-top; tray icon; restored window position, size and compact state. `docs/UI_UX.md` describes the implemented surface.
-
-Known limits carried forward: one sparkline range-text clipping case at physical 144 DPI (needs the owner's display, CER-M4-021); tray menu not clicked through by hand (CER-M4-020); the configuration dialog keeps default styling until the visual milestone; idle cost is measured for the whole app in M6.
-
-## Sequence (D-028, revised by D-033)
-
-Function before finish. A milestone ends when its exit statement is true on `main`, not when every idea in it is built.
-
-## M5 — History & Recording
-
-Status: implementation DONE (D-030 to D-032). The store records every published snapshot, gaming sessions and OpenCode AI events, with retention tiers and a read API.
-
-Exit still open: a full day of real recording measured for size and cost. That needs Cerith running all day, so it is checked as part of the M6 exit.
-
-## M6 — Always-on app
-
-Cerith runs by itself all day without the user managing processes. Without this, history records nothing in daily use.
-
-- one entry point: the UI app (today `Cerith.WidgetHost`) starts TelemetryService hidden when it is not running, reconnects if it dies, and both are single-instance;
-- optional start with Windows for the current user, off until the user turns it on from the tray;
-- automatic game detection: track the foreground process that presents frames instead of a `--pid` fixed at start-up, so gaming metrics and sessions are recorded without user action;
-- a Cerith icon for the executables and tray;
-- a clear message when the official PresentMon service is missing, with a link to install it;
-- a publish layout that runs from one folder (framework-dependent is fine).
-
-Exit: after one day of normal use with the owner's games and AI tools, without touching Cerith, the history holds hardware, gaming-session and AI data; history size per day, service CPU and the whole app's idle CPU and memory are recorded in `docs/PERFORMANCE.md`. This also closes M5.
-
-## M7 — Analysis & Dashboard
-
-A dashboard window inside the UI app (D-033), opened from the tray and the widget.
-
-- time-range charts for any recorded metric;
-- gaming session list and per-session detail (FPS, frame time, lows, hardware alongside);
-- AI view: quota history per provider, activity events, model/provider breakdown; cost estimates only with explicit pricing provenance;
-- export of a range or session to CSV/JSON;
-- settings for retention, start with Windows and providers.
-
-Exit: from the app, a user can answer "what happened in yesterday's session" and "how much AI quota did I use this week".
-
-## M8 — Telemetry breadth
-
-Add sources only with verified semantics (`docs/METRICS.md`, `docs/PROVIDERS_AI_QUOTAS.md`).
-
-- hardware: CPU temperatures, power and clocks, fan RPM where identity is certain, network and disk throughput; whatever needs elevation is reported as unavailable, never guessed (D-033);
-- gaming: 0.1% low, frame pacing, presented/displayed distinction;
-- AI: revisit evidence-blocked quota providers and activity collectors that became verifiable;
-- system: battery, uptime, per-process top consumers if cheap.
-
-## M9 — Overlay & more surfaces
-
-- in-game overlay for a chosen set of metrics, with measured frame-time impact;
-- taskbar surface only if a supportable technique is found (D-026);
-- detail popup from compact surfaces.
-
-## M10 — Rules, alerts & profiles
-
-- conditions over any metric, including history-based ones;
-- notifications and visual reactions;
-- contextual profiles (gaming, coding, desktop).
-
-## M11 — Visual identity, editor & personalisation
-
-- the definitive visual identity from the existing brand concepts, applied to every window;
-- themes and presets built on the design tokens; high-contrast and DPI pass;
-- canvas editor (selection, snap, layers, inspector, undo/redo) only if the configuration dialog proves insufficient.
-
-## M12 — Distribution
-
-Owner goal (2026-11-27): the project ends in a complete build fit for the general public, not only for the owner's machine.
-
-- installer or package, code signing, update path;
-- first-run detection of hardware and AI tools;
-- optional elevated hardware helper if users need the sensors that require it (D-033);
-- crash handling and a diagnostics bundle a user can send;
-- licence and notice audit of every shipped binary (see D-019 for the open `Mono.Posix` question).
-
-## Later
-
-Public plugin SDK, widget/theme ecosystem, remote and multi-PC telemetry. Not scheduled.
-
-TokenTracker remains a product reference for the dashboard, not a mandate to embed its web stack or cloud features. Local history is authoritative by default.
-
-## Rule
-
-Do not skip foundations to chase screenshots.
+Remote displays, multi-PC sync, public extension SDK, marketplace and hardware control remain outside the release. Preserve local operation without a Cerith account.

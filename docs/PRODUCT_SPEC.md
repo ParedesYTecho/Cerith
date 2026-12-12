@@ -53,7 +53,7 @@ Cerith Home is the proposed **native, configurable landing page** for a quick ov
 
 The intended Home direction uses an editorial midnight palette, an orbital brand mark, a compact navigation pattern, hardware summaries and clearly identified AI usage/allowance sections. This is a **future product direction**, not an implemented dashboard or proof of any displayed measurement. Responsive behavior, accessibility, final composition and brand identity require native validation and clearance.
 
-Home depends on capabilities delivered progressively: M4 metric components and native surfaces, M5 visual editing and presets, M6 contextual profiles and M7 persisted history/analytics. This direction **does not** change M4 exit criteria or authorize claiming unbuilt history, editor or provider functions. The actionable UX contract and concept live in [UI_UX.md](UI_UX.md#cerith-home--visual-direction).
+Home builds on native components (M4), recording (M5), lifecycle (M6) and analysis (M7). Profiles belong to M10. M11 covers Home and evaluates whether a visual editor is needed. See the [UX direction](UI_UX.md#cerith-home--visual-direction) and [release roadmap](ROADMAP.md).
 
 ## Capability groups
 
