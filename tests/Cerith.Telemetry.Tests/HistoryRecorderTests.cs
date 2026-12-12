@@ -32,6 +32,59 @@ public sealed class HistoryRecorderTests
         new(Cpu, MetricValue.From(value), at, MetricState.Fresh, MetricConfidence.Measured);
 
     [TestMethod]
+    public async Task LossCountersDistinguishQueueDropsFromStoreRejectionsWithoutRecordingThemselves()
+    {
+        var path = Path.Combine(_dir, "history.db");
+        using var bus = new MetricBus(1);
+        using var recorder = new HistoryRecorder(bus, HistoryStore.OpenWriter(path), HistoryRetention.Default,
+            TimeSpan.FromSeconds(30), capacity: 1);
+        var now = DateTimeOffset.UtcNow;
+        await bus.PublishAsync(Sample(double.NaN, now));
+        await bus.PublishAsync(Sample(1, now));
+        await bus.PublishAsync(Sample(2, now));
+        recorder.Flush();
+        var counters = await ReadCounters(recorder, bus);
+        Assert.AreEqual(2L, counters.Single(s => s.MetricId.Value == "cerith.history.dropped").Value!.Value.AsInt64());
+        Assert.AreEqual(1L, counters.Single(s => s.MetricId.Value == "cerith.history.rejected").Value!.Value.AsInt64());
+        recorder.Flush();
+        Assert.AreEqual(2L, recorder.Dropped);
+        using var reader = HistoryStore.OpenReader(path);
+        Assert.IsFalse(reader.ReadMetrics().Any(id => id.Value.StartsWith("cerith.history.", StringComparison.Ordinal)));
+    }
+
+    [TestMethod]
+    public async Task NoRecorderReportsDisabledInsteadOfZeroLoss()
+    {
+        using var bus = new MetricBus(1);
+        var counters = await ReadCounters(null, bus);
+        Assert.IsTrue(counters.All(s => s.Value is null && s.State == MetricState.Error &&
+            s.ErrorCode == "history_disabled" && s.Confidence == MetricConfidence.Unknown));
+    }
+
+    private static async Task<MetricSnapshot[]> ReadCounters(HistoryRecorder? recorder, MetricBus bus)
+    {
+        var registry = new MetricRegistry();
+        var points = new System.Collections.Generic.List<MetricSnapshot>();
+        using var tap = bus.Tap(points.Add);
+        using var stop = new CancellationTokenSource();
+        var run = HistoryRecorder.ReportLossAsync(recorder, registry, bus, stop.Token);
+        await stop.CancelAsync();
+        await Assert.ThrowsAsync<OperationCanceledException>(() => run);
+        Assert.AreEqual(2, points.Count);
+        Assert.IsTrue(points.All(s => registry.TryGet(s.MetricId, out var descriptor) &&
+            descriptor?.ValueKind == MetricValueKind.Int64));
+        return points.ToArray();
+    }
+
+    [TestMethod]
+    public void DeniedHistoryDirectoryDoesNotAbortServiceStartup()
+    {
+        using var bus = new MetricBus(1);
+        using var recorder = Program.OpenHistory(bus, () => throw new UnauthorizedAccessException("private path"));
+        Assert.IsNull(recorder);
+    }
+
+    [TestMethod]
     public async Task RecordsPublishedSnapshotsEvenWithoutSubscribers()
     {
         var path = Path.Combine(_dir, "history.db");

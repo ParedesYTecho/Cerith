@@ -49,7 +49,7 @@ internal static class Program
     {
         using var bus = new MetricBus(1);
         var registry = new MetricRegistry();
-        using var history = OpenHistory(bus);
+        using var history = OpenHistory(bus, () => HistoryStore.OpenWriter(HistoryStore.DefaultPath));
         using var provider = new HardwareTelemetryProvider(registry, bus);
         using var gamingProvider = new PresentMonTelemetryProvider(registry, bus, processId);
 
@@ -126,6 +126,8 @@ internal static class Program
         }, "opencode-activity", stop.Token);
         var historyRunner = history is null ? Task.Delay(Timeout.InfiniteTimeSpan, stop.Token) :
             KeepServiceAliveAfterProviderExitAsync(() => history.RunAsync(stop.Token), "history", stop.Token);
+        var lossReporter = KeepServiceAliveAfterProviderExitAsync(
+            () => HistoryRecorder.ReportLossAsync(history, registry, bus, stop.Token), "history-loss", stop.Token);
         Console.WriteLine($"TelemetryService ready: pipe {MetricIpcProtocol.LocalPipeName}; hardware metrics publishing; " +
             (processId.HasValue ? "gaming target selected" : "gaming following full-screen games") +
             "; Codex file-auth, Cursor desktop-auth, Antigravity local-service, ZCode coding-plan, " +
@@ -134,24 +136,24 @@ internal static class Program
 
         try { await Task.WhenAny(server, publisher, gamingPublisher, codexQuotaRunner, cursorQuotaRunner,
             antigravityQuotaRunner, arkCodingPlanQuotaRunner, arkAgentPlanQuotaRunner, zcodeQuotaRunner, copilotQuotaRunner, openCodeGoQuotaRunner,
-            kiroQuotaRunner, commandCodeQuotaRunner, qoderCnQuotaRunner, openCodeActivityRunner, historyRunner); }
+            kiroQuotaRunner, commandCodeQuotaRunner, qoderCnQuotaRunner, openCodeActivityRunner, historyRunner, lossReporter); }
         finally { await stop.CancelAsync(); }
 
         try { await Task.WhenAll(server, publisher, gamingPublisher, codexQuotaRunner, cursorQuotaRunner,
             antigravityQuotaRunner, arkCodingPlanQuotaRunner, arkAgentPlanQuotaRunner, zcodeQuotaRunner, copilotQuotaRunner, openCodeGoQuotaRunner,
-            kiroQuotaRunner, commandCodeQuotaRunner, qoderCnQuotaRunner, openCodeActivityRunner, historyRunner); }
+            kiroQuotaRunner, commandCodeQuotaRunner, qoderCnQuotaRunner, openCodeActivityRunner, historyRunner, lossReporter); }
         catch (OperationCanceledException) when (stop.IsCancellationRequested) { }
         Console.WriteLine("TelemetryService stopped.");
     }
 
-    private static HistoryRecorder? OpenHistory(MetricBus bus)
+    internal static HistoryRecorder? OpenHistory(MetricBus bus, Func<HistoryStore> open)
     {
         try
         {
-            var store = HistoryStore.OpenWriter(HistoryStore.DefaultPath);
+            var store = open();
             return new HistoryRecorder(bus, store, HistoryRetention.Default, TimeSpan.FromSeconds(2), 16384);
         }
-        catch (Exception error) when (error is IOException or InvalidDataException or NotSupportedException)
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException or InvalidDataException or NotSupportedException)
         {
             Console.Error.WriteLine("History disabled: store could not be opened; existing file preserved.");
             return null;

@@ -35,6 +35,31 @@ public sealed class HistoryStoreTests
         new(id, null, at, state, MetricConfidence.Unknown);
 
     [TestMethod]
+    [DataRow(null, 1)]
+    [DataRow("cpu.total.usage", 900)]
+    [DataRow(" bad", 1)]
+    [DataRow("bad", null)]
+    public void MalformedMetricCatalogFailsAsInvalidDataBeforeSchemaCommit(string? name, int? kind)
+    {
+        using (var malformed = new SqliteHandle(DbPath, readOnly: false, busyMilliseconds: 500))
+        {
+            malformed.Execute("PRAGMA application_id=0x43455248");
+            malformed.Execute("PRAGMA user_version=3");
+            malformed.Execute("CREATE TABLE metric(id INTEGER PRIMARY KEY, name TEXT, kind INTEGER)");
+            using var insert = malformed.Prepare("INSERT INTO metric VALUES(1,?1,?2)");
+            if (name is null) insert.BindNull(1);
+            else insert.Bind(1, name);
+            if (kind is null) insert.BindNull(2);
+            else insert.Bind(2, (long)kind.Value);
+            insert.StepDone();
+        }
+        Assert.ThrowsExactly<InvalidDataException>(() => HistoryStore.OpenWriter(DbPath).Dispose());
+        using var check = new SqliteHandle(DbPath, readOnly: true, busyMilliseconds: 500);
+        Assert.AreEqual(3L, check.ScalarInt64("PRAGMA user_version"));
+        Assert.AreEqual(1L, check.ScalarInt64("SELECT count(*) FROM metric"));
+    }
+
+    [TestMethod]
     public void DecimalMigrationFailurePreservesVersionAndRollsBackPartialUpdates()
     {
         using (HistoryStore.OpenWriter(DbPath)) { }

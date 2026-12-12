@@ -11,11 +11,13 @@ using Cerith.Core.History;
 namespace Cerith.TelemetryService;
 
 /// <summary>
-/// Records every snapshot published on the bus. The bus tap only enqueues; a bounded queue drops and counts on overflow,
-/// so a slow disk can never slow or block publishers. A crash loses at most the unflushed batch.
+/// Records bus snapshots except its own live counters. The bus tap only enqueues; a bounded queue drops and counts on overflow,
+/// so a slow disk can never slow or block publishers. A crash can lose queued and in-flight writes.
 /// </summary>
 internal sealed class HistoryRecorder : IDisposable
 {
+    private static readonly MetricId DroppedId = new("cerith.history.dropped");
+    private static readonly MetricId RejectedId = new("cerith.history.rejected");
     private static readonly TimeSpan MaintenanceInterval = TimeSpan.FromHours(1);
 
     private readonly HistoryStore _store;
@@ -39,6 +41,8 @@ internal sealed class HistoryRecorder : IDisposable
         });
         _tap = bus.Tap(snapshot =>
         {
+            // The loss counters must not fill their own queue or count their own publication.
+            if (snapshot.MetricId == DroppedId || snapshot.MetricId == RejectedId) return;
             if (!_queue.Writer.TryWrite(snapshot)) Interlocked.Increment(ref _dropped);
         });
     }
@@ -48,6 +52,28 @@ internal sealed class HistoryRecorder : IDisposable
 
     /// <summary>Snapshots the store refused (non-finite, oversized, or a value kind that changed).</summary>
     internal long Rejected => Interlocked.Read(ref _rejected);
+
+    // A slow diagnostics subscriber must never hold up a database flush.
+    internal static async Task ReportLossAsync(HistoryRecorder? recorder, MetricRegistry registry, MetricBus bus,
+        CancellationToken cancellationToken)
+    {
+        if (!registry.TryRegister(new(DroppedId, "History drops", "counter", MetricValueKind.Int64, unit: "samples")) ||
+            !registry.TryRegister(new(RejectedId, "History rejections", "counter", MetricValueKind.Int64, unit: "samples")))
+            throw new InvalidOperationException("History counters already registered.");
+
+        using var timer = new PeriodicTimer(TimeSpan.FromSeconds(5));
+        do
+        {
+            await Publish(DroppedId, recorder?.Dropped);
+            await Publish(RejectedId, recorder?.Rejected);
+        } while (await timer.WaitForNextTickAsync(cancellationToken));
+
+        ValueTask Publish(MetricId id, long? count) => bus.PublishAsync(count is long value
+            ? new MetricSnapshot(id, MetricValue.From(value), DateTimeOffset.UtcNow, MetricState.Fresh,
+                MetricConfidence.Measured, "HistoryRecorder")
+            : new MetricSnapshot(id, null, DateTimeOffset.UtcNow, MetricState.Error,
+                MetricConfidence.Unknown, "HistoryRecorder", "history_disabled"), cancellationToken);
+    }
 
     internal async Task RunAsync(CancellationToken cancellationToken)
     {

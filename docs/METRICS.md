@@ -253,3 +253,9 @@ If Windows cannot read the process name, this metric is `Unavailable` without a 
 Future gaming work should preserve distinct provider semantics rather than collapsing multiple rates into one generic FPS value. Candidate concepts include Application FPS, Displayed FPS, Presented FPS, 0.1% low, frame pacing, dropped/repeated frames, frame type/generated-frame information and advanced latency.
 
 PresentMon v2.6.0 exposes separate Application, Displayed and Presented FPS metrics plus frame type information. Future Cerith slices must validate the exact provider semantics before fixing MetricIds or deriving relationships between them. In particular, Cerith must not infer “generated FPS” by subtracting one FPS rate from another unless the provider's frame classification makes that derivation valid.
+
+## Recorder diagnostics
+
+Enter `cerith.history.dropped` or `cerith.history.rejected` in a widget text row. These live Int64 counters report snapshots lost to a full queue or failed batch and snapshots refused by the store respectively. The recorder samples them independently every five seconds. They start over with the service and are excluded from recording to avoid counting their own traffic. They do not measure observations missed upstream or establish when data was last committed.
+
+If the history store cannot open, the live service continues. Both counters publish Error with `history_disabled` and no value. A directory access denial does not trigger an elevation request.

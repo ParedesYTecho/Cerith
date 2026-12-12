@@ -10,7 +10,7 @@ namespace Cerith.Core.History;
 internal sealed class SqliteHandle : IDisposable
 {
     internal const int Ok = 0, Row = 100, Done = 101;
-    internal const int TypeNull = 5;
+    internal const int TypeInteger = 1, TypeText = 3, TypeNull = 5;
     private const int OpenReadOnly = 1, OpenReadWrite = 2, OpenCreate = 4, OpenFullMutex = 0x10000;
     private static readonly IntPtr Transient = new(-1);
     private IntPtr _db;
@@ -93,6 +93,8 @@ internal sealed class SqliteHandle : IDisposable
             Check(sqlite3_bind_text(_handle, index, bytes, bytes.Length, Transient));
         }
 
+        internal bool IsInteger(int column) => sqlite3_column_type(_handle, column) == TypeInteger;
+        internal bool IsText(int column) => sqlite3_column_type(_handle, column) == TypeText;
         internal bool IsNull(int column) => sqlite3_column_type(_handle, column) == TypeNull;
         internal long Int64(int column) => sqlite3_column_int64(_handle, column);
         internal double Double(int column) => sqlite3_column_double(_handle, column);
