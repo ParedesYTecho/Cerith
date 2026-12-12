@@ -10,7 +10,8 @@
   </PropertyGroup>
   <ItemGroup>
     <ProjectReference Include="..\Cerith.Core\Cerith.Core.csproj" />
-    <PackageReference Include="Microsoft.WindowsAppSDK" Version="2.7.2" />
+    <PackageReference Include="Microsoft.WindowsAppSDK.WinUI" Version="2.7.2" />
+    <PackageReference Include="Microsoft.WindowsAppSDK.Runtime" Version="2.7.2" />
   </ItemGroup>
   <!-- Publishing an unpackaged WinUI app otherwise leaves out the .pri and .xbf files it loads at start. -->
   <Target Name="CopyXamlResourcesToPublish" AfterTargets="Publish">

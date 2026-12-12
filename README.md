@@ -75,6 +75,8 @@ dotnet test Cerith.sln -c Release --no-build
 ./publish/Cerith.WidgetHost.exe
 ```
 
+Publish into an empty folder to avoid stale dependencies. If `publish` already contains files, use a fresh path with `./publish.ps1 -Output ./tmp/new-build` and launch `Cerith.WidgetHost.exe` there.
+
 The app starts TelemetryService. Start with Windows is optional. Configure the widget with exact [metric IDs](docs/METRICS.md). Open History from the widget or tray.
 
 The writer upgrades `%LOCALAPPDATA%\Cerith\history.db` to schema v4. For rollback, stop both processes and back up the database and sidecars before launching. Older builds cannot read the upgraded database. Raw samples are retained for 12 hours, minute aggregates for 90 days and hourly aggregates for 730 days. See [storage and recovery](docs/ARCHITECTURE.md).

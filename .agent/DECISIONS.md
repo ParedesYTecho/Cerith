@@ -278,3 +278,9 @@ M5/M6 stay open for physical evidence. Allow independent M7 investigations and M
 The implementation comparisons in [REFERENCE_PROJECTS](../docs/REFERENCE_PROJECTS.md#implementation-review-for-the-public-build) inform acquisition tests. Keep gaming selection as a heuristic under D-034. Require current repeated frame evidence before committing a session. Treat quota slots, credits and activity as different measurements. Schema v4 extends D-030 to retain decimal credits for analysis. Exact raw values and approximate aggregates have distinct purposes.
 
 Revisit these choices if a day-long trace shows unacceptable overhead, first-use tests fail to surface useful data, or a supported upstream API materially improves measurement fidelity. D-035 and repository protections remain in force.
+
+## D-037 — Use WinUI and Runtime packages directly (2026-12-12)
+
+WidgetHost uses WinUI with the Windows App Runtime bootstrapper. Cerith reads AI telemetry without running local inference. The umbrella Windows App SDK package also brought in Windows ML, ONNX Runtime and DirectML. [Microsoft documents individual component references](https://github.com/MicrosoftDocs/windows-dev-docs/blob/docs/hub/apps/windows-app-sdk/use-windows-app-sdk-in-existing-project.md). Reference the existing WinUI and Runtime packages at the same SDK version. Keep their transitive dependencies, including the WebView2 projection. Let NuGet resolve the files instead of deleting DLLs after publish.
+
+Group routine Dependabot updates for the pair and check version alignment during review. Repeat a fresh win-x64 publish, inspect [disk cost](../docs/PERFORMANCE.md#published-files) and verify launch, XAML resources, live readings and History when the SDK changes. Framework prerequisites, Microsoft package terms and the clean-machine release gate still apply.

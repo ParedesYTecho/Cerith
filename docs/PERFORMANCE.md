@@ -17,6 +17,10 @@ One machine with 16 logical processors and a 96 DPI widget. Release win-x64 with
 
 The live overview measurements used the same two processes. Window visibility and minimization were verified every second. The last minute of retained samples contained 2,572 and 2,561 rows respectively. A point-in-time database and WAL size cannot establish daily growth. These are isolated runs at different times under changing host load, including an active development environment. The results cannot isolate the cost of the new overview or establish a leak.
 
+### Published files
+
+On 2026-12-12, two framework-dependent win-x64 Release publishes to empty folders with Windows App SDK 2.7.2 measured 87,619,053 bytes in 77 files with the umbrella package and 42,900,437 bytes in 62 files with WinUI and Runtime (D-037). The latter folder was 51.0% smaller. The files include both executables, symbols, XAML resources and notices. This measures uncompressed file lengths, excluding installed frameworks. Memory and startup need separate tests.
+
 ### Earlier findings worth retaining
 
 - M4-002 bare WinUI control, five 12-second runs after eight seconds of warm-up, median visible working set 108.2 MiB and private bytes 132.35 MiB. Keep a single UI process and measure the incremental cost of each surface.
