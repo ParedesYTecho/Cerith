@@ -52,7 +52,13 @@ internal static class MetricPresentation
             _ => "—"
         };
         var stateText = snapshot.State == MetricState.Error && snapshot.ErrorCode is not null
-            ? $"Error · {snapshot.ErrorCode}"
+            ? snapshot.ErrorCode switch
+            {
+                "route_unsupported" => "Error · Unsupported connection",
+                "rate_limited" => "Error · Rate limit reached",
+                "history_disabled" => "Error · History is disabled",
+                _ => $"Error · {snapshot.ErrorCode}"
+            }
             : snapshot.State.ToString();
 
         return new MetricPresentationResult(valueText, stateText, snapshot.Confidence.ToString(), snapshot.State);

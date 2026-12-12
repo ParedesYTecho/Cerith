@@ -28,7 +28,7 @@
             </VisualStateGroup>
         </VisualStateManager.VisualStateGroups>
 
-        <Grid Padding="0,10,0,11" ColumnSpacing="16" RowSpacing="2">
+        <Grid x:Name="ContentLayout" Padding="0,10,0,11" ColumnSpacing="16" RowSpacing="2">
             <Grid.ColumnDefinitions>
                 <ColumnDefinition Width="*" />
                 <ColumnDefinition Width="Auto" />
@@ -41,17 +41,24 @@
             <TextBlock x:Name="LabelText"
                        VerticalAlignment="Center"
                        Style="{StaticResource CerithLabelTextStyle}" FontSize="14" FontWeight="SemiBold" />
-            <TextBlock x:Name="ValueText"
-                       Grid.Column="1"
-                       MaxWidth="176"
-                       VerticalAlignment="Center"
-                       Typography.NumeralAlignment="Tabular"
-                       Style="{StaticResource CerithValueTextStyle}">
-                <Run x:Name="ValueRun" /><Run x:Name="UnitRun" FontSize="13" FontWeight="Normal"
-                                              Foreground="{ThemeResource CerithMutedTextBrush}" />
-            </TextBlock>
+            <StackPanel x:Name="Reading" Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center">
+                <Grid x:Name="Trend" Width="74" Height="36" Margin="0,0,12,0" Visibility="Collapsed"
+                      ToolTipService.ToolTip="Recent readings · 0–100%">
+                    <Border VerticalAlignment="Bottom" Background="{ThemeResource CerithSeparatorBrush}" Height="1" />
+                    <Polyline x:Name="Trace" Stroke="{ThemeResource CerithAccentBrush}" StrokeThickness="1.5"
+                              Stretch="None" StrokeLineJoin="Round" />
+                </Grid>
+                <TextBlock x:Name="ValueText"
+                           MaxWidth="176"
+                           VerticalAlignment="Center"
+                           Typography.NumeralAlignment="Tabular"
+                           Style="{StaticResource CerithValueTextStyle}">
+                    <Run x:Name="ValueRun" /><Run x:Name="UnitRun" FontSize="13" FontWeight="Normal"
+                                                  Foreground="{ThemeResource CerithMutedTextBrush}" />
+                </TextBlock>
+            </StackPanel>
 
-            <Grid Grid.Row="1" Grid.ColumnSpan="2" ColumnSpacing="7">
+            <Grid x:Name="Status" Grid.Row="1" Grid.ColumnSpan="2" ColumnSpacing="7">
                 <Grid.ColumnDefinitions>
                     <ColumnDefinition Width="Auto" />
                     <ColumnDefinition Width="*" />

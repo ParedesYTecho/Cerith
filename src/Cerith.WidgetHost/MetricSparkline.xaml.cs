@@ -57,20 +57,20 @@ public sealed partial class MetricSparkline : UserControl
             return;
         }
 
-        var duration = _sequence.Span.Ticks;
-        if (duration <= 0)
-        {
-            Line.Visibility = Visibility.Collapsed;
-            return;
-        }
+        Line.Points = CreatePoints(_sequence, width, height);
+        Line.Visibility = Visibility.Visible;
+    }
 
+    internal static PointCollection CreatePoints(MetricSparklineSequence sequence, double width, double height)
+    {
+        var samples = sequence.Samples;
+        var duration = sequence.Span.Ticks;
         var points = new PointCollection();
         foreach (var sample in samples)
         {
             var elapsed = (sample.Time - samples[0].Time).Ticks;
             points.Add(new Point(1 + width * (elapsed / (double)duration), 1 + height * (1 - sample.Fraction)));
         }
-        Line.Points = points;
-        Line.Visibility = Visibility.Visible;
+        return points;
     }
 }

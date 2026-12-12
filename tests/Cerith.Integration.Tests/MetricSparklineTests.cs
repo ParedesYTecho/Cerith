@@ -19,6 +19,26 @@ public sealed class MetricSparklineTests
         new(Id, MetricValue.From(value), Start.AddSeconds(seconds), state, confidence, source);
 
     [TestMethod]
+    public void OverviewClearsAcrossGapsAndRequiresAnExplicitPercentageDescriptor()
+    {
+        var sequence = new MetricSparklineSequence(Spec, overview: true);
+        var percent = new MetricDescriptor(Id, "Load", "percentage", MetricValueKind.Double, unit: "%");
+        var other = new MetricDescriptor(Id, "Rate", "rate", MetricValueKind.Double, unit: "RPM");
+        sequence.Apply(null, Sample(0, 12));
+        sequence.Apply(other, Sample(1, 25));
+        Assert.AreEqual(0, sequence.Samples.Count);
+
+        sequence.Apply(percent, Sample(2, 0));
+        sequence.Apply(percent, Sample(4, 100));
+        Assert.AreEqual(2, sequence.Samples.Count);
+        sequence.Apply(percent, Sample(7, 45));
+        Assert.AreEqual(1, sequence.Samples.Count);
+        Assert.AreEqual(.45, sequence.Samples[0].Fraction, .000001);
+        sequence.Apply(percent, Sample(8, 45, MetricState.Stale));
+        Assert.AreEqual(0, sequence.Samples.Count);
+    }
+
+    [TestMethod]
     public void ActualInstantsReplaceEqualOffsetsAndResetBackwardTime()
     {
         var sequence = new MetricSparklineSequence(Spec);

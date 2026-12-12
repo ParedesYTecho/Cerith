@@ -150,7 +150,7 @@ public sealed partial class MainWindow : Window
             elements.Add((element, subscription, apply));
         }
         var overview = composition.OverviewRows().Select(row =>
-            (new MetricReadout(new MetricPresentationSpec(new MetricId(row.Id), row.Format)),
+            (new MetricReadout(new MetricPresentationSpec(new MetricId(row.Id), row.Format), overview: true),
              subscriptions.Single(item => item.MetricId == new MetricId(row.Id)))).ToList();
         var compact = composition.OverviewRows().Take(2).Select(row =>
             (new MetricReadout(new MetricPresentationSpec(new MetricId(row.Id), row.Format)),
