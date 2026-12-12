@@ -38,6 +38,36 @@ public sealed class HistorySessionTests
         new(HistoryStore.SessionMetric, null, at, MetricState.Stopped, MetricConfidence.Unknown);
 
     [TestMethod]
+    public void CompetingWriterCannotEndALiveSessionOrBlockReaders()
+    {
+        using (var writer = HistoryStore.OpenWriter(DbPath))
+        {
+            writer.Append([App("game", T0)]);
+            using var reader = HistoryStore.OpenReader(DbPath);
+            using var other = HistoryStore.OpenWriter(Path.Combine(_dir, "other.db"));
+            Assert.Throws<IOException>(() => HistoryStore.OpenWriter(Path.Combine(_dir, ".", "history.db")).Dispose());
+            Assert.IsNull(reader.ReadSessions(T0, T0.AddHours(1)).Single().End);
+            writer.Append([Fresh(Fps, MetricValue.From(60d), T0.AddSeconds(5))]);
+        }
+
+        using var reopened = HistoryStore.OpenWriter(DbPath);
+        Assert.AreEqual(T0.AddSeconds(5), reopened.ReadSessions(T0, T0.AddHours(1)).Single().End);
+    }
+
+    [TestMethod]
+    public void FailedLegacyWriterProbeReleasesTheLeaseAndExistingReadersDoNotBlockRecovery()
+    {
+        using (HistoryStore.OpenWriter(DbPath)) { }
+        using var reader = HistoryStore.OpenReader(DbPath);
+        using (var legacy = new SqliteHandle(DbPath, readOnly: false, busyMilliseconds: 500))
+            Assert.Throws<IOException>(() => HistoryStore.OpenWriter(DbPath).Dispose());
+
+        using var writer = HistoryStore.OpenWriter(DbPath);
+        writer.Append([App("game", T0)]);
+        Assert.IsNull(reader.ReadSessions(T0, T0.AddHours(1)).Single().End);
+    }
+
+    [TestMethod]
     public void RecordsSessionBoundsAndStatisticsOnlyForValuesDuringTheSession()
     {
         using var store = HistoryStore.OpenWriter(DbPath);

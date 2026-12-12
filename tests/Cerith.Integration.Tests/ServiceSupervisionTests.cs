@@ -2,8 +2,11 @@
 
 using System;
 using System.IO;
+using System.Linq;
 using System.Threading;
+using System.Threading.Tasks;
 using Cerith.Core;
+using Cerith.TelemetryService;
 using Cerith.WidgetHost;
 using Microsoft.VisualStudio.TestTools.UnitTesting;
 
@@ -37,6 +40,89 @@ public sealed class ServiceSupervisionTests
     {
         Assert.AreEqual(3, ServiceSupervisor.NextFailures(2, TimeSpan.FromSeconds(5)));
         Assert.AreEqual(0, ServiceSupervisor.NextFailures(2, TimeSpan.FromMinutes(2)));
+    }
+
+    [TestMethod]
+    public async Task ConcurrentLoginsAndVersionsHaveOneServiceOwnerUntilRelease()
+    {
+        var account = Guid.NewGuid().ToString("N");
+        var start = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var attempts = Enumerable.Range(1, 8).Select(async session =>
+        {
+            await start.Task;
+            return SingleInstance.TryClaimService(new(account, session, session % 2 + 1),
+                $@"Local\Cerith.Test.{account}.{session}");
+        }).ToArray();
+        start.SetResult();
+        var leases = await Task.WhenAll(attempts).WaitAsync(TimeSpan.FromSeconds(10));
+        try
+        {
+            Assert.AreEqual(1, leases.Count(lease => lease is not null));
+            using var other = SingleInstance.TryClaimService(new(account + "b", 9, 1),
+                $@"Local\Cerith.Test.{account}.9");
+            Assert.IsNotNull(other);
+        }
+        finally { foreach (var lease in leases) lease?.Dispose(); }
+        using var replacement = SingleInstance.TryClaimService(new(account, 1, 1), $@"Local\Cerith.Test.{account}.1");
+        Assert.IsNotNull(replacement);
+    }
+
+    [TestMethod]
+    public void LegacyServiceIsExcludedInBothLaunchOrdersWithoutALegacyStopSignal()
+    {
+        var names = new InstanceNames(Guid.NewGuid().ToString("N"), 1, 1);
+        var legacyName = $@"Local\Cerith.Test.{Guid.NewGuid():N}";
+        using (var legacy = new Mutex(false, legacyName))
+            Assert.IsNull(SingleInstance.TryClaimService(names, legacyName));
+
+        using var current = SingleInstance.TryClaimService(names, legacyName);
+        Assert.IsNotNull(current);
+        using var late = new Mutex(false, legacyName, out var created);
+        Assert.IsFalse(created);
+        Assert.IsFalse(EventWaitHandle.TryOpenExisting(legacyName + ".Signal", out _));
+    }
+
+    [TestMethod]
+    public async Task ActivationShutdownAndMetricsStayWithTheMatchingAccountSessionAndVersion()
+    {
+        var account = Guid.NewGuid().ToString("N");
+        var names = new InstanceNames(account, 1, 1);
+        using var activated = new ManualResetEventSlim();
+        using var stopped = new ManualResetEventSlim();
+        using var app = SingleInstance.TryAcquire(names.App, activated.Set);
+        using var service = SingleInstance.TryAcquire(names.Service, stopped.Set);
+        Assert.IsNotNull(app);
+        Assert.IsNotNull(service);
+        using var bus = new MetricBus(1);
+        using var stop = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+        var server = new NamedPipeMetricServer(names.Pipe, bus, new MetricRegistry()).RunAsync(stop.Token);
+        try
+        {
+            var id = new MetricId("test.metric");
+            foreach (var other in new InstanceNames[] { new(account + "b", 1, 1), new(account, 2, 1), new(account, 1, 2) })
+            {
+                Assert.IsFalse(SingleInstance.Signal(other.App));
+                Assert.IsFalse(SingleInstance.Signal(other.Service));
+                await using var wrong = new NamedPipeMetricClient(other.Pipe);
+                using var timeout = new CancellationTokenSource(TimeSpan.FromMilliseconds(200));
+                await Assert.ThrowsAsync<OperationCanceledException>(() => wrong.ConnectAsync(id, timeout.Token));
+            }
+            Assert.IsFalse(activated.IsSet);
+            Assert.IsFalse(stopped.IsSet);
+            var match = new InstanceNames(account, 1, 1);
+            await using var client = new NamedPipeMetricClient(match.Pipe);
+            await client.ConnectAsync(id, stop.Token);
+            Assert.IsTrue(SingleInstance.Signal(match.App));
+            Assert.IsTrue(activated.Wait(TimeSpan.FromSeconds(3)));
+            Assert.IsFalse(stopped.IsSet);
+            Assert.IsTrue(SingleInstance.Signal(match.Service));
+            Assert.IsTrue(stopped.Wait(TimeSpan.FromSeconds(3)));
+        }
+        finally
+        {
+            await stop.CancelAsync();
+            await server.WaitAsync(TimeSpan.FromSeconds(5));
+        }
     }
 
     [TestMethod]

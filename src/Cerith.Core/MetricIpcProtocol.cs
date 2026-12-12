@@ -4,6 +4,7 @@ using System;
 using System.Buffers.Binary;
 using System.Globalization;
 using System.IO;
+using System.Runtime.Versioning;
 using System.Text.Json;
 using System.Threading;
 using System.Threading.Tasks;
@@ -12,7 +13,9 @@ namespace Cerith.Core;
 
 public static class MetricIpcProtocol
 {
-    public const string LocalPipeName = "Cerith.Metrics.M0";
+    [SupportedOSPlatform("windows")]
+    public static string LocalPipeName => InstanceNames.Current.Pipe;
+    public static string LaunchArgument => FormattableString.Invariant($"--ipc-version={Version}");
     public const int Version = 1;
     public const int MaxFrameSize = 64 * 1024;
 
