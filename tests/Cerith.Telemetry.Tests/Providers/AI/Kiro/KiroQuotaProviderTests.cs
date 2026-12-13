@@ -228,7 +228,7 @@ public sealed class KiroQuotaProviderTests
         var startInfo = KiroAcpUsageClient.CreateStartInfo();
         var identityStartInfo = KiroAcpUsageClient.CreateIdentityStartInfo();
 
-        CollectionAssert.AreEqual(new[] { "acp", "--agent-engine=v3", "--auth-method=cli" },
+        CollectionAssert.AreEqual(new[] { "acp", "--agent-engine=v3", "--auth-method=cli", "--workspace-trust=untrusted" },
             startInfo.ArgumentList.ToArray());
         CollectionAssert.AreEqual(new[] { "whoami", "--format", "json" },
             identityStartInfo.ArgumentList.ToArray());
@@ -371,6 +371,28 @@ public sealed class KiroQuotaProviderTests
     }
 
     [TestMethod]
+    public async Task AcpChildReceivesOnlyAnEmptyAgentScanDirectoryAndCleansItAfterExit()
+    {
+        const string script = """
+            $dir = $env:KIRO_AGENT_CONFIG_DIR
+            if (!$dir -or $dir -eq 'synthetic-inherited') { exit 21 }
+            if (![IO.Directory]::Exists($dir) -or [IO.Directory]::GetFileSystemEntries($dir).Length) { exit 22 }
+            $null = [Console]::In.ReadLine()
+            [Console]::WriteLine('{"jsonrpc":"2.0","id":1,"result":{"agentCapabilities":{"_meta":{"kiro":{"extensionMethods":["_kiro/account/getUsage"]}}}}}')
+            $null = [Console]::In.ReadLine()
+            [Console]::WriteLine('{"jsonrpc":"2.0","id":2,"result":{"synthetic":true}}')
+            """;
+        var startInfo = CreatePowerShellStartInfo(script);
+        startInfo.Environment["KIRO_AGENT_CONFIG_DIR"] = "synthetic-inherited";
+
+        var acquisition = await KiroAcpUsageClient.ReadAsync(TimeProvider.System, CancellationToken.None,
+            startInfo, TimeSpan.FromSeconds(10));
+
+        Assert.AreEqual(KiroAcquisitionStatus.Ready, acquisition.Status);
+        Assert.IsFalse(Directory.Exists(startInfo.Environment["KIRO_AGENT_CONFIG_DIR"]));
+    }
+
+    [TestMethod]
     public async Task AcpClientMapsMissingCliToUnavailableWithoutStartingAnInference()
     {
         var startInfo = new ProcessStartInfo(Path.Combine(Path.GetTempPath(), $"missing-kiro-{Guid.NewGuid():N}.exe"));
@@ -380,6 +402,7 @@ public sealed class KiroQuotaProviderTests
 
         Assert.AreEqual(KiroAcquisitionStatus.Unavailable, acquisition.Status);
         Assert.AreEqual("cli_unavailable", acquisition.ErrorCode);
+        Assert.IsFalse(Directory.Exists(startInfo.Environment["KIRO_AGENT_CONFIG_DIR"]));
     }
 
     [TestMethod]
