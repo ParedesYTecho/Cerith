@@ -7,6 +7,7 @@ from decimal import Decimal, InvalidOperation
 
 
 MAX_BYTES = 16 * 1024
+SOURCES = ("muse", "muse-import", "kimi")
 KIMI_METERS = ("limit5h", "limit7d", "monthTotal", "monthCode")
 ISO_RESET = re.compile(
     r"[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(?:\.[0-9]{1,6})?"
@@ -66,6 +67,22 @@ def muse(result):
     return {"status": status, "observedAtMs": observed, "meters": meters}
 
 
+def muse_import(result):
+    # Project only the typed MSP fields. Never include a real tier or extension data.
+    muse(result)
+    if not result:
+        return {}
+    usage = result["usage"]
+    window, weekly = usage["window"], usage["weekly"]
+    if (usage.keys() != {"window", "weekly", "observedAtMs", "tier"} or
+            window.keys() != {"usedPercent", "resetsAtMs", "windowDurationMins"} or
+            weekly.keys() != {"usedPercent", "resetsAtMs"} or
+            window["windowDurationMins"] > (2**63 - 1) // 600_000_000):
+        raise ValueError
+    return {"usage": {"tier": "redacted", "observedAtMs": usage["observedAtMs"],
+                      "window": window, "weekly": weekly}}
+
+
 def kimi(result):
     if result.get("kind") == "error":
         return {"status": "source_error"}
@@ -100,12 +117,14 @@ def kimi(result):
 
 
 def inspect_snapshot(source, raw):
-    if len(raw) > MAX_BYTES or source not in ("muse", "kimi"):
+    if len(raw) > MAX_BYTES or source not in SOURCES:
         raise ValueError
     body = json.loads(raw.decode("utf-8"), object_pairs_hook=unique_object,
                       parse_float=Decimal, parse_constant=reject_constant)
     if not isinstance(body, dict):
         raise ValueError
+    if source == "muse-import":
+        return muse_import(body)
     return muse(body) if source == "muse" else kimi(body)
 
 
@@ -115,11 +134,13 @@ def run(source, stdin, stdout):
     except (ValueError, InvalidOperation, RecursionError, OSError):
         result = {"status": "invalid"}
     print(json.dumps(result, sort_keys=True), file=stdout)
+    if source == "muse-import":
+        return 2 if "status" in result else (0 if result else 1)
     return {"snapshot": 0, "invalid": 2}.get(result["status"], 1)
 
 
 if __name__ == "__main__":
-    if len(sys.argv) != 2 or sys.argv[1] not in ("muse", "kimi") or sys.stdin.isatty():
-        print("Pipe one sanitized JSON result to check_muse_kimi_quota.py muse|kimi", file=sys.stderr)
+    if len(sys.argv) != 2 or sys.argv[1] not in SOURCES or sys.stdin.isatty():
+        print("Pipe one sanitized JSON result to check_muse_kimi_quota.py muse|muse-import|kimi", file=sys.stderr)
         sys.exit(2)
     sys.exit(run(sys.argv[1], sys.stdin.buffer, sys.stdout))

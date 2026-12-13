@@ -60,10 +60,25 @@ internal static class MetricPresentation
                 _ => $"Error · {snapshot.ErrorCode}"
             }
             : snapshot.State.ToString();
+        if (ManualQuota.Matches(snapshot.MetricId, snapshot.Source))
+        {
+            stateText = snapshot.State == MetricState.Stale
+                ? $"Import · Stale · {snapshot.ObservedAt.UtcDateTime:HH:mm:ss} UTC"
+                : snapshot.ErrorCode switch
+                {
+                    "import_missing" => "Import · No file",
+                    "import_expired" => "Import · Expired",
+                    "import_missing_meter" => "Import · No current meter",
+                    "import_unreadable" => "Import · Cannot read file",
+                    _ => "Import · Invalid file"
+                };
+        }
         if (snapshot.WindowDuration is { Ticks: > 0 } window && snapshot.Value?.Kind != MetricValueKind.TimeSpan)
             stateText += $" · {FormatWindow(window)} window";
 
-        return new MetricPresentationResult(valueText, stateText, snapshot.Confidence.ToString(), snapshot.State);
+        var confidence = snapshot.State == MetricState.Stale && ManualQuota.Matches(snapshot.MetricId, snapshot.Source)
+            ? "Unverified" : snapshot.Confidence.ToString();
+        return new MetricPresentationResult(valueText, stateText, confidence, snapshot.State);
     }
 
     private static string FormatWindow(TimeSpan window)

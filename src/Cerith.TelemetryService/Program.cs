@@ -4,6 +4,7 @@ using System;
 using System.Collections.Generic;
 using System.Globalization;
 using System.IO;
+using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
 using Cerith.Core;
@@ -21,6 +22,16 @@ internal static class Program
 {
     private static async Task Main(string[] args)
     {
+        if (args is ["--import", ..])
+        {
+            Environment.ExitCode = Console.IsInputRedirected
+                ? QuotaImport.Command(args, Console.OpenStandardInput(), Console.Out,
+                    args is [_, _, "--commit"] ? Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData) : "")
+                : 2;
+            if (Environment.ExitCode != 0) Console.Error.WriteLine("Import failed: check source, sample, time and folder.");
+            return;
+        }
+
         // The pre-scope UI launches with no arguments and cannot stop a scoped service.
         if (args.Length == 0 && SingleInstance.LegacyAppRunning ||
             args is [var argument, ..] && argument.StartsWith("--ipc-version=", StringComparison.Ordinal) &&
@@ -71,12 +82,14 @@ internal static class Program
     // Nothing here probes an installation or touches a user's data. Even a provider's
     // constructor can read credentials, start a process or discover hardware.
     internal static ServiceSources CreateSources(MetricRegistry registry, MetricBus bus,
-        int? processId, CancellationTokenSource stop) => new(
+        int? processId, CancellationTokenSource stop, string? importRoot = null) => new(
         () => HistoryStore.OpenWriter(HistoryStore.DefaultPath, registry),
         () => new HardwareTelemetryProvider(registry, bus),
         () => new PresentMonTelemetryProvider(registry, bus, processId),
         () => new NamedPipeMetricServer(MetricIpcProtocol.LocalPipeName, bus, registry).RunAsync(stop.Token),
-        new Dictionary<string, Func<Task>>(StringComparer.Ordinal)
+        new Dictionary<string, Func<Task>>(QuotaImport.Routes.ToDictionary(r => r.Grant, r => (Func<Task>)(() =>
+            new QuotaImport.Reader(r, importRoot ?? Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData))
+                .RunAsync(registry, bus, stop.Token))), StringComparer.Ordinal)
         {
             ["codex"] = async () =>
             {

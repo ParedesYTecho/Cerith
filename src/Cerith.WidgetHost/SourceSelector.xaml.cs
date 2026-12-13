@@ -39,7 +39,8 @@ public sealed partial class SourceSelector : UserControl
             AutomationProperties.SetHelpText(box, detail);
             box.Click += (_, _) => DescribeDraft();
             _boxes.Add(id, box);
-            var group = id is "hardware" or "gaming" or "opencode-activity" or "history" ? LocalChoices : AccountChoices;
+            var group = id is "hardware" or "gaming" or "opencode-activity" or "history" || ManualQuota.IsGrant(id)
+                ? LocalChoices : AccountChoices;
             group.Children.Add(box);
         }
     }
@@ -91,6 +92,10 @@ public sealed partial class SourceSelector : UserControl
         "gaming" => ("Gaming", "PresentMon can identify non-game foreground apps."),
         "opencode-activity" => ("OpenCode activity", "Read local model, provider, time and token counts."),
         "history" => ("Record local history", "Open or upgrade the database. Keep all selected readings. Turning this off keeps past data."),
+        "antigravity-cli" => ("Antigravity CLI import", "Read a local snapshot only. No CLI, account or network access."),
+        "claude-statusline" => ("Claude status line import", "Read a local snapshot only. No hook or account access."),
+        "muse-import" => ("Muse Code import", "Read a local snapshot only. No CLI, account or network access."),
+        "kimi-snapshot" => ("Kimi Code import", "Read a local snapshot only. No CLI, account or network access."),
         "codex" => ("Codex", "Read local authorization and request quota from OpenAI."),
         "cursor" => ("Cursor", "Use local sign-in to request usage from Cursor."),
         "antigravity" => ("Antigravity", "Find the running client and query its local service."),

@@ -116,3 +116,25 @@ class QuotaFixtureTests(unittest.TestCase):
             out = io.StringIO()
             self.assertEqual(run("muse", io.BytesIO(json.dumps(raw).encode()), out), expected)
             self.assertNotIn("synthetic-tier", out.getvalue())
+
+    def test_native_muse_payload_redacts_the_tier_and_preserves_wire_integers(self):
+        sample = muse()
+        out = io.StringIO()
+        self.assertEqual(run("muse-import", io.BytesIO(json.dumps(sample).encode()), out), 0)
+        sample["usage"]["tier"] = "redacted"
+        self.assertEqual(json.loads(out.getvalue()), sample)
+        self.assertNotIn("synthetic-tier", out.getvalue())
+        out = io.StringIO()
+        self.assertEqual(run("muse-import", io.BytesIO(b"{}"), out), 1)
+        self.assertEqual(json.loads(out.getvalue()), {})
+
+    def test_native_muse_export_never_copies_extras_or_raw_identifiers(self):
+        for target, key, value in (("usage", "email", "private-canary"),
+                                   ("weekly", "extra", "private-canary"),
+                                   ("window", "windowDurationMins", 2**63 - 1)):
+            sample = muse()
+            entry = sample["usage"] if target == "usage" else sample["usage"][target]
+            entry[key] = value
+            out = io.StringIO()
+            self.assertEqual(run("muse-import", io.BytesIO(json.dumps(sample).encode()), out), 2)
+            self.assertEqual(json.loads(out.getvalue()), {"status": "invalid"})
