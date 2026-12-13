@@ -57,6 +57,75 @@ public sealed class CopilotQuotaProviderTests
     }
 
     [TestMethod]
+    [DataRow(true, 100)]
+    [DataRow(false, 100)]
+    [DataRow(true, 0)]
+    public async Task UnlimitedSeatClearsFinitePercentageWithoutLosingPoolFlagsOrSiblingQuota(
+        bool hasQuota, int reportedPercent)
+    {
+        const string premiumId = "ai.github_copilot.quota.premium_interactions.percent_remaining";
+        var pooled = $$$"""
+            {"id":24680,"token_based_billing":true,"quota_snapshots":{
+              "chat":{"unlimited":true,"entitlement":-1,"has_quota":{{{(hasQuota ? "true" : "false")}}},
+                "credits_used":32,"percent_remaining":{{{reportedPercent}}},"quota_reset_at":1893456000},
+              "premium_interactions":{"unlimited":false,"entitlement":200,"percent_remaining":0,
+                "overage_permitted":true,"overage_count":2}
+            }}
+            """;
+        using var context = new RegistryAndBus();
+        var time = new TestTimeProvider(InitialUtc);
+        var script = new Queue<ScriptedResponse>();
+        EnqueueSuccessfulRound(script, 24680, QuotaPayload(24680));
+        EnqueueSuccessfulRound(script, 24680, pooled);
+        EnqueueSuccessfulRound(script, 24680, QuotaPayload(24680, percentRemaining: 100));
+        using var provider = new CopilotQuotaProvider(context.Registry, context.Bus,
+            CreateScriptedAcquirer(script, []), time);
+        var first = ReadNextAsync(context.Bus, ChatPercentId);
+        await provider.PollOnceAsync();
+        Assert.AreEqual(80d, (await first).Value!.Value.AsDouble());
+
+        time.Advance(CopilotQuotaProvider.PollInterval);
+        var pending = new[] { ChatPercentId, ChatUnlimitedId, ChatHasQuotaId, ChatResetId, premiumId }
+            .Select(id => ReadNextAsync(context.Bus, id)).ToArray();
+        await provider.PollOnceAsync();
+        var snapshots = await Task.WhenAll(pending);
+        Assert.AreEqual(MetricState.Unavailable, snapshots[0].State);
+        Assert.IsNull(snapshots[0].Value);
+        Assert.AreEqual(MetricConfidence.Unknown, snapshots[0].Confidence);
+        Assert.IsTrue(snapshots[1].Value!.Value.AsBoolean());
+        Assert.AreEqual(hasQuota, snapshots[2].Value!.Value.AsBoolean());
+        Assert.AreEqual(DateTimeOffset.FromUnixTimeSeconds(1893456000), snapshots[3].Value!.Value.AsDateTimeOffset());
+        Assert.AreEqual(0d, snapshots[4].Value!.Value.AsDouble());
+
+        time.Advance(CopilotQuotaProvider.PollInterval);
+        var restored = ReadNextAsync(context.Bus, ChatPercentId);
+        await provider.PollOnceAsync();
+        Assert.AreEqual(100d, (await restored).Value!.Value.AsDouble());
+    }
+
+    [TestMethod]
+    public async Task ZeroEntitlementIsNotAFullMeterButAbsentEntitlementDoesNotEraseAReportedPercentage()
+    {
+        const string payload = """
+            {"id":24680,"token_based_billing":true,"quota_snapshots":{
+              "premium_interactions":{"unlimited":false,"entitlement":"0","percent_remaining":100},
+              "completions":{"unlimited":false,"percent_remaining":86}
+            }}
+            """;
+        using var context = new RegistryAndBus();
+        var script = new Queue<ScriptedResponse>();
+        EnqueueSuccessfulRound(script, 24680, payload);
+        using var provider = new CopilotQuotaProvider(context.Registry, context.Bus,
+            CreateScriptedAcquirer(script, []), new TestTimeProvider(InitialUtc));
+        var premium = ReadNextAsync(context.Bus, "ai.github_copilot.quota.premium_interactions.percent_remaining");
+        var completions = ReadNextAsync(context.Bus, "ai.github_copilot.quota.completions.percent_remaining");
+        await provider.PollOnceAsync();
+        Assert.AreEqual(MetricState.Unavailable, (await premium).State);
+        Assert.IsNull((await premium).Value);
+        Assert.AreEqual(86d, (await completions).Value!.Value.AsDouble());
+    }
+
+    [TestMethod]
     public async Task AccountSwitchBetweenQuotaAndAfterCheckPublishesUnavailableInsteadOfForeignValues()
     {
         using var context = new RegistryAndBus();
