@@ -6,6 +6,31 @@ The frame can also include email, project and transcript paths, a conversation
 title, model, estimated cost and context usage. None of those identifies a
 verified subscription balance. **Never save, log or forward a raw frame.**
 
+## Desktop or interactive CLI?
+
+**Desktop alone does not feed Cerith.** In the Antigravity app, open
+[Settings > Models](https://antigravity.google/docs/settings/) to check the
+shared limits. On a personal account with the optional composer indicator
+already enabled, use **Usage**, not **Context Window**. Neither view is a
+local quota export. [Desktop lifecycle hooks do not include quota](https://github.com/google-antigravity/antigravity-cli/issues/2053#issuecomment-7276575602).
+Cerith does not inspect the panel, launch Desktop or read its profile.
+
+In **Sources**, expand **Antigravity: setup and widget IDs** for the separate
+CLI route and selectable IDs. To keep a reported group in the layout, add a
+Text row such as `ai.antigravity-callback.quota.gemini-5h.remaining`.
+Use `.remaining_count` instead for a count, or `.reset` for a reported
+timestamp. An unreported field is not a zero balance.
+
+An existing retired Antigravity permission can be unchecked and saved.
+It is not offered as a new choice or silently converted into a callback
+or import grant. With only this retired permission and optional history,
+the draft shows zero sources and the overview invites you to choose one.
+
+Selector previews: [light, 440 × 460](assets/antigravity-guide-light-default.png)
+and [dark, 360 × 296](assets/antigravity-guide-dark-small.png). Scroll inside
+the list for the IDs at smaller sizes. Both are offscreen WinUI renders with
+synthetic selections, not live account evidence.
+
 ## Passive callback boundary
 
 The native callback is separate from the import. Its grant is

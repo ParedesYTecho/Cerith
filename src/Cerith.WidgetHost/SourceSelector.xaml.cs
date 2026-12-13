@@ -41,13 +41,48 @@ public sealed partial class SourceSelector : UserControl
             _boxes.Add(id, box);
             var group = id switch
             {
-                "hardware" or "gaming" or "opencode-activity" or "history" or ClaudeDesktopUsage.Grant => LocalChoices,
+                "hardware" or "gaming" or "opencode-activity" or "history" or "antigravity" or ClaudeDesktopUsage.Grant => LocalChoices,
                 _ when ManualQuota.IsCallbackGrant(id) => LocalChoices,
                 _ when ManualQuota.IsGrant(id) => ImportChoices,
                 _ => AccountChoices
             };
             group.Children.Add(box);
+            if (id == "antigravity-callback") group.Children.Add(AntigravityGuide());
         }
+    }
+
+    private static Expander AntigravityGuide()
+    {
+        const string title = "Antigravity: setup and widget IDs";
+        var guide = new Expander
+        {
+            Header = new TextBlock { Text = title, TextWrapping = TextWrapping.Wrap },
+            HorizontalAlignment = HorizontalAlignment.Stretch,
+            HorizontalContentAlignment = HorizontalAlignment.Stretch,
+            Content = new TextBlock
+            {
+                Style = (Style)Application.Current.Resources["CerithLabelTextStyle"], IsTextSelectionEnabled = true,
+                Text = """
+                    Desktop only? Open Settings > Models in Antigravity. Cerith cannot read that panel. Context and credits are not remaining quota.
+
+                    Interactive agy CLI 1.5.29+: keep any existing custom status line. If the slot is free, select the CLI status line here and save.
+
+                    In CLI settings, set statusLine to a command using a trusted full path to Cerith.TelemetryService.exe without spaces or shell symbols. Arguments: --statusline antigravity-callback. Keep stack_with_default set to true.
+
+                    To keep a pool in your layout, add a Text row with its ID:
+
+                    ai.antigravity-callback.quota.gemini-5h.remaining
+                    ai.antigravity-callback.quota.gemini-weekly.remaining
+                    ai.antigravity-callback.quota.3p-5h.remaining
+                    ai.antigravity-callback.quota.3p-weekly.remaining
+
+                    For counts or reset times, replace .remaining with .remaining_count or .reset. Missing values are not zero.
+                    """
+            }
+        };
+        AutomationProperties.SetAutomationId(guide, "AntigravityGuide");
+        AutomationProperties.SetName(guide, title);
+        return guide;
     }
 
     internal void Open(SourcePermissions policy, bool confirmed)
@@ -57,13 +92,19 @@ public sealed partial class SourceSelector : UserControl
         {
             box.IsChecked = policy.Enabled.Contains(id);
             box.IsEnabled = editable;
+            if (id == "antigravity")
+            {
+                // Preserve an old grant until explicitly removed, but never offer it as a new source.
+                box.Visibility = box.IsChecked == true ? Visibility.Visible : Visibility.Collapsed;
+                box.IsEnabled = editable && box.IsChecked == true;
+            }
         }
         Save.IsEnabled = editable;
         PolicyNote.Text = !editable
             ? "Cannot read sources.json. It was preserved. Repair it before saving. An earlier service may still be collecting."
             : confirmed ? "Saved choices loaded here. Changes wait for Save."
             : "Unconfirmed. A previous service may still collect. Stop older versions and other sessions first.";
-        AutomationProperties.SetHelpText(Summary, editable ? "The draft count excludes the recording option." : PolicyNote.Text);
+        AutomationProperties.SetHelpText(Summary, editable ? "The draft count excludes recording and retired methods." : PolicyNote.Text);
         if (editable) DescribeDraft();
         else Summary.Text = "Saving disabled.";
         Scroll.ChangeView(null, 0, null, true);
@@ -72,9 +113,12 @@ public sealed partial class SourceSelector : UserControl
         Scroll.Focus(FocusState.Programmatic);
     }
 
+    // Recording and the retired RPC grant remain valid choices on disk, not reading sources.
+    internal static bool CountsAsSource(string id) => id is not ("history" or "antigravity");
+
     private void DescribeDraft()
     {
-        var count = _boxes.Count(pair => pair.Value.IsChecked == true && pair.Key != "history");
+        var count = _boxes.Count(pair => pair.Value.IsChecked == true && CountsAsSource(pair.Key));
         var recording = _boxes["history"].IsChecked == true ? "History on" : "No recording";
         Summary.Text = $"Draft: {count} · {recording}";
     }
@@ -103,13 +147,13 @@ public sealed partial class SourceSelector : UserControl
         "claude-statusline" => ("Claude status line import", "Read a local snapshot only. No hook or account access."),
         "muse-import" => ("Muse Code import", "Read a local snapshot only. No CLI, account or network access."),
         "kimi-snapshot" => ("Kimi Code import", "Read a local snapshot only. No CLI, account or network access."),
-        "antigravity-callback" => ("Antigravity CLI status line", "Group updates from a local callback. Separate setup, no account access. Leave off if your custom status line is in use."),
+        "antigravity-callback" => ("Antigravity CLI status line", "Automatic updates during interactive CLI sessions only, not Desktop. Separate setup, no account access. Leave off if your custom slot is in use."),
         "antigravity-statusline" => ("Antigravity status line import", "Read local group percentages or counts. No hook or account access."),
         "claude-usage-report" => ("Claude weekly report import", "Read a local shared or per-model quota snapshot. No account access."),
         "deepseek-balance-import" => ("DeepSeek API balance import", "Read private USD or CNY amounts locally. History can keep them. No account access."),
         "codex" => ("Codex", "Read local authorization and request quota from OpenAI."),
         "cursor" => ("Cursor", "Use local sign-in to request usage from Cursor."),
-        "antigravity" => ("Antigravity (retired method)", "This method no longer reads quota. The CLI status line and imports require separate setup."),
+        "antigravity" => ("Antigravity (retired permission)", "No quota is read. Uncheck and save to remove this old permission. No replacement is enabled."),
         "ark-coding-plan" => ("Ark Coding Plan", "Run the local CLI. It may contact the provider."),
         "ark-agent-plan" => ("Ark Agent Plan", "Run the local CLI. It may contact the provider."),
         "zcode" => ("ZCode", "Use the configured API key to request plan limits."),
