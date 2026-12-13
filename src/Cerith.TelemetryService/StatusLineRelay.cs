@@ -168,10 +168,15 @@ internal sealed record StatusLineRelay(string Grant, string Source, IReadOnlyLis
     [DllImport("kernel32.dll")]
     private static extern bool GetNamedPipeServerSessionId(SafePipeHandle pipe, out uint id);
 
-    internal sealed class Receipts(StatusLineRelay route)
+    internal sealed class Receipts(StatusLineRelay route, TimeProvider? clock = null)
     {
-        private Dictionary<string, MetricSnapshot[]> _windows = new(StringComparer.Ordinal);
-        private readonly HashSet<string> _expired = new(StringComparer.Ordinal);
+        private sealed record Window(MetricSnapshot[] Rows, long Started)
+        {
+            internal bool Expired { get; set; }
+        }
+
+        private readonly TimeProvider _clock = clock ?? TimeProvider.System;
+        private Dictionary<string, Window> _windows = new(StringComparer.Ordinal);
         private string _missing = "callback_waiting";
 
         internal void Receive(ReadOnlyMemory<byte> frame, DateTimeOffset received)
@@ -179,23 +184,23 @@ internal sealed record StatusLineRelay(string Grant, string Source, IReadOnlyLis
             try
             {
                 if (frame.Length is 0 or > FrameLimit) throw new InvalidDataException();
+                var started = _clock.GetTimestamp();
                 using var doc = JsonDocument.Parse(frame, Options);
                 var projected = route.Project(doc.RootElement, received, received, new());
-                var next = projected.GroupBy(Slot).ToDictionary(g => g.Key, g => g.OrderBy(p => p.MetricId.Value,
-                    StringComparer.Ordinal).ToArray(), StringComparer.Ordinal);
+                var next = projected.GroupBy(Slot).ToDictionary(g => g.Key, g => new Window(
+                    g.OrderBy(p => p.MetricId.Value, StringComparer.Ordinal).ToArray(), started), StringComparer.Ordinal);
                 // A redraw is not a new account observation. Keep each unchanged window's original
                 // receipt and expiry independently, even when another window has changed.
-                foreach (var (key, rows) in next)
-                    if (_windows.TryGetValue(key, out var old) && rows.Select(Reading).SequenceEqual(old.Select(Reading)))
+                foreach (var (key, window) in next)
+                    if (_windows.TryGetValue(key, out var old) &&
+                        window.Rows.Select(Reading).SequenceEqual(old.Rows.Select(Reading)))
                         next[key] = old;
-                _expired.RemoveWhere(key => !ReferenceEquals(next.GetValueOrDefault(key), _windows[key]));
                 _windows = next;
                 _missing = "callback_waiting";
             }
             catch (Exception ex) when (Invalid(ex))
             {
                 _windows.Clear();
-                _expired.Clear();
                 _missing = "callback_invalid";
             }
         }
@@ -206,7 +211,6 @@ internal sealed record StatusLineRelay(string Grant, string Source, IReadOnlyLis
         internal MetricSnapshot[] Revoke(DateTimeOffset now)
         {
             _windows.Clear();
-            _expired.Clear();
             _missing = "callback_revoked";
             return Read(now);
         }
@@ -214,14 +218,20 @@ internal sealed record StatusLineRelay(string Grant, string Source, IReadOnlyLis
         internal MetricSnapshot[] Read(DateTimeOffset now)
         {
             var current = new Dictionary<MetricId, MetricSnapshot>();
-            foreach (var (key, rows) in _windows)
+            foreach (var window in _windows.Values)
             {
-                var age = now - rows[0].ObservedAt;
-                if (age < TimeSpan.Zero || age >= TimeSpan.FromMinutes(15) ||
-                    rows.Any(r => r.Value is { Kind: MetricValueKind.DateTimeOffset } reset && reset.AsDateTimeOffset() <= now))
-                    _expired.Add(key); // A clock rollback cannot make an expired receipt valid again.
+                var rows = window.Rows;
+                var received = rows[0].ObservedAt;
+                var wall = now - received;
+                var elapsed = _clock.GetElapsedTime(window.Started);
+                var age = elapsed > wall ? elapsed : wall;
+                // Either clock can expire a receipt. A clock correction cannot extend or restore it.
+                if (wall < TimeSpan.Zero || elapsed < TimeSpan.Zero || age >= TimeSpan.FromMinutes(15) ||
+                    rows.Any(r => r.Value is { Kind: MetricValueKind.DateTimeOffset } reset &&
+                        reset.AsDateTimeOffset() - received <= age))
+                    window.Expired = true;
                 foreach (var row in rows)
-                    current[row.MetricId] = _expired.Contains(key) ? Missing(row.MetricId, "callback_expired") : row;
+                    current[row.MetricId] = window.Expired ? Missing(row.MetricId, "callback_expired") : row;
             }
             return route.Descriptors.Select(d => current.GetValueOrDefault(d.Id) ?? Missing(d.Id, _missing)).ToArray();
 

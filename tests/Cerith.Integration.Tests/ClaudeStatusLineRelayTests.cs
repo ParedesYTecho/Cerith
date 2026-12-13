@@ -105,6 +105,39 @@ public sealed class ClaudeStatusLineRelayTests
         Assert.IsTrue(state.Read(At).All(r => r.State == MetricState.Error && r.Value is null && r.ErrorCode == "callback_invalid"));
     }
 
+    private sealed class MonotonicClock : TimeProvider
+    {
+        internal TimeSpan Elapsed { get; set; }
+        public override long TimestampFrequency => TimeSpan.TicksPerSecond;
+        public override long GetTimestamp() => Elapsed.Ticks;
+    }
+
+    [TestMethod]
+    public void RollbackBeforeTheFirstExpiryCannotPostponeAResetOrTheReceiptLifetime()
+    {
+        var clock = new MonotonicClock();
+        var state = new StatusLineRelay.Receipts(Route, clock);
+        state.Receive(Frame(At), At);
+        clock.Elapsed = TimeSpan.FromMinutes(9);
+        Assert.IsTrue(state.Read(At.AddMinutes(9)).All(row => row.Value is not null));
+        clock.Elapsed = TimeSpan.FromMinutes(10);
+        state.Receive(Frame(At), At.AddMinutes(2)); // Redraw after the UTC clock moved back.
+        Assert.IsNull(state.Read(At.AddMinutes(2)).Single(row => row.MetricId == Five).Value);
+        Assert.AreEqual(At, state.Read(At.AddMinutes(2)).Single(row => row.MetricId == Week).ObservedAt);
+
+        clock.Elapsed = TimeSpan.FromMinutes(15);
+        state.Receive(Frame(At), At.AddMinutes(7));
+        Assert.IsTrue(state.Read(At.AddMinutes(7)).All(row => row.Value is null));
+
+        clock.Elapsed = TimeSpan.FromMinutes(16);
+        state.Receive(Frame(At.AddMinutes(8), 49m), At.AddMinutes(8));
+        var changed = state.Read(At.AddMinutes(8)).Single(row => row.MetricId == Five);
+        Assert.AreEqual(51d, changed.Value!.Value.AsDouble());
+        Assert.AreEqual(At.AddMinutes(8), changed.ObservedAt);
+        clock.Elapsed = TimeSpan.FromMinutes(26);
+        Assert.IsNull(state.Read(At.AddMinutes(9)).Single(row => row.MetricId == Five).Value);
+    }
+
     [TestMethod]
     public void WallClockRollbackAndCachedRedrawCannotRestoreAnExpiredWindow()
     {

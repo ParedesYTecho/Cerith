@@ -70,7 +70,9 @@ excluded. There is no model-specific allowance in these two fields.
 timestamp. A redraw can repeat a cached value. Identical readings do not
 refresh a window's timestamp, including when another window changes.
 Readings expire at the reported reset or 15 minutes after first receipt,
-whichever comes first. The next publication removes expired values.
+whichever comes first. Both elapsed time and UTC enforce these limits; moving
+the wall clock back cannot extend a retained receipt. The next publication
+removes expired values.
 An identical redraw cannot revive an expired window while retained.
 A changed reading, an intervening absence or a service restart can represent
 a new local receipt, not proof of freshness or a change of account.
