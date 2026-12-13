@@ -39,6 +39,23 @@ function Assert-Archive($path) {
 Assert-Archive $candidate
 [IO.Compression.ZipFile]::ExtractToDirectory($zip, $old)
 Assert-Copy $old
+
+# Fail before resolving a share or traversing a junction, including an output grandparent.
+$localOnly = 'Expected a local directory without links.'
+& {
+    function Get-Item { throw 'Unexpected path lookup.' }
+    function Test-Path { throw 'Unexpected path lookup.' }
+    $unc = '\\host.invalid\share\publish'
+    Assert-Rejected { & $pack -Source $unc } $localOnly
+    Assert-Rejected { & $pack -Source $old -Output $unc } $localOnly
+    function Get-PSDrive { [pscustomobject]@{ Root = $unc } }
+    Assert-Rejected { & $pack -Source $old } $localOnly
+}
+$alias = Join-Path $fixture 'alias'
+$null = New-Item -ItemType Junction -Path $alias -Target $old
+Assert-Rejected { & $pack -Source "$alias\notices" } $localOnly
+Assert-Rejected { & $pack -Source $old -Output "$alias\notices\candidate" } $localOnly
+
 [IO.File]::SetLastWriteTimeUtc((Join-Path $old 'App.xbf'), [DateTime]::UtcNow)
 $null = & $pack -Source $old -Output $second
 Assert-Archive $second
@@ -53,6 +70,12 @@ Assert-Rejected { Assert-Copy $new } 'Copy differs from package.'
 $failed = Join-Path $fixture 'failed'
 [IO.File]::Copy((Join-Path $old 'App.xbf'), (Join-Path $new 'App.xbf'), $true)
 $hostExe = Join-Path $new 'Cerith.WidgetHost.exe'
+# Change only the COFF machine field after the PE signature. Keep the original version resources.
+$bytes = [IO.File]::ReadAllBytes($hostExe)
+$offset = [BitConverter]::ToInt32($bytes, 0x3c) + 4
+[BitConverter]::GetBytes([uint16][System.Reflection.PortableExecutable.Machine]::Arm64).CopyTo($bytes, $offset)
+[IO.File]::WriteAllBytes($hostExe, $bytes)
+Assert-Rejected { & $pack -Source $new -Output $failed } 'Wrong Cerith component: Cerith.WidgetHost.exe'
 foreach ($wrong in 'Cerith.TelemetryService.exe', 'Cerith.WidgetHost.dll') {
     [IO.File]::Copy((Join-Path $old $wrong), $hostExe, $true)
     Assert-Rejected { & $pack -Source $new -Output $failed } 'Wrong Cerith component: Cerith.WidgetHost.exe'

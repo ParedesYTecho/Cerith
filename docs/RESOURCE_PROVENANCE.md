@@ -18,8 +18,9 @@ Only `qa-01/candidate` contains the unsigned ZIP, the payload's SHA-256 manifest
 never run or distribute those. A failed run is not a candidate. Nothing is installed,
 launched, signed or uploaded. Keep each prior build in its own directory.
 
-The [packager](../tools/pack-candidate.ps1) checks the source revision on both executables
-and the three Cerith assemblies. It rejects mixed versions, missing resources, links,
+The [packager](../tools/pack-candidate.ps1) requires local paths without linked ancestors.
+It checks the x64 apphosts and the source revision on both executables and all three Cerith
+assemblies. It rejects mixed versions, missing resources, links,
 unknown files and changed notices. The [binary inventory](../tools/win-x64.sha256) pins the
 36 NuGet DLLs and the PresentMon loader. When dependencies change, repeat the archive
 checks below against the actual candidate, review the licences and pin only verified files.
@@ -30,7 +31,8 @@ using the same payload and compression runtime. It compares an extracted file li
 against the original manifest and detects a damaged incoming copy while the previous slot
 still verifies. This is a side-by-side copy test, not a clean Windows install, upgrade, schema
 migration, rollback or uninstall. It does not establish reproducibility across source builds,
-SDKs or compressor versions. A revision string is not authentication. Compare the ZIP and
+SDKs or compressor versions. The manifest detects later changes, not corruption already
+present in a compiled XBF. A revision string is not authentication. Compare the ZIP and
 manifest with hashes from an independent trusted source before using them.
 
 To inspect a trusted, unpacked copy against the matching checkout without packaging it again:

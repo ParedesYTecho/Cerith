@@ -8,11 +8,34 @@ $ErrorActionPreference = 'Stop'
 $root = Join-Path $PSScriptRoot '..'
 $revision = git -C $root rev-parse --verify HEAD
 if ($LASTEXITCODE -or $revision -cnotmatch '^[a-f0-9]{40}$') { throw 'Expected a Git checkout.' }
-$directory = Get-Item -LiteralPath $Source -Force
 $reparse = [IO.FileAttributes]::ReparsePoint
-if ($directory -isnot [IO.DirectoryInfo] -or $directory.Attributes -band $reparse -or
-    $directory.FullName.StartsWith('\\')) {
-    throw 'Expected a local publish directory.'
+function Get-LocalDirectory([string]$Path, [switch]$New) {
+    $failure = 'Expected a local directory without links.'
+    if ($Path -match '^[\\/]{2}') { throw $failure }
+    $full = [IO.Path]::GetFullPath($Path, $PWD.ProviderPath)
+    $drive = [IO.Path]::GetPathRoot($full)
+    if ($drive -notmatch '^[a-z]:\\$' -or $full.Substring(2).Contains(':') -or
+        [IO.DriveInfo]::new($drive).DriveType -notin 'Fixed', 'Removable' -or
+        (Get-PSDrive -Name $drive[0]).Root -ne $drive) { throw $failure }
+
+    # Walk from the volume down; looking up a child first can already traverse a junction.
+    $entry = [IO.DirectoryInfo]::new($full)
+    $cursor = if ($New) { $entry.Parent } else { $entry }
+    $parents = [Collections.Generic.Stack[IO.DirectoryInfo]]::new()
+    while ($cursor) { $parents.Push($cursor); $cursor = $cursor.Parent }
+    foreach ($part in $parents) {
+        if (-not $part.Exists -or $part.Attributes -band $reparse) { throw $failure }
+    }
+    return $entry
+}
+$directory = Get-LocalDirectory $Source
+if ($PSBoundParameters.ContainsKey('Output')) {
+    $target = Get-LocalDirectory $Output -New
+    $destination = $target.FullName
+    if ($target.Attributes -ne -1 -or
+        $destination.StartsWith($directory.FullName.TrimEnd('\') + '\', [StringComparison]::OrdinalIgnoreCase)) {
+        throw 'Choose a new archive directory outside the publish.'
+    }
 }
 
 # The two .deps.json files omit native components. Pin the actual third-party payload.
@@ -59,7 +82,8 @@ foreach ($prefix in '', 'notices/') {
             $pe = [System.Reflection.PortableExecutable.PEReader]::new($item.OpenRead())
             try {
                 # The native apphost copies the managed assembly's version resource, including OriginalFilename.
-                if ($info.OriginalFilename -cne ($item.BaseName + '.dll') -or $pe.HasMetadata -ne $managed) {
+                if ($info.OriginalFilename -cne ($item.BaseName + '.dll') -or $pe.HasMetadata -ne $managed -or
+                    (-not $managed -and $pe.PEHeaders.CoffHeader.Machine -ne 'Amd64')) {
                     throw "Wrong Cerith component: $name"
                 }
                 if ($managed -and $pe.ReadDebugDirectory().Type -contains 'CodeView') {
@@ -83,16 +107,7 @@ function Assert-CleanCheckout {
     if ($LASTEXITCODE -or $status) { throw 'Archive requires a clean checkout.' }
 }
 Assert-CleanCheckout
-$provider = $drive = $null
-$destination = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath(
-    $Output, [ref]$provider, [ref]$drive)
-if ($provider.Name -ne 'FileSystem' -or (Test-Path -LiteralPath $Output) -or
-    $destination.StartsWith('\\') -or
-    $destination.StartsWith($directory.FullName.TrimEnd('\') + '\', [StringComparison]::OrdinalIgnoreCase)) {
-    throw 'Choose a new archive directory outside the publish.'
-}
-$parent = [IO.DirectoryInfo]::new($destination).Parent
-if (-not $parent.Exists -or $parent.Attributes -band $reparse) { throw 'Expected an existing local parent.' }
+$parent = $target.Parent
 $stage = Join-Path $parent.FullName "cerith-$([guid]::NewGuid().ToString('N')).tmp"
 $null = New-Item -ItemType Directory -Path $stage
 $base = "cerith-$($revision.Substring(0,7))-win-x64"
