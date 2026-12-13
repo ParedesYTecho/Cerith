@@ -162,6 +162,16 @@ public sealed class ClaudeUsageReportProjectionTests
         Assert.IsTrue(remaining is > 0 and < 100);
     }
 
+    [TestMethod]
+    [DataRow("0.00000000000e-12")]
+    [DataRow("0.000000000e-12")]
+    [DataRow("-0.0000000000e-12")]
+    public void ScaledZeroKeepsExactlyOneHundredPercentRemaining(string percent)
+    {
+        var remaining = Project(WeeklyPercent(percent))[0].Value!.Value.AsDouble();
+        Assert.AreEqual(100d, remaining);
+    }
+
     private static string WeeklyPercent(string percent) =>
         """{"limits":[{"kind":"weekly_all","percent":""" + percent + ""","resets_at":"2026-12-14T11:00:00Z"}]}""";
 

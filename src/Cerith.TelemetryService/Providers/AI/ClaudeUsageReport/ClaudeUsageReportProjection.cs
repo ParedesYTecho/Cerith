@@ -89,8 +89,14 @@ internal static class ClaudeUsageReportProjection
             return false;
         }
 
-        // At this precision both endpoints are distinguishable after the conversion to double.
-        return percent.TryGetDecimal(out used) && used is >= 0 and <= 100 && decimal.Round(used, scale) == used;
+        if (!percent.TryGetDecimal(out var original) || original is < 0 or > 100) return false;
+
+        // Decimal equality ignores trailing zeros. Keep the bounded scale for the subtraction:
+        // a high-scale zero can otherwise turn the double complement into more than 100.
+        var normalized = decimal.Round(original, scale);
+        if (normalized != original) return false;
+        used = normalized;
+        return true;
     }
 
     private static int MeterIndex(JsonElement row)
