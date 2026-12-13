@@ -29,6 +29,8 @@ namespace Cerith.Telemetry.Tests;
 [TestClass]
 public sealed class CodexQuotaProviderTests
 {
+    private const string OrdinaryAllowedId = "ai.codex.quota.ordinary_usage_allowed";
+    private const string BankedResetsId = "ai.codex.quota.banked_resets.available";
     private static readonly string[] Ids =
     [
         "ai.codex.quota.primary.remaining",
@@ -36,7 +38,9 @@ public sealed class CodexQuotaProviderTests
         "ai.codex.quota.primary.reset",
         "ai.codex.quota.secondary.reset",
         "ai.codex.quota.primary.duration",
-        "ai.codex.quota.secondary.duration"
+        "ai.codex.quota.secondary.duration",
+        OrdinaryAllowedId,
+        BankedResetsId
     ];
 
     private static readonly DateTimeOffset InitialUtc = new(2026, 9, 29, 12, 0, 0, TimeSpan.Zero);
@@ -50,19 +54,21 @@ public sealed class CodexQuotaProviderTests
     }
 
     [TestMethod]
-    public void RegistersExactlySixTypedMetricDescriptors()
+    public void RegistersTypedWindowDescriptorsAndSeparateOrdinaryUsageFlag()
     {
         using var harness = new Harness();
         var descriptors = harness.Registry.GetSnapshot().OrderBy(item => item.Id.Value, StringComparer.Ordinal).ToArray();
 
         CollectionAssert.AreEqual(Ids.OrderBy(id => id, StringComparer.Ordinal).ToArray(),
             descriptors.Select(item => item.Id.Value).ToArray());
-        CollectionAssert.AreEqual(new[] { MetricValueKind.TimeSpan, MetricValueKind.Double,
+        CollectionAssert.AreEqual(new[] { MetricValueKind.Int64, MetricValueKind.Boolean, MetricValueKind.TimeSpan, MetricValueKind.Double,
                 MetricValueKind.DateTimeOffset, MetricValueKind.TimeSpan, MetricValueKind.Double,
                 MetricValueKind.DateTimeOffset },
             descriptors.Select(item => item.ValueKind).ToArray());
         Assert.AreEqual("%", descriptors.Single(item => item.Id.Value == Ids[0]).Unit);
         Assert.AreEqual("quota_remaining", descriptors.Single(item => item.Id.Value == Ids[0]).SemanticType);
+        Assert.AreEqual("quota_source_flag", descriptors.Single(item => item.Id.Value == OrdinaryAllowedId).SemanticType);
+        Assert.AreEqual("count", descriptors.Single(item => item.Id.Value == BankedResetsId).SemanticType);
     }
 
     [TestMethod]
@@ -81,6 +87,124 @@ public sealed class CodexQuotaProviderTests
         Assert.AreEqual(DateTimeOffset.FromUnixTimeSeconds(1894060800), reading.Points[3].Value!.Value.AsDateTimeOffset());
         Assert.AreEqual(TimeSpan.FromHours(5), reading.Points[4].Value!.Value.AsTimeSpan());
         Assert.AreEqual(TimeSpan.FromDays(7), reading.Points[5].Value!.Value.AsTimeSpan());
+        Assert.IsFalse(reading.Points[6].Value!.Value.AsBoolean());
+        Assert.AreEqual(3L, reading.Points[7].Value!.Value.AsInt64());
+    }
+
+    [TestMethod]
+    [DataRow("0", MetricState.Fresh)]
+    [DataRow("null", MetricState.Unavailable)]
+    [DataRow("false", MetricState.Error)]
+    [DataRow("\"3\"", MetricState.Error)]
+    [DataRow("-1", MetricState.Error)]
+    [DataRow("2.5", MetricState.Error)]
+    [DataRow("9223372036854775808", MetricState.Error)]
+    public void BankedResetsRequireAnExactCountNotCreditBalanceOrDetailLength(string count, MetricState state)
+    {
+        var reading = Parse($$$"""
+            {"account_id":"synthetic-account-primary","user_id":"synthetic-user-A","credits":{"unlimited":true,"balance":"100"},
+             "rate_limit_reset_credits":{"available_count":{{{count}}},"credits":[{}]}}
+            """);
+        Assert.IsTrue(reading.Points.Take(7).All(point => point.Value is null));
+        var resets = reading.Points[7];
+        Assert.AreEqual(state, resets.State);
+        if (state == MetricState.Fresh) Assert.AreEqual(0L, resets.Value!.Value.AsInt64());
+        else Assert.IsNull(resets.Value);
+    }
+
+    [TestMethod]
+    [DataRow("""{"account_id":"synthetic-account-primary","rate_limit_reset_credits":{"available_count":3}}""")]
+    [DataRow("""{"user_id":"synthetic-user-A","rate_limit_reset_credits":{"available_count":3}}""")]
+    [DataRow("""{"account_id":"synthetic-account-primary","user_id":"synthetic-user-A","rate_limit_reset_credits":{"credits":[{}]}}""")]
+    public void MissingOwnerOrSummaryCountCannotProduceBankedResets(string json)
+    {
+        var point = Parse(json).Points[7];
+        Assert.AreEqual(MetricState.Unavailable, point.State);
+        Assert.IsNull(point.Value);
+    }
+
+    [TestMethod]
+    public async Task BankedResetsHaveTheirOwnLifetimeAndNoSeparateRequest()
+    {
+        using var harness = new Harness();
+        const string standalone = """
+            {"account_id":"synthetic-account-primary","user_id":"synthetic-user-A",
+             "rate_limit_reset_credits":{"available_count":4,"credits":[]}}
+            """;
+        harness.Handler.EnqueueJson(standalone);
+        var readings = await ReadAllAfterPublishAsync(harness);
+        Assert.AreEqual(4L, readings[7].Value!.Value.AsInt64());
+        Assert.IsTrue(readings.Take(7).All(snapshot => snapshot.Value is null));
+        Assert.AreEqual(CodexQuotaProvider.UsageEndpoint, harness.Handler.Requests.Single().Uri);
+        harness.Time.Advance(CodexQuotaProvider.MaximumCacheAge);
+        Assert.IsNull((await ReadOneAsync(harness, BankedResetsId)).Value);
+        harness.Handler.EnqueueJson(harness.Fixture);
+        Assert.AreEqual(3L, (await ReadAllAfterPublishAsync(harness))[7].Value!.Value.AsInt64());
+        harness.Time.Advance(CodexQuotaProvider.PollInterval);
+        harness.Handler.EnqueueJson(harness.Fixture.Replace("\"available_count\": 3", "", StringComparison.Ordinal));
+        var omitted = await ReadAllAfterPublishAsync(harness);
+        Assert.IsNull(omitted[7].Value);
+        Assert.AreEqual(MetricState.Fresh, omitted[0].State);
+    }
+
+    [TestMethod]
+    [DataRow("""{"rate_limit":{"allowed":true}}""", MetricState.Unavailable)]
+    [DataRow("""{"account_id":"synthetic-account-primary","rate_limit":{"allowed":false}}""", MetricState.Unavailable)]
+    [DataRow("""{"user_id":"synthetic-user-A","rate_limit":{"allowed":true}}""", MetricState.Unavailable)]
+    [DataRow("""{"account_id":"synthetic-account-primary","user_id":"synthetic-user-A","rate_limit":{"allowed":null}}""", MetricState.Unavailable)]
+    [DataRow("""{"account_id":"synthetic-account-primary","user_id":"synthetic-user-A","rate_limit":{"limit_reached":false},"credits":{"unlimited":true}}""", MetricState.Unavailable)]
+    [DataRow("""{"account_id":"synthetic-account-primary","user_id":"synthetic-user-A","rate_limit":{"allowed":"true"}}""", MetricState.Error)]
+    public void OrdinaryUsageFlagRequiresBothIdentitiesAndExplicitBoolean(string json, MetricState state)
+    {
+        var permission = Parse(json).Points[6];
+        Assert.AreEqual(state, permission.State);
+        Assert.IsNull(permission.Value);
+    }
+
+    [TestMethod]
+    public async Task OrdinaryUsageFlagDoesNotCarryAcrossResetOrMissingFields()
+    {
+        using var harness = new Harness();
+        var reset = InitialUtc.AddMinutes(1).ToUnixTimeSeconds();
+        var before = harness.Fixture.Replace("1894060800", reset.ToString(System.Globalization.CultureInfo.InvariantCulture),
+            StringComparison.Ordinal);
+        harness.Handler.EnqueueJson(before);
+        var readings = await ReadAllAfterPublishAsync(harness);
+        Assert.IsFalse(readings[6].Value!.Value.AsBoolean());
+        harness.Time.Advance(TimeSpan.FromMinutes(1));
+        var atReset = await ReadAllAsync(harness);
+        Assert.AreEqual(MetricState.Fresh, atReset[0].State);
+        Assert.IsNull(atReset[6].Value);
+        Assert.AreEqual("reset_elapsed", atReset[6].ErrorCode);
+        Assert.AreEqual(3L, atReset[7].Value!.Value.AsInt64(), "A normal window reset neither consumes nor grants a banked reset.");
+
+        const string allowed = """
+            {"account_id":"synthetic-account-primary","user_id":"synthetic-user-A","rate_limit":{"allowed":true}}
+            """;
+        harness.Handler.EnqueueJson(allowed);
+        await harness.Provider.PollOnceAsync();
+        Assert.IsTrue((await ReadOneAsync(harness, OrdinaryAllowedId)).Value!.Value.AsBoolean());
+        harness.Time.Advance(CodexQuotaProvider.PollInterval);
+        harness.Handler.EnqueueJson(harness.Fixture.Replace("\"allowed\": false,", "", StringComparison.Ordinal));
+        var missing = await ReadAllAfterPublishAsync(harness);
+        Assert.AreEqual(MetricState.Fresh, missing[0].State);
+        Assert.IsNull(missing[6].Value);
+        Assert.AreEqual(MetricState.Unavailable, missing[6].State);
+    }
+
+    [TestMethod]
+    public async Task StandaloneOrdinaryUsageFlagAlsoExpiresWithoutWindowMetadata()
+    {
+        using var harness = new Harness();
+        harness.Handler.EnqueueJson("""
+            {"account_id":"synthetic-account-primary","user_id":"synthetic-user-A","rate_limit":{"allowed":true}}
+            """);
+        await harness.Provider.PollOnceAsync();
+        Assert.IsTrue((await ReadOneAsync(harness, OrdinaryAllowedId)).Value!.Value.AsBoolean());
+        harness.Time.Advance(CodexQuotaProvider.MaximumCacheAge);
+        var expired = await ReadOneAsync(harness, OrdinaryAllowedId);
+        Assert.IsNull(expired.Value);
+        Assert.AreEqual("cache_expired", expired.ErrorCode);
     }
 
     [TestMethod]
@@ -193,6 +317,16 @@ public sealed class CodexQuotaProviderTests
         {
             var id = new MetricId(Ids[i]);
             var catalog = all.Where(m => m.MetricId == id).ToArray();
+            if (id.Value is OrdinaryAllowedId or BankedResetsId)
+            {
+                Assert.AreEqual(2, catalog.Length);
+                Assert.IsTrue(catalog.All(m => m.WindowDuration is null));
+                var samples = catalog.Select(m => store.ReadRaw(id, InitialUtc, InitialUtc.AddHours(1), seriesId: m.SeriesId)).ToArray();
+                CollectionAssert.AreEquivalent(new[] { 1, 4 }, samples.Select(series => series.Count).ToArray());
+                var expected = id.Value == OrdinaryAllowedId ? MetricValue.From(false) : MetricValue.From(3L);
+                foreach (var sample in samples.SelectMany(series => series)) Assert.AreEqual(expected, sample.Value);
+                continue;
+            }
             var primary = i % 2 == 0;
             Assert.AreEqual(primary ? 4 : 2, catalog.Length, Ids[i]);
             var five = TimeSpan.FromHours(5);
@@ -211,7 +345,7 @@ public sealed class CodexQuotaProviderTests
     }
 
     [TestMethod]
-    public async Task SendsOnlyTheFixedReadOnlyRequestAndPublishesAllSixValues()
+    public async Task SendsOnlyTheFixedReadOnlyRequestAndPublishesWindowsAndPermission()
     {
         using var harness = new Harness();
         harness.Handler.EnqueueJson(harness.Fixture);
@@ -1245,6 +1379,53 @@ public sealed class CodexQuotaProviderTests
     }
 
     [TestMethod]
+    [DataRow("true", "route_unsupported")]
+    [DataRow("null", "auth_identity_invalid")]
+    [DataRow("\"false\"", "auth_identity_invalid")]
+    [DataRow("true,\"chatgpt_account_is_fedramp\":false", "auth_identity_invalid")]
+    public async Task RestrictedOrAmbiguousWorkspaceCannotSendOrdinaryUsageRequest(string claim, string errorCode)
+    {
+        using var harness = new Harness();
+        harness.WriteAuth("canary-access", "canary-account", "canary-subject", "canary-user", claim);
+        var auth = harness.AuthReader.Read();
+        Assert.IsNull(auth.Identity);
+        Assert.IsFalse(auth.ToString().Contains("canary", StringComparison.Ordinal));
+        await harness.Provider.PollOnceAsync();
+        Assert.AreEqual(0, harness.Handler.Requests.Length);
+        Assert.IsTrue((await ReadAllAsync(harness)).All(snapshot =>
+            snapshot.Value is null && snapshot.State == MetricState.Error && snapshot.ErrorCode == errorCode));
+    }
+
+    [TestMethod]
+    public async Task DuplicateAuthEnvelopeCannotSelectAWorkspace()
+    {
+        using var harness = new Harness();
+        var file = Path.Combine(harness.Home, "auth.json");
+        var ambiguous = File.ReadAllText(file).Insert(1, "\"tokens\":{},");
+        File.WriteAllText(file, ambiguous);
+        await harness.Provider.PollOnceAsync();
+        Assert.AreEqual(0, harness.Handler.Requests.Length);
+        Assert.AreEqual("auth_file_invalid", (await ReadOneAsync(harness, Ids[0])).ErrorCode);
+    }
+
+    [TestMethod]
+    public async Task SwitchingToRestrictedRoutingClearsPreviousUsageWithoutSendingAgain()
+    {
+        using var harness = new Harness();
+        harness.WriteAuth("synthetic-access-A", "synthetic-account-primary", "synthetic-subject-A", "synthetic-user-A", "false");
+        harness.Handler.EnqueueJson(harness.Fixture);
+        await harness.Provider.PollOnceAsync();
+        Assert.AreEqual(MetricState.Fresh, (await ReadOneAsync(harness, Ids[0])).State);
+
+        harness.WriteAuth("synthetic-access-B", "synthetic-account-primary", "synthetic-subject-A", "synthetic-user-A", "true");
+        harness.Time.Advance(CodexQuotaProvider.PollInterval);
+        await harness.Provider.PollOnceAsync();
+        Assert.AreEqual(1, harness.Handler.Requests.Length);
+        Assert.IsTrue((await ReadAllAsync(harness)).All(snapshot =>
+            snapshot.Value is null && snapshot.State == MetricState.Error && snapshot.ErrorCode == "route_unsupported"));
+    }
+
+    [TestMethod]
     public async Task NonstandardConfiguredRouteDoesNotIssueARequest()
     {
         using var harness = new Harness();
@@ -1390,7 +1571,7 @@ public sealed class CodexQuotaProviderTests
             Provider = new CodexQuotaProvider(Registry, Bus, AuthReader, Client, Time, static _ => 0);
         }
 
-        public void WriteAuth(string token, string accountId, string subject, string userId)
+        public void WriteAuth(string token, string accountId, string subject, string userId, string? routingClaim = null)
         {
             var claim = JsonSerializer.Serialize(new Dictionary<string, object>
             {
@@ -1401,6 +1582,9 @@ public sealed class CodexQuotaProviderTests
                     chatgpt_account_id = accountId
                 }
             });
+            if (routingClaim is not null)
+                claim = claim.Replace("\"chatgpt_account_id\":", $"\"chatgpt_account_is_fedramp\":{routingClaim},\"chatgpt_account_id\":",
+                    StringComparison.Ordinal);
             var claimBytes = Encoding.UTF8.GetBytes(claim);
             var encoded = Convert.ToBase64String(claimBytes).TrimEnd('=').Replace('+', '-').Replace('/', '_');
             var idToken = "synthetic." + encoded + ".signature";

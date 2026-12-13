@@ -550,7 +550,9 @@ public sealed class NamedPipeMetricTests
             new(new MetricId("ai.codex.quota.primary.reset"), "Codex Primary Reset At", "timestamp", MetricValueKind.DateTimeOffset),
             new(new MetricId("ai.codex.quota.secondary.reset"), "Codex Secondary Reset At", "timestamp", MetricValueKind.DateTimeOffset),
             new(new MetricId("ai.codex.quota.primary.duration"), "Codex Primary Window Duration", "duration", MetricValueKind.TimeSpan),
-            new(new MetricId("ai.codex.quota.secondary.duration"), "Codex Secondary Window Duration", "duration", MetricValueKind.TimeSpan)
+            new(new MetricId("ai.codex.quota.secondary.duration"), "Codex Secondary Window Duration", "duration", MetricValueKind.TimeSpan),
+            new(new MetricId("ai.codex.quota.ordinary_usage_allowed"), "Codex Ordinary Usage Allowed", "quota_source_flag", MetricValueKind.Boolean),
+            new(new MetricId("ai.codex.quota.banked_resets.available"), "Codex Banked Resets Available", "count", MetricValueKind.Int64)
         ];
         var ids = descriptors.Select(descriptor => descriptor.Id.Value).ToArray();
         MetricValue[] values =
@@ -562,7 +564,9 @@ public sealed class NamedPipeMetricTests
             MetricValue.From(new DateTimeOffset(2030, 1, 1, 0, 0, 0, TimeSpan.Zero)),
             MetricValue.From(new DateTimeOffset(2030, 1, 8, 0, 0, 0, TimeSpan.Zero)),
             MetricValue.From(TimeSpan.FromHours(5)),
-            MetricValue.From(TimeSpan.FromDays(7))
+            MetricValue.From(TimeSpan.FromDays(7)),
+            MetricValue.From(false),
+            MetricValue.From(3L)
         ];
         var registry = new MetricRegistry();
         foreach (var descriptor in descriptors) Assert.IsTrue(registry.TryRegister(descriptor));

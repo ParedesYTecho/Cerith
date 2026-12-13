@@ -24,26 +24,20 @@ internal sealed class CodexQuotaProvider : IDisposable
     internal static readonly TimeSpan MaximumCacheAge = TimeSpan.FromMinutes(15);
     internal const int MaxResponseBytes = 1024 * 1024;
 
-    private static readonly string[] MetricIds =
+    private static readonly MetricDescriptor[] Descriptors =
     [
-        "ai.codex.quota.primary.remaining",
-        "ai.codex.quota.secondary.remaining",
-        "ai.codex.quota.primary.reset",
-        "ai.codex.quota.secondary.reset",
-        "ai.codex.quota.primary.duration",
-        "ai.codex.quota.secondary.duration"
-    ];
-
-    private static readonly MetricValueKind[] ValueKinds =
-    [
-        MetricValueKind.Double, MetricValueKind.Double,
-        MetricValueKind.DateTimeOffset, MetricValueKind.DateTimeOffset,
-        MetricValueKind.TimeSpan, MetricValueKind.TimeSpan
+        new(new("ai.codex.quota.primary.remaining"), "Codex Primary Quota Remaining", "quota_remaining", MetricValueKind.Double, unit: "%"),
+        new(new("ai.codex.quota.secondary.remaining"), "Codex Secondary Quota Remaining", "quota_remaining", MetricValueKind.Double, unit: "%"),
+        new(new("ai.codex.quota.primary.reset"), "Codex Primary Reset At", "timestamp", MetricValueKind.DateTimeOffset),
+        new(new("ai.codex.quota.secondary.reset"), "Codex Secondary Reset At", "timestamp", MetricValueKind.DateTimeOffset),
+        new(new("ai.codex.quota.primary.duration"), "Codex Primary Window Duration", "duration", MetricValueKind.TimeSpan),
+        new(new("ai.codex.quota.secondary.duration"), "Codex Secondary Window Duration", "duration", MetricValueKind.TimeSpan),
+        new(new("ai.codex.quota.ordinary_usage_allowed"), "Codex Ordinary Usage Allowed", "quota_source_flag", MetricValueKind.Boolean),
+        new(new("ai.codex.quota.banked_resets.available"), "Codex Banked Resets Available", "count", MetricValueKind.Int64)
     ];
 
     private readonly MetricBus _bus;
     private MetricScope _scope = new();
-    private readonly MetricDescriptor[] _descriptors;
     private readonly CodexQuotaAuthReader _authReader;
     private readonly HttpClient _httpClient;
     private readonly TimeProvider _timeProvider;
@@ -53,9 +47,9 @@ internal sealed class CodexQuotaProvider : IDisposable
     private readonly SemaphoreSlim _stateAndPublish = new(1, 1);
     private readonly SemaphoreSlim _pollLock = new(1, 1);
     private readonly SemaphoreSlim _publishLock = new(1, 1);
-    private readonly CodexQuotaPoint[] _points = new CodexQuotaPoint[6];
-    private readonly CachedPoint?[] _cache = new CachedPoint?[6];
-    private readonly DateTimeOffset[] _pointObservedAt = new DateTimeOffset[6];
+    private readonly CodexQuotaPoint[] _points = new CodexQuotaPoint[Descriptors.Length];
+    private readonly CachedPoint?[] _cache = new CachedPoint?[Descriptors.Length];
+    private readonly DateTimeOffset[] _pointObservedAt = new DateTimeOffset[Descriptors.Length];
     private CodexAuthIdentity? _activeAuth;
     private CancellationTokenSource? _activeRequestStop;
     private CancellationTokenSource? _activePublishStop;
@@ -91,16 +85,9 @@ internal sealed class CodexQuotaProvider : IDisposable
         _timeProvider = timeProvider ?? throw new ArgumentNullException(nameof(timeProvider));
         _jitter = jitter ?? throw new ArgumentNullException(nameof(jitter));
         _ownsHttpClient = ownsHttpClient;
-        var labels = new[] { "Primary", "Secondary", "Primary", "Secondary", "Primary", "Secondary" };
-        var names = new[] { "Quota Remaining", "Quota Remaining", "Reset At", "Reset At", "Window Duration", "Window Duration" };
-        var semanticTypes = new[] { "quota_remaining", "quota_remaining", "timestamp", "timestamp", "duration", "duration" };
-        var units = new string?[] { "%", "%", null, null, null, null };
-        _descriptors = new MetricDescriptor[MetricIds.Length];
-        for (var i = 0; i < _descriptors.Length; i++)
+        for (var i = 0; i < Descriptors.Length; i++)
         {
-            _descriptors[i] = new MetricDescriptor(new MetricId(MetricIds[i]), $"Codex {labels[i]} {names[i]}",
-                semanticTypes[i], ValueKinds[i], unit: units[i]);
-            if (!registry.TryRegister(_descriptors[i]))
+            if (!registry.TryRegister(Descriptors[i]))
                 throw new InvalidOperationException("Codex quota metric registration failed.");
             _points[i] = CodexQuotaPoint.Unavailable();
             _pointObservedAt[i] = _timeProvider.GetUtcNow();
@@ -367,7 +354,7 @@ internal sealed class CodexQuotaProvider : IDisposable
         {
             ObjectDisposedException.ThrowIf(_disposed, this);
             publication = CancellationTokenSource.CreateLinkedTokenSource(admission.Token);
-            var snapshots = new MetricSnapshot[_descriptors.Length];
+            var snapshots = new MetricSnapshot[Descriptors.Length];
             await _stateAndPublish.WaitAsync(admission.Token).ConfigureAwait(false);
             try
             {
@@ -380,14 +367,21 @@ internal sealed class CodexQuotaProvider : IDisposable
                 ExpireCachesLocked(now, timestamp);
                 _activePublishStop?.Cancel();
                 _activePublishStop = publication;
-                for (var i = 0; i < _descriptors.Length; i++)
+                for (var i = 0; i < Descriptors.Length; i++)
                 {
                     var cached = _cache[i];
                     var point = cached is null ? _points[i] : EvaluateCache(cached, timestamp);
                     var observedAt = cached?.ObservedAt ?? _pointObservedAt[i];
                     var hasValue = point.Value.HasValue;
-                    var duration = _cache[i % 2 == 0 ? CodexQuotaParser.PrimaryDuration : CodexQuotaParser.SecondaryDuration];
-                    snapshots[i] = new MetricSnapshot(_descriptors[i].Id, point.Value, observedAt, point.State,
+                    var duration = i switch
+                    {
+                        CodexQuotaParser.PrimaryRemaining or CodexQuotaParser.PrimaryReset or CodexQuotaParser.PrimaryDuration
+                            => _cache[CodexQuotaParser.PrimaryDuration],
+                        CodexQuotaParser.SecondaryRemaining or CodexQuotaParser.SecondaryReset or CodexQuotaParser.SecondaryDuration
+                            => _cache[CodexQuotaParser.SecondaryDuration],
+                        _ => null
+                    };
+                    snapshots[i] = new MetricSnapshot(Descriptors[i].Id, point.Value, observedAt, point.State,
                         hasValue ? MetricConfidence.Measured : MetricConfidence.Unknown,
                         source: "Codex.Usage.ReadOnly.v1", errorCode: point.ErrorCode)
                     {
@@ -555,7 +549,7 @@ internal sealed class CodexQuotaProvider : IDisposable
             _retryNotBeforeTimestamp = 0;
             _rateLimitFailures = 0;
             ClearToStateLocked(MetricState.Stopped, null, now);
-            var snapshots = _descriptors.Select(descriptor => new MetricSnapshot(descriptor.Id, null, now,
+            var snapshots = Descriptors.Select(descriptor => new MetricSnapshot(descriptor.Id, null, now,
                 MetricState.Stopped, MetricConfidence.Unknown, source: "Codex.Usage.ReadOnly.v1")).ToArray();
 
             _stateAndPublish.Release();
@@ -601,6 +595,9 @@ internal sealed class CodexQuotaProvider : IDisposable
             CodexQuotaParser.PrimaryDuration, utcNow, timestamp);
         ExpireFamilyLocked(CodexQuotaParser.SecondaryRemaining, CodexQuotaParser.SecondaryReset,
             CodexQuotaParser.SecondaryDuration, utcNow, timestamp);
+        for (var i = CodexQuotaParser.OrdinaryUsageAllowed; i < _cache.Length; i++)
+            if (_cache[i] is CachedPoint cached && _timeProvider.GetElapsedTime(cached.Timestamp, timestamp) >= MaximumCacheAge)
+                ExpirePointLocked(i, "cache_expired", utcNow);
     }
 
     private void ExpireFamilyLocked(int remainingIndex, int resetIndex, int durationIndex,
@@ -618,14 +615,19 @@ internal sealed class CodexQuotaProvider : IDisposable
                 tooOld = true;
         if (!resetElapsed && !tooOld) return;
 
-        _activePublishStop?.Cancel();
         var code = resetElapsed ? "reset_elapsed" : "cache_expired";
-        foreach (var i in points)
-        {
-            _cache[i] = null;
-            _points[i] = CodexQuotaPoint.Unavailable(code);
-            _pointObservedAt[i] = utcNow;
-        }
+        foreach (var i in points) ExpirePointLocked(i, code, utcNow);
+        // A crossed boundary invalidates the cached decision; never assume access has returned.
+        if (resetElapsed && _cache[CodexQuotaParser.OrdinaryUsageAllowed] is not null)
+            ExpirePointLocked(CodexQuotaParser.OrdinaryUsageAllowed, code, utcNow);
+    }
+
+    private void ExpirePointLocked(int index, string code, DateTimeOffset utcNow)
+    {
+        _activePublishStop?.Cancel();
+        _cache[index] = null;
+        _points[index] = CodexQuotaPoint.Unavailable(code);
+        _pointObservedAt[index] = utcNow;
     }
 
     private CodexQuotaPoint EvaluateCache(CachedPoint cached, long timestamp)

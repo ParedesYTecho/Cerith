@@ -29,11 +29,13 @@ ai.codex.quota.primary.reset
 ai.codex.quota.secondary.reset
 ai.codex.quota.primary.duration
 ai.codex.quota.secondary.duration
+ai.codex.quota.ordinary_usage_allowed
+ai.codex.quota.banked_resets.available
 ```
 
 Do not use a closed enum because metrics need to be addable without recompiling Core.
 
-TelemetryService registers 93 AI quota IDs across the accepted providers, as detailed in [PROVIDERS_AI_QUOTAS.md](PROVIDERS_AI_QUOTAS.md), plus these eight OpenCode M3.B activity IDs (101 AI IDs total):
+The 11 quota providers define 95 IDs in [PROVIDERS_AI_QUOTAS.md](PROVIDERS_AI_QUOTAS.md). These include the Codex ordinary-use flag (Boolean) and banked reset count (Int64), neither a percentage nor a window. With the eight OpenCode M3.B activity IDs below, the catalog contains 103 AI IDs. Only enabled sources register their metrics:
 
 | MetricId | Direct source field | Value kind / unit |
 | --- | --- | --- |
