@@ -741,7 +741,8 @@ internal sealed class CopilotQuotaProvider : IDisposable
         {
             if (!reading.Buckets.TryGetValue(bucketName, out var bucket)) continue;
             var prefix = $"ai.github_copilot.quota.{bucketName}.";
-            if (bucket.PercentRemaining is double percent)
+            // Uncapped and zero-allocation seats can report a fixed percentage without a usable denominator.
+            if (!bucket.Unlimited && bucket.Entitlement != 0 && bucket.PercentRemaining is double percent)
                 values[prefix + "percent_remaining"] = MetricValue.From(percent);
             if (bucket.ResetAt is DateTimeOffset resetAt)
                 values[prefix + "reset_at"] = MetricValue.From(resetAt);
@@ -772,7 +773,7 @@ internal sealed class CopilotQuotaProvider : IDisposable
             var label = bucket.Replace('_', ' ');
             definitions.Add(new MetricDefinition(prefix + "percent_remaining", $"Copilot {label} quota remaining",
                 "quota_percent_remaining", MetricValueKind.Double,
-                "Direct source-reported percentage; no quota amount is inferred.", "%"));
+                "Reported percentage, excluding unlimited or explicitly zero entitlements.", "%"));
             definitions.Add(new MetricDefinition(prefix + "reset_at", $"Copilot {label} quota reset",
                 "timestamp", MetricValueKind.DateTimeOffset,
                 "Direct source-reported per-bucket reset time.", null));
