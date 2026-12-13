@@ -3,6 +3,7 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
+using System.Net.NetworkInformation;
 using System.Runtime.InteropServices;
 using System.Threading;
 using System.Threading.Tasks;
@@ -24,26 +25,33 @@ internal sealed class HardwareTelemetryProvider : IDisposable
     };
     private readonly Func<IList<IHardware>> _discover;
     private readonly MetricBus _bus;
+    private readonly TimeProvider _clock;
+    private readonly Func<CpuTimes?> _readCpu;
+    private readonly Func<NetworkInterface[]> _readInterfaces;
+    private readonly NetworkCounters[] _network;
+    private CpuTimes? _previousCpu;
     private readonly (IHardware Hardware, MetricDescriptor Descriptor, SensorType Type, string? Name)[] _sensors;
     private readonly MetricDescriptor[] _memory;
     private readonly MetricDescriptor _total = new(new MetricId("cpu.total.usage"), "CPU Total Usage", "percentage",
         MetricValueKind.Double, unit: "%");
     public (int Cpu, int Gpu, int Storage, int Network) Discovered { get; private set; }
 
-    public HardwareTelemetryProvider(MetricRegistry registry, MetricBus bus, Func<IList<IHardware>>? discover = null)
+    public HardwareTelemetryProvider(MetricRegistry registry, MetricBus bus, Func<IList<IHardware>>? discover = null,
+        Func<CpuTimes?>? readCpu = null, Func<NetworkInterface[]>? readInterfaces = null, TimeProvider? clock = null)
     {
         ArgumentNullException.ThrowIfNull(registry);
         _bus = bus ?? throw new ArgumentNullException(nameof(bus));
+        _clock = clock ?? TimeProvider.System;
+        _readCpu = readCpu ?? CpuTimes.Read;
+        _readInterfaces = readInterfaces ?? NetworkInterface.GetAllNetworkInterfaces;
         try
         {
             if (discover is null) _computer.Open();
             _discover = discover ?? (() => _computer.Hardware);
             var bindings = new List<(IHardware, MetricDescriptor, SensorType, string?)>();
             var hardware = _discover();
-            var cpus = hardware.Where(h => h.HardwareType == HardwareType.Cpu).ToArray();
-            // LHM 0.9.6 indexes system-wide times from zero for each package.
-            if (cpus.Length == 1) bindings.Add((cpus[0], _total, SensorType.Load, "CPU Total"));
-            else if (!registry.TryRegister(_total))
+            var cpus = hardware.Count(h => h.HardwareType == HardwareType.Cpu);
+            if (!registry.TryRegister(_total))
                 throw new InvalidOperationException($"Metric registration failed: {_total.Id}");
 
             var gpus = hardware
@@ -75,7 +83,7 @@ internal sealed class HardwareTelemetryProvider : IDisposable
                 .OrderBy(h => h.Identifier.ToString(), StringComparer.Ordinal).ToArray();
             var network = hardware.Where(h => h.HardwareType == HardwareType.Network)
                 .OrderBy(h => h.Identifier.ToString(), StringComparer.Ordinal).ToArray();
-            Discovered = (cpus.Length, gpus.Length, storage.Length, network.Length);
+            Discovered = (cpus, gpus.Length, storage.Length, network.Length);
             if (storage.Select(h => h.Identifier.ToString()).Distinct(StringComparer.Ordinal).Count() != storage.Length ||
                 network.Select(h => h.Identifier.ToString()).Distinct(StringComparer.Ordinal).Count() != network.Length)
                 throw new InvalidOperationException("Duplicate storage or network identifiers.");
@@ -92,18 +100,7 @@ internal sealed class HardwareTelemetryProvider : IDisposable
                     SensorType.Data, "Free Space");
             }
 
-            for (var index = 0; index < network.Length; index++)
-            {
-                var nic = network[index];
-                var prefix = $"network.{index}";
-                Add(nic, $"{prefix}.download.bytes_per_second", $"Network {index} Download", "rate", "B/s", MetricValueKind.Double,
-                    SensorType.Throughput, "Download Speed");
-                Add(nic, $"{prefix}.upload.bytes_per_second", $"Network {index} Upload", "rate", "B/s", MetricValueKind.Double,
-                    SensorType.Throughput, "Upload Speed");
-                Add(nic, $"{prefix}.usage", $"Network {index} Usage", "percentage", "%", MetricValueKind.Double,
-                    SensorType.Load, "Network Utilization");
-            }
-
+            _network = network.Select((nic, index) => new NetworkCounters(nic, index)).ToArray();
             _sensors = bindings.ToArray();
             _memory =
             [
@@ -112,7 +109,8 @@ internal sealed class HardwareTelemetryProvider : IDisposable
                 new(new MetricId("ram.total.bytes"), "RAM Total", "bytes", MetricValueKind.Int64, unit: "B"),
                 new(new MetricId("ram.usage"), "RAM Usage", "percentage", MetricValueKind.Double, unit: "%")
             ];
-            foreach (var descriptor in _sensors.Select(s => s.Descriptor).Concat(_memory))
+            foreach (var descriptor in _sensors.Select(s => s.Descriptor).Concat(_memory)
+                         .Concat(_network.SelectMany(n => new[] { n.Download, n.Upload, n.Usage })))
                 if (!registry.TryRegister(descriptor))
                     throw new InvalidOperationException($"Metric registration failed: {descriptor.Id}");
             void Add(IHardware hardware, string id, string title, string semantic, string unit, MetricValueKind valueKind,
@@ -132,9 +130,47 @@ internal sealed class HardwareTelemetryProvider : IDisposable
     public async ValueTask<HardwareDiagnosticSummary> PublishNextAsync(CancellationToken cancellationToken = default)
     {
         var diagnostics = new HardwareDiagnosticSummary();
-        if (Discovered.Cpu != 1)
-            await Publish(_total.Id, null, MetricState.Unavailable, HardwareSource, null, diagnostics, cancellationToken);
+        CpuTimes? sample;
+        try { sample = _readCpu(); }
+        catch (Exception) when (!cancellationToken.IsCancellationRequested) { sample = null; }
+        var cpu = CpuTimes.Observe(ref _previousCpu, sample);
+        await PublishCounter(_total, cpu.Usage, "GetSystemTimes", cpu.Error, _clock.GetUtcNow());
+
         var present = _discover().ToHashSet(ReferenceEqualityComparer.Instance);
+        if (_network.Length > 0)
+        {
+            Dictionary<string, NetworkInterface>? adapters;
+            try
+            {
+                // Enumeration refreshes link status and index; LHM 0.9.6 uses this exact key.
+                adapters = _readInterfaces().ToDictionary(n => new Identifier("nic", n.Id).ToString(), StringComparer.Ordinal);
+            }
+            catch (Exception) when (!cancellationToken.IsCancellationRequested)
+            {
+                // A failed enumeration invalidates every baseline, not just this poll's output.
+                adapters = null;
+            }
+
+            foreach (var nic in _network)
+            {
+                var error = adapters is null ? "network_refresh_failed" : null;
+                (double? Download, double? Upload, double? Usage) rates = default;
+                try
+                {
+                    var adapter = present.Contains(nic.Hardware)
+                        ? adapters?.GetValueOrDefault(nic.Hardware.Identifier.ToString()) : null;
+                    rates = nic.Observe(adapter, _clock);
+                }
+                catch (Exception) when (!cancellationToken.IsCancellationRequested)
+                {
+                    error = "network_refresh_failed";
+                }
+                var at = _clock.GetUtcNow();
+                await PublishCounter(nic.Download, rates.Download, "GetIPStatistics", error, at);
+                await PublishCounter(nic.Upload, rates.Upload, "GetIPStatistics", error, at);
+                await PublishCounter(nic.Usage, rates.Usage, "GetIPStatistics", error, at);
+            }
+        }
         foreach (var group in _sensors.GroupBy(s => s.Hardware))
         {
             string? refreshError = null;
@@ -151,12 +187,11 @@ internal sealed class HardwareTelemetryProvider : IDisposable
             {
                 refreshError = group.Key.HardwareType switch
                 {
-                    HardwareType.Cpu => "cpu_refresh_failed",
                     HardwareType.Storage => "storage_refresh_failed",
-                    HardwareType.Network => "network_refresh_failed",
                     _ => "gpu_refresh_failed"
                 };
             }
+            var observedAt = _clock.GetUtcNow();
             foreach (var binding in group)
             {
                 var state = MetricState.Unavailable;
@@ -192,12 +227,13 @@ internal sealed class HardwareTelemetryProvider : IDisposable
                 }
                 catch (Exception) when (!cancellationToken.IsCancellationRequested) { error = "sensor_read_failed"; }
                 if (error is not null) state = MetricState.Error;
-                await Publish(binding.Descriptor.Id, value, state, HardwareSource, error, diagnostics, cancellationToken);
+                await Publish(binding.Descriptor.Id, value, state, HardwareSource, error, observedAt, diagnostics, cancellationToken);
             }
         }
 
         var memory = new MemoryStatus { Length = (uint)Marshal.SizeOf<MemoryStatus>() };
         var memoryError = GlobalMemoryStatusEx(ref memory) ? null : "memory_read_failed";
+        var memoryAt = _clock.GetUtcNow();
         if (memoryError is null && (memory.TotalPhysical == 0 || memory.TotalPhysical > long.MaxValue ||
                                     memory.AvailablePhysical > memory.TotalPhysical))
             memoryError = "invalid_memory";
@@ -209,8 +245,13 @@ internal sealed class HardwareTelemetryProvider : IDisposable
                MetricValue.From(100d * used / memory.TotalPhysical)]
             : [null, null, null, null];
         for (var index = 0; index < _memory.Length; index++)
-            await Publish(_memory[index].Id, memoryValues[index], memoryState, MemorySource, memoryError, diagnostics, cancellationToken);
+            await Publish(_memory[index].Id, memoryValues[index], memoryState, MemorySource, memoryError, memoryAt, diagnostics, cancellationToken);
         return diagnostics;
+
+        ValueTask PublishCounter(MetricDescriptor descriptor, double? reading, string source, string? error, DateTimeOffset at) =>
+            Publish(descriptor.Id, reading is double value ? MetricValue.From(value) : null,
+                error is not null ? MetricState.Error : reading.HasValue ? MetricState.Fresh : MetricState.Unavailable,
+                source, error, at, diagnostics, cancellationToken);
     }
 
     internal static bool TryNormalize(HardwareType hardwareType, SensorType type, float reading, bool positive, out double value)
@@ -232,9 +273,9 @@ internal sealed class HardwareTelemetryProvider : IDisposable
     }
 
     private async ValueTask Publish(MetricId id, MetricValue? value, MetricState state, string source,
-        string? errorCode, HardwareDiagnosticSummary diagnostics, CancellationToken cancellationToken)
+        string? errorCode, DateTimeOffset observedAt, HardwareDiagnosticSummary diagnostics, CancellationToken cancellationToken)
     {
-        var snapshot = new MetricSnapshot(id, value, DateTimeOffset.UtcNow, state,
+        var snapshot = new MetricSnapshot(id, value, observedAt, state,
             value.HasValue ? MetricConfidence.Measured : MetricConfidence.Unknown,
             source: source, errorCode: errorCode);
         await _bus.PublishAsync(snapshot, cancellationToken).ConfigureAwait(false);
