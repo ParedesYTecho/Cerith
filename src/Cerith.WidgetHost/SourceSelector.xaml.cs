@@ -39,7 +39,8 @@ public sealed partial class SourceSelector : UserControl
             AutomationProperties.SetHelpText(box, detail);
             box.Click += (_, _) => DescribeDraft();
             _boxes.Add(id, box);
-            var group = id is "hardware" or "gaming" or "opencode-activity" or "history" || ManualQuota.IsGrant(id)
+            var group = id is "hardware" or "gaming" or "opencode-activity" or "history" ||
+                        ManualQuota.IsCallbackGrant(id) || ManualQuota.IsGrant(id)
                 ? LocalChoices : AccountChoices;
             group.Children.Add(box);
         }
@@ -93,6 +94,7 @@ public sealed partial class SourceSelector : UserControl
         "opencode-activity" => ("OpenCode activity", "Read local model, provider, time and token counts."),
         "history" => ("Record local history", "Open or upgrade the database. Keep all selected readings. Turning this off keeps past data."),
         "antigravity-cli" => ("Antigravity CLI import", "Read a local snapshot only. No CLI, account or network access."),
+        "claude-callback" => ("Claude Code status line", "5h and 7d updates from a local callback. Separate setup, no account access. Leave off if your status line is in use."),
         "claude-statusline" => ("Claude status line import", "Read a local snapshot only. No hook or account access."),
         "muse-import" => ("Muse Code import", "Read a local snapshot only. No CLI, account or network access."),
         "kimi-snapshot" => ("Kimi Code import", "Read a local snapshot only. No CLI, account or network access."),

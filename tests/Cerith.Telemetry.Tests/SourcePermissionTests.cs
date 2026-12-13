@@ -21,7 +21,7 @@ public sealed class SourcePermissionTests
     [
         "codex", "cursor", "antigravity", "ark-coding-plan", "ark-agent-plan", "zcode",
         "github-copilot", "opencode-go", "kiro", "command-code", "qoder-cn", "opencode-activity",
-        "antigravity-cli", "claude-statusline", "muse-import", "kimi-snapshot",
+        "claude-callback", "antigravity-cli", "claude-statusline", "muse-import", "kimi-snapshot",
         "antigravity-statusline", "claude-usage-report", "deepseek-balance-import"
     ];
 

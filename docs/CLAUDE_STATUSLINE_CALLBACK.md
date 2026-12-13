@@ -1,0 +1,112 @@
+# Claude Code: automatic status line reception
+
+**An optional local callback, not a subscription query.** Checked 2026-12-13.
+After the one-time setup below Claude Code can send each status line update
+to Cerith without a manual export. The Sources checkbox alone cannot set this up.
+Cerith does not start Claude Code, submit prompts, open sessions, read credentials,
+call an API, change settings, install a hook or run another status line command.
+
+## Before enabling
+
+Use this route only if you control the client and **no custom status line is
+already in use**. The official [setting](https://code.claude.com/docs/en/settings-reference#statusline)
+takes a single command. Do not overwrite or chain an existing command.
+Check both your user and project settings and applicable managed policy.
+If occupied, managed or uncertain, leave this option off. The
+[plugin manifest](https://code.claude.com/docs/en/plugins/manifest-reference)
+does not document a second status line listener, and the
+[hook reference](https://code.claude.com/docs/en/hooks) documents a rate-limit
+error, not both subscription meters.
+
+1. In Cerith **Sources**, opt in to **Claude Code status line**
+   (`claude-callback`) and save. Recording is a separate choice. Do not
+   select **Claude status line import** instead: it only reads a file.
+2. If the slot is free and local policy allows it, configure the official
+   [Windows status line command](https://code.claude.com/docs/en/statusline#windows-configuration)
+   in your own Claude Code settings. This is a fragment, **not** a replacement
+   for your settings. Use a fixed, trusted full path to the matching published
+   service, with forward slashes and no spaces or shell metacharacters.
+   The example path is illustrative. The command intentionally prints no
+   status text, including no usage numbers.
+
+   ```json
+   {
+     "statusLine": {
+       "type": "command",
+       "command": "C:/Cerith/Cerith.TelemetryService.exe --statusline claude-callback"
+     }
+   }
+   ```
+3. Use your client normally. While both applications run as the same Windows
+   user in the same login session, a compatible client can send updates
+   following its own API responses. No test prompt is needed or recommended.
+   Do not add a periodic redraw to simulate fresh readings.
+4. To stop, turn off **Claude Code status line** in Cerith and save. Also
+   remove only the above command from the client if you configured it. A
+   still-configured command can be invoked even after its grant is off;
+   it checks for the grant and matching running policy before reading stdin.
+   The local receiver rechecks its grant on each update and every two
+   seconds and stops on loss of permission. This does not erase history.
+
+## What appears
+
+[Claude Code](https://code.claude.com/docs/en/statusline) can deliver
+`rate_limits.five_hour` and `rate_limits.seven_day` independently after a
+response. The status line fields were [introduced in 2.1.80](https://github.com/anthropics/claude-code/blob/2c55fe5e315d38e9e8c85c6858621949471dbddf/CHANGELOG.md#L11029).
+Each supplied window needs an explicit 0–100 `used_percentage` (up to 12
+fractional places) and a Unix-second `resets_at`. Cerith computes the
+percentage remaining, not tokens remaining. A missing window clears that
+pair. Context usage, model names, gateway spend and all other fields are
+excluded. There is no model-specific allowance in these two fields.
+
+| MetricId prefix | Fields | Meaning |
+| --- | --- | --- |
+| `ai.claude-callback.quota.five_hour.` | `remaining`, `reset` | 5h shared allowance and explicit reset |
+| `ai.claude-callback.quota.seven_day.` | `remaining`, `reset` | 7d shared allowance and explicit reset |
+
+`Claude.StatusLine.Callback.v1` is separate from the two
+[manually imported sources](CLAUDE_QUOTA_EVIDENCE.md).
+**Received** is local UTC receipt time, **not** a provider observation
+timestamp. A redraw can repeat a cached value. Identical readings do not
+refresh a window's timestamp, including when another window changes.
+Readings expire at the reported reset or 15 minutes after first receipt,
+whichever comes first. The next publication removes expired values.
+An identical redraw cannot revive an expired window while retained.
+A changed reading, an intervening absence or a service restart can represent
+a new local receipt, not proof of freshness or a change of account.
+
+The last callback wins, even across terminals; there is no authenticated
+identity in this protocol. Do not mix accounts. Changed windows receive
+separate opaque history scopes. Widget and History report **unverified**
+values (`Stale`/`Unknown`). Numeric History shows raw local receipts, not
+a fresh chart or statistics. There is no automatic login or billing fallback.
+
+## Trust boundary and verification
+
+The command accepts one bounded UTF-8 event (256 KiB, depth 16, unique
+properties). It passes at most 2 KiB of reconstructed public window data
+over a separate local named pipe. It never writes an event file. The
+receiver checks the schema again. Invalid input can send a fixed invalidation
+marker without echoing the rejected event. Delivery is best effort; a
+closed or busy receiver can miss an update. A short-lived command can exit
+with code 2 if disabled, disconnected or invalid. No quota value is
+printed. Raw events can include paths, IDs and private metadata: do not log
+them. The service persists scalar metrics only if history is enabled.
+
+The receiver requires an exclusive [local pipe](https://learn.microsoft.com/en-us/windows/win32/api/winbase/nf-winbase-createnamedpipea)
+with the current user's ACL and remote clients rejected. Both ends check
+the Windows session. Other programs under the same user/session are not
+isolated or authenticated as Claude. The sender does not reuse credentials.
+Nothing here depends on a private OAuth endpoint. The documented
+[CLI](https://code.claude.com/docs/en/cli-reference) does not identify a
+standalone quota read. The [SDK report](https://code.claude.com/docs/en/agent-sdk/typescript#sdkassistantmessage)
+requires an in-session `/usage` prompt; the experimental control type is
+not evidence of a separate read-only CLI command.
+
+[Tests](../tests/Cerith.Integration.Tests/ClaudeStatusLineRelayTests.cs)
+exercise synthetic stdin, the callback pipe, metric IPC, production
+formatters, isolated SQLite, expiry, revocation and reconnection. These
+are **not** a real client launch, a verified live account comparison, a
+cross-user login test or a visual accessibility check. Real client setup,
+callback delivery under its command timeout and account parity remain
+unverified.

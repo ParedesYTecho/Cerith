@@ -1,0 +1,69 @@
+#nullable enable
+
+using System;
+using System.Collections.Generic;
+using System.IO;
+using System.Linq;
+using System.Text.Json;
+using Cerith.Core;
+
+namespace Cerith.TelemetryService.Providers.AI.ClaudeStatusline;
+
+internal static class ClaudeStatusLineRelay
+{
+    internal const string Source = "Claude.StatusLine.Callback.v1";
+
+    internal static IReadOnlyList<MetricDescriptor> Descriptors { get; } = Array.AsReadOnly<MetricDescriptor>(
+    [
+        new(new("ai.claude-callback.quota.five_hour.remaining"), "Claude 5h Remaining (status line)", "quota_remaining", MetricValueKind.Double, unit: "%"),
+        new(new("ai.claude-callback.quota.five_hour.reset"), "Claude 5h Reset (status line)", "timestamp", MetricValueKind.DateTimeOffset),
+        new(new("ai.claude-callback.quota.seven_day.remaining"), "Claude 7d Remaining (status line)", "quota_remaining", MetricValueKind.Double, unit: "%"),
+        new(new("ai.claude-callback.quota.seven_day.reset"), "Claude 7d Reset (status line)", "timestamp", MetricValueKind.DateTimeOffset)
+    ]);
+
+    // stdin can contain paths, transcript names, prompt IDs and account metadata. Never forward a subtree.
+    internal static byte[] Filter(JsonElement raw)
+    {
+        if (raw.ValueKind != JsonValueKind.Object) throw new JsonException();
+        using var buffer = new MemoryStream();
+        using (var json = new Utf8JsonWriter(buffer))
+        {
+            json.WriteStartObject();
+            json.WriteStartObject("rate_limits");
+            if (raw.TryGetProperty("rate_limits", out var limits))
+            {
+                if (limits.ValueKind != JsonValueKind.Object) throw new JsonException();
+                foreach (var key in new[] { "five_hour", "seven_day" })
+                {
+                    if (!limits.TryGetProperty(key, out var window)) continue;
+                    if (window.ValueKind != JsonValueKind.Object ||
+                        !window.TryGetProperty("used_percentage", out var percent) ||
+                        !ClaudeProjectionFields.TryPercentage(percent, out var used) ||
+                        !window.TryGetProperty("resets_at", out var reset) || reset.ValueKind != JsonValueKind.Number ||
+                        !reset.TryGetInt64(out long seconds) || seconds is < 0 or > 253402300799)
+                        throw new JsonException();
+                    json.WriteStartObject(key);
+                    json.WriteNumber("used_percentage", used);
+                    json.WriteNumber("resets_at", seconds);
+                    json.WriteEndObject();
+                }
+            }
+            json.WriteEndObject();
+            json.WriteEndObject();
+        }
+        return buffer.ToArray();
+    }
+
+    internal static IReadOnlyList<MetricSnapshot> Project(JsonElement payload, DateTimeOffset receivedAt,
+        DateTimeOffset now, MetricScope scope)
+    {
+        // Only the four scalar/window rules are shared with the manual import, not provenance or permission.
+        var samples = ClaudeStatuslineProjection.Project(payload, receivedAt, now, scope);
+        return samples.Select(row =>
+        {
+            var id = new MetricId(row.MetricId.Value.Replace("ai.claude-statusline.", "ai.claude-callback.", StringComparison.Ordinal));
+            return new MetricSnapshot(id, row.Value, receivedAt, MetricState.Stale, MetricConfidence.Unknown, Source)
+                { Scope = scope, WindowDuration = row.WindowDuration };
+        }).ToArray();
+    }
+}

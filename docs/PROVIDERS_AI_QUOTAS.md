@@ -14,6 +14,12 @@ Default setup policy: first reuse a safe existing official local authorization w
 
 This broader policy does **not** retroactively change CER-M3-002 Codex: its accepted production path remains read-only and non-renewing. A provider-specific reconnect after genuine expiration/revocation is different from asking the user to repeat configuration on every Cerith startup.
 
+### Local status line updates
+
+The optional [Claude Code callback](CLAUDE_STATUSLINE_CALLBACK.md) accepts
+shared 5h and 7d windows after separate setup. It timestamps receipt, not
+an authenticated account check. It never polls Claude or reads import files.
+
 ### Manual observations are separate from account checks
 
 See [manual import coverage](QUOTA_IMPORT_COVERAGE.md) for the exact grants,

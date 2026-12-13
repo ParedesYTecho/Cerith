@@ -4,7 +4,7 @@ using System;
 
 namespace Cerith.Core;
 
-/// <summary>Local imports have a distinct namespace; an existing account grant never includes one.</summary>
+/// <summary>Unverified local sources have distinct namespaces. A callback is never a file grant.</summary>
 public static class ManualQuota
 {
     // Reserved source keys preserve the v5 contract: older writers accept opaque N-format keys.
@@ -12,6 +12,7 @@ public static class ManualQuota
     private static readonly (string Grant, string Source, string Key)[] Routes =
     [
         ("antigravity-cli", "Antigravity.CliUsage.Import.v1", "cbfaf194ee594660a9a721005f23257a"),
+        ("claude-callback", "Claude.StatusLine.Callback.v1", "81f8889534e14aadbd1d57a7b778aced"),
         ("claude-statusline", "Claude.Statusline.Import.v1", "09b9801619a34c3ab0bf91cabe9b9db6"),
         ("muse-import", "Muse.Usage.Import.v1", "4b61b7bda0a34bd1a53fc71c9c4cb447"),
         ("kimi-snapshot", "Kimi.Usage.Import.v1", "4a8637fc11e946a596c4355eccbea582"),
@@ -20,7 +21,13 @@ public static class ManualQuota
         ("deepseek-balance-import", BalanceSource, "ce847ef7c05c4f34940fc5ff282e733c")
     ];
 
-    public static bool IsGrant(string grant) => Array.Exists(Routes, r => r.Grant == grant);
+    public static bool IsCallbackGrant(string grant) => grant == "claude-callback";
+
+    public static bool IsGrant(string grant) =>
+        !IsCallbackGrant(grant) && Array.Exists(Routes, r => r.Grant == grant);
+
+    public static bool IsCallback(MetricId metric, string? source) =>
+        source == "Claude.StatusLine.Callback.v1" && Matches(metric, source);
 
     public static bool Matches(MetricId metric, string? source) =>
         source is not null && StorageKey(metric.Value, source) is not null;
@@ -68,7 +75,7 @@ public static class ManualQuota
                 && field is "remaining" or "used" or "reset",
             "antigravity-statusline" => slot is "gemini-5h" or "gemini-weekly" or "3p-5h" or "3p-weekly"
                 && field is "remaining" or "used" or "remaining_count" or "reset",
-            "claude-statusline" => slot is "five_hour" or "seven_day" && field is "remaining" or "reset",
+            "claude-statusline" or "claude-callback" => slot is "five_hour" or "seven_day" && field is "remaining" or "reset",
             "claude-usage-report" => slot is "weekly_all" or "weekly_opus" or "weekly_sonnet" or "weekly_fable" or "weekly_haiku"
                 && field is "remaining" or "reset",
             "muse-import" => slot is "window" or "weekly" && field is "used_percent" or "reset",

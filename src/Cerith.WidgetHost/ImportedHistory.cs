@@ -32,7 +32,9 @@ internal static class ImportedHistory
 
         const int limit = 8;
         var points = store.ReadRaw(metric.MetricId, from, to, limit + 1, metric.SeriesId);
-        var lines = new List<string> { "Manual import · Unverified · Not live or included in statistics." };
+        var lines = new List<string> { ManualQuota.IsCallback(metric.MetricId, metric.Source)
+            ? "Status line · Local receipt times · Unverified · Not live or included in statistics."
+            : "Manual import · Unverified · Not live or included in statistics." };
         for (int i = 0; i < Math.Min(limit, points.Count); i++)
         {
             var point = points[i];

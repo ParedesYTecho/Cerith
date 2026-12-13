@@ -1,6 +1,6 @@
 # Claude subscriptions: which windows can we actually read?
 
-Checked 2026-12-13. **Manual status line projection; other routes are offline previews.**
+Checked 2026-12-13. **[Optional local callback](CLAUDE_STATUSLINE_CALLBACK.md), manual status line and [weekly report](CLAUDE_REPORT_IMPORT.md) imports, plus offline previews.**
 No account was sampled. None of these rows establishes model availability, a token
 balance or continuous coverage. A model can have allowance left while a shared
 limit blocks it. Do not sum windows, copy a shared percentage to each model or
@@ -93,7 +93,7 @@ or a promise that a specific product exposes those buckets.
   concern activity, spend or estimates, not personal subscription allowance.
   A [StopFailure hook](https://code.claude.com/docs/en/hooks) can signal rejection, not a running balance.
 
-**Automatic integration gate:** a cooperating SDK host could project only the
+**Verified account integration gate:** a cooperating SDK host could project only the
 structured report or use
 `skipBehaviors: true` on a permitted control query to avoid scanning transcripts.
 No such bridge is installed. Require trusted producer and owner/workspace binding,

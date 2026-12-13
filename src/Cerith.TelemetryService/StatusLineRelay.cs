@@ -1,0 +1,232 @@
+#nullable enable
+
+using System;
+using System.Collections.Generic;
+using System.Diagnostics;
+using System.IO;
+using System.IO.Pipes;
+using System.Linq;
+using System.Runtime.InteropServices;
+using System.Security.Cryptography;
+using System.Security.Principal;
+using System.Text.Json;
+using System.Threading;
+using System.Threading.Tasks;
+using Cerith.Core;
+using Cerith.TelemetryService.Providers.AI.ClaudeStatusline;
+using Microsoft.Win32.SafeHandles;
+
+namespace Cerith.TelemetryService;
+
+internal sealed record StatusLineRelay(string Grant, string Source, IReadOnlyList<MetricDescriptor> Descriptors,
+    Func<JsonElement, byte[]> Filter,
+    Func<JsonElement, DateTimeOffset, DateTimeOffset, MetricScope, IReadOnlyList<MetricSnapshot>> Project)
+{
+    internal static readonly StatusLineRelay Claude = new("claude-callback", ClaudeStatusLineRelay.Source,
+        ClaudeStatusLineRelay.Descriptors, ClaudeStatusLineRelay.Filter, ClaudeStatusLineRelay.Project);
+
+    private const int FrameLimit = 2048;
+    private static readonly JsonDocumentOptions Options = new() { AllowDuplicateProperties = false, MaxDepth = 16 };
+    private string Endpoint => MetricIpcProtocol.LocalPipeName + ".StatusLine.v1." + Grant;
+
+    private static bool Invalid(Exception ex) => ex is JsonException or InvalidDataException or FormatException or
+        InvalidOperationException or ArgumentException or OverflowException or KeyNotFoundException;
+
+    // This short-lived process is invoked by the user's status line. It cannot start a service or enable a source.
+    internal static async Task<int> CommandAsync(string[] args, Stream input, string local)
+    {
+        if (args is not ["--statusline", "claude-callback"]) return 2;
+        try
+        {
+            var policy = SourcePermissions.Load(local);
+            if (!policy.Enabled.Contains(Claude.Grant) || !SingleInstance.HasLoadedPolicy(policy)) return 2;
+            return await Claude.ForwardAsync(input, Claude.Endpoint);
+        }
+        catch (Exception ex) when (ex is UnauthorizedAccessException or IOException or System.Security.SecurityException) { return 2; }
+    }
+
+    internal byte[] ReadFrame(Stream input)
+    {
+        var bytes = new byte[256 * 1024 + 1];
+        try
+        {
+            var count = input.ReadAtLeast(bytes, bytes.Length, throwOnEndOfStream: false);
+            if (count == bytes.Length) throw new InvalidDataException();
+            using var doc = JsonDocument.Parse(bytes.AsMemory(0, count), Options);
+            var frame = Filter(doc.RootElement);
+            if (frame.Length is 0 or > FrameLimit) throw new InvalidDataException();
+            return frame;
+        }
+        finally { CryptographicOperations.ZeroMemory(bytes); }
+    }
+
+    internal async Task<int> ForwardAsync(Stream input, string endpoint)
+    {
+        try
+        {
+            byte[] frame;
+            var status = 0;
+            try { frame = ReadFrame(input); }
+            catch (Exception ex) when (Invalid(ex))
+            {
+                // Clear a prior reading on bad input without sending any part of the offending event.
+                frame = "null"u8.ToArray();
+                status = 2;
+            }
+
+            using var pipe = new NamedPipeClientStream(".", endpoint, PipeDirection.InOut,
+                PipeOptions.Asynchronous | PipeOptions.CurrentUserOnly, TokenImpersonationLevel.Anonymous);
+            using var timeout = new CancellationTokenSource(TimeSpan.FromMilliseconds(200));
+            await pipe.ConnectAsync(60, timeout.Token);
+            if (!GetNamedPipeServerSessionId(pipe.SafePipeHandle, out var session) || session != CurrentSession) return 2;
+            var ready = new byte[1];
+            await pipe.ReadExactlyAsync(ready, timeout.Token);
+            if (ready[0] != 1) return 2;
+            await pipe.WriteAsync(frame, timeout.Token);
+            return status;
+        }
+        catch (Exception ex) when (Invalid(ex) || ex is IOException or UnauthorizedAccessException or
+            OperationCanceledException or TimeoutException) { return 2; }
+    }
+
+    internal async Task RunAsync(MetricRegistry registry, MetricBus bus, string local, CancellationToken stop, string? endpoint = null)
+    {
+        bool Enabled() => SourcePermissions.Load(local).Enabled.Contains(Grant);
+        if (!Enabled() || stop.IsCancellationRequested) return;
+        foreach (var descriptor in Descriptors)
+            if (!ManualQuota.IsCallback(descriptor.Id, Source) || !registry.TryRegister(descriptor))
+                throw new InvalidOperationException("Invalid status line descriptor.");
+
+        using var server = NamedPipeMetricServer.CreatePipe(endpoint ?? Endpoint, exclusive: true);
+        using var lease = CancellationTokenSource.CreateLinkedTokenSource(stop);
+        using var timer = new PeriodicTimer(TimeSpan.FromSeconds(2));
+        var state = new Receipts(this);
+        var incoming = ReceiveAsync(server, lease.Token);
+        var tick = timer.WaitForNextTickAsync(lease.Token).AsTask();
+        try
+        {
+            while (!stop.IsCancellationRequested)
+            {
+                await Task.WhenAny(incoming, tick);
+                stop.ThrowIfCancellationRequested();
+                var now = DateTimeOffset.UtcNow;
+                if (!Enabled())
+                {
+                    await lease.CancelAsync();
+                    foreach (var row in state.Revoke(now)) await bus.PublishAsync(row, stop);
+                    return;
+                }
+                if (incoming.IsCompleted)
+                {
+                    state.Receive(await incoming, now);
+                    incoming = ReceiveAsync(server, lease.Token);
+                }
+                // Bound publication and history traffic even if the command redraws rapidly.
+                if (tick.IsCompleted)
+                {
+                    if (!await tick) return;
+                    foreach (var row in state.Read(now)) await bus.PublishAsync(row, stop);
+                    tick = timer.WaitForNextTickAsync(lease.Token).AsTask();
+                }
+            }
+        }
+        finally
+        {
+            await lease.CancelAsync();
+            try { await incoming; }
+            catch (OperationCanceledException) when (lease.IsCancellationRequested) { }
+        }
+    }
+
+    private static async Task<ReadOnlyMemory<byte>> ReceiveAsync(NamedPipeServerStream server, CancellationToken stop)
+    {
+        await server.WaitForConnectionAsync(stop);
+        using var deadline = CancellationTokenSource.CreateLinkedTokenSource(stop);
+        deadline.CancelAfter(TimeSpan.FromSeconds(1));
+        try
+        {
+            if (!GetNamedPipeClientSessionId(server.SafePipeHandle, out var session) || session != CurrentSession)
+                return default;
+            await server.WriteAsync(new byte[] { 1 }, deadline.Token);
+            var bytes = new byte[FrameLimit + 1];
+            var count = await server.ReadAtLeastAsync(bytes, bytes.Length, false, deadline.Token);
+            return count > FrameLimit ? default : bytes.AsMemory(0, count);
+        }
+        catch (IOException) { return default; }
+        catch (OperationCanceledException) when (!stop.IsCancellationRequested) { return default; }
+        finally { server.Disconnect(); }
+    }
+
+    private static uint CurrentSession
+    {
+        get { using var process = Process.GetCurrentProcess(); return (uint)process.SessionId; }
+    }
+
+    [DllImport("kernel32.dll")]
+    private static extern bool GetNamedPipeClientSessionId(SafePipeHandle pipe, out uint id);
+
+    [DllImport("kernel32.dll")]
+    private static extern bool GetNamedPipeServerSessionId(SafePipeHandle pipe, out uint id);
+
+    internal sealed class Receipts(StatusLineRelay route)
+    {
+        private Dictionary<string, MetricSnapshot[]> _windows = new(StringComparer.Ordinal);
+        private readonly HashSet<string> _expired = new(StringComparer.Ordinal);
+        private string _missing = "callback_waiting";
+
+        internal void Receive(ReadOnlyMemory<byte> frame, DateTimeOffset received)
+        {
+            try
+            {
+                if (frame.Length is 0 or > FrameLimit) throw new InvalidDataException();
+                using var doc = JsonDocument.Parse(frame, Options);
+                var projected = route.Project(doc.RootElement, received, received, new());
+                var next = projected.GroupBy(Slot).ToDictionary(g => g.Key, g => g.OrderBy(p => p.MetricId.Value,
+                    StringComparer.Ordinal).ToArray(), StringComparer.Ordinal);
+                // A redraw is not a new account observation. Keep each unchanged window's original
+                // receipt and expiry independently, even when another window has changed.
+                foreach (var (key, rows) in next)
+                    if (_windows.TryGetValue(key, out var old) && rows.Select(Reading).SequenceEqual(old.Select(Reading)))
+                        next[key] = old;
+                _expired.RemoveWhere(key => !ReferenceEquals(next.GetValueOrDefault(key), _windows[key]));
+                _windows = next;
+                _missing = "callback_waiting";
+            }
+            catch (Exception ex) when (Invalid(ex))
+            {
+                _windows.Clear();
+                _expired.Clear();
+                _missing = "callback_invalid";
+            }
+        }
+
+        private static string Slot(MetricSnapshot row) => row.MetricId.Value[..row.MetricId.Value.LastIndexOf('.')];
+        private static (MetricId, MetricValue?) Reading(MetricSnapshot row) => (row.MetricId, row.Value);
+
+        internal MetricSnapshot[] Revoke(DateTimeOffset now)
+        {
+            _windows.Clear();
+            _expired.Clear();
+            _missing = "callback_revoked";
+            return Read(now);
+        }
+
+        internal MetricSnapshot[] Read(DateTimeOffset now)
+        {
+            var current = new Dictionary<MetricId, MetricSnapshot>();
+            foreach (var (key, rows) in _windows)
+            {
+                var age = now - rows[0].ObservedAt;
+                if (age < TimeSpan.Zero || age >= TimeSpan.FromMinutes(15) ||
+                    rows.Any(r => r.Value is { Kind: MetricValueKind.DateTimeOffset } reset && reset.AsDateTimeOffset() <= now))
+                    _expired.Add(key); // A clock rollback cannot make an expired receipt valid again.
+                foreach (var row in rows)
+                    current[row.MetricId] = _expired.Contains(key) ? Missing(row.MetricId, "callback_expired") : row;
+            }
+            return route.Descriptors.Select(d => current.GetValueOrDefault(d.Id) ?? Missing(d.Id, _missing)).ToArray();
+
+            MetricSnapshot Missing(MetricId id, string code) => new(id, null, now,
+                code == "callback_invalid" ? MetricState.Error : MetricState.Unavailable, MetricConfidence.Unknown, route.Source, code);
+        }
+    }
+}

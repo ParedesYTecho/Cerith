@@ -130,7 +130,7 @@ public sealed class NamedPipeMetricServer(string pipeName, MetricBus bus, Metric
         return pipeName;
     }
 
-    private static NamedPipeServerStream CreatePipe(string pipeName)
+    internal static NamedPipeServerStream CreatePipe(string pipeName, bool exclusive = false)
     {
         var sid = WindowsIdentity.GetCurrent().User?.Value ?? throw new InvalidOperationException("Current user SID unavailable.");
         if (!ConvertStringSecurityDescriptorToSecurityDescriptor($"D:P(A;;GA;;;{sid})", 1, out var descriptor, IntPtr.Zero))
@@ -138,8 +138,9 @@ public sealed class NamedPipeMetricServer(string pipeName, MetricBus bus, Metric
         try
         {
             var security = new SecurityAttributes { Length = Marshal.SizeOf<SecurityAttributes>(), SecurityDescriptor = descriptor };
-            var handle = CreateNamedPipe($@"\\.\pipe\{pipeName}",
-                PipeAccessDuplex | FileFlagOverlapped, PipeRejectRemoteClients, 255,
+            const uint firstPipeInstance = 0x00080000;
+            var access = PipeAccessDuplex | FileFlagOverlapped | (exclusive ? firstPipeInstance : 0);
+            var handle = CreateNamedPipe($@"\\.\pipe\{pipeName}", access, PipeRejectRemoteClients, exclusive ? 1u : 255u,
                 MetricIpcProtocol.MaxFrameSize, MetricIpcProtocol.MaxFrameSize, 0, ref security);
             if (handle.IsInvalid)
             {

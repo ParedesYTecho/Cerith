@@ -30,8 +30,8 @@ The shared file is `%LOCALAPPDATA%\Cerith\sources.json` (UTF-8). For example, to
 {"version":1,"enabled":["hardware","codex"]}
 ```
 
-Set `"enabled":[]` to allow nothing. The service reads the list once at startup, before
-constructing collectors. Cerith serializes editors via a sibling lock, checks the original
+Set `"enabled":[]` to allow nothing. The service reads the list at startup before
+constructing collectors. The local callback also rechecks permission while running. Cerith serializes editors via a sibling lock, checks the original
 document and publishes a complete file in the same directory. It cannot synchronize with
 arbitrary external editors. Stop both processes before editing manually.
 
@@ -43,6 +43,7 @@ arbitrary external editors. Stop both processes before editing manually.
 | `antigravity` | Retired grant. No process discovery, credentials or requests. Existing IDs report unavailable; no replacement is enabled. |
 | `ark-coding-plan`, `ark-agent-plan`, `github-copilot`, `kiro`, `qoder-cn` | Each independently permits its CLI integration, which may contact the provider. |
 | `opencode-activity` | Local activity database reads, independent of OpenCode Go quota access. |
+| `claude-callback` | Receive only shared windows from [Claude Code's local callback](CLAUDE_STATUSLINE_CALLBACK.md). Requires separate user setup. Does not install a hook, replace a status line or access an account. |
 | `claude-statusline`, `claude-usage-report` | Each reads one local quota snapshot: shared windows or an explicit weekly report, respectively. Neither installs a hook or starts Claude. |
 | `antigravity-cli`, `antigravity-statusline` | Each reads a separate local group snapshot. No CLI invocation, status-line setup or account access. |
 | `muse-import`, `kimi-snapshot` | Each reads only its own reduced, locally supplied quota observation. |
