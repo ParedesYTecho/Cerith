@@ -63,7 +63,8 @@ def effective_budget(obj):
     require(cadence in INTERVALS and (cadence is None) == (reset is None))
     if reset is not None:
         require(type(reset) is str and re.fullmatch(
-            r"[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(?:\.[0-9]{1,6})?(?:Z|\+00:00)", reset))
+            r"[0-9]{4}-[0-9]{2}-[0-9]{2}T(?:[01][0-9]|2[0-3]):[0-5][0-9]:[0-5][0-9]"
+            r"(?:\.[0-9]{1,6})?(?:Z|\+00:00)", reset))
         datetime.fromisoformat(reset.replace("Z", "+00:00"))
     return {**obj, **{k: amount(obj[k], signed=k == "remaining_usd") for k in amounts}}
 

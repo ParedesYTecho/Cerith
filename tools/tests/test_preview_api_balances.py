@@ -82,7 +82,8 @@ class BalanceTests(unittest.TestCase):
                     b'{"data":{"total_credits":"9","total_usage":0}}'):
             with self.assertRaises(ValueError):
                 preview("openrouter-credits", raw)
-        for reset in ("2026-02-29T00:00:00Z", "2026-03-09T15:00:00+05:00", "2026-03-09 00:00:00Z"):
+        for reset in ("2026-02-29T00:00:00Z", "2026-03-09T15:00:00+05:00", "2026-03-09 00:00:00Z",
+                      "2026-03-09T24:00:00Z", "2026-03-09T24:00:00.000000+00:00"):
             with self.assertRaises(ValueError):
                 sample("openrouter-key", key(effective_budget={
                     "scope": "api_key", "limit_usd": 1, "spend_usd": 0, "remaining_usd": 1,
