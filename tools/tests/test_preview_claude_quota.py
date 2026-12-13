@@ -83,6 +83,14 @@ class ClaudeQuotaPreviewTests(unittest.TestCase):
         self.assertEqual(result["windows"][2]["remaining_percent"], 25.5)
         self.assertNotIn("personal-canary", json.dumps(result))
 
+    def test_scoped_report_requires_named_object_for_each_non_null_scope(self):
+        for kind in ("model", "surface"):
+            for value in (False, 0, "private-canary", [], {}, {"display_name": None},
+                          {"display_name": 1}, {"display_name": ""}, {"display_name": "  "}):
+                row = {"kind": "weekly_scoped", "percent": 1, "scope": {kind: value}}
+                with self.subTest(kind=kind, value=value), self.assertRaisesRegex(ValueError, "^invalid scope$"):
+                    preview("report", json.dumps({"limits": [row]}).encode())
+
     def test_invalid_units_ambiguous_values_and_oversize_are_rejected(self):
         for source, data in [
             ("statusline", b'{"five_hour":{"used_percentage":false}}'),

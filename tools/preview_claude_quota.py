@@ -59,11 +59,13 @@ def report_row(row):
             raise ValueError("missing scope")
         if set(scope) - {"model", "surface"}:
             raise ValueError("unknown scope")
-        if scope.get("model") is not None:
-            name = scope["model"]["display_name"]
-            result["model"] = name if name in FAMILIES else "redacted"
-        if scope.get("surface") is not None:
-            result["surface"] = "redacted"
+        for key, entry in scope.items():
+            if entry is None:
+                continue
+            name = entry.get("display_name") if isinstance(entry, dict) else None
+            if not isinstance(name, str) or not name.strip():
+                raise ValueError("invalid scope")
+            result[key] = name if key == "model" and name in FAMILIES else "redacted"
         if "model" not in result and "surface" not in result:
             raise ValueError("unknown scope")
     elif scope is not None:
