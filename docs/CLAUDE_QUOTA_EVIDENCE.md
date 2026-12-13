@@ -1,6 +1,6 @@
 # Claude subscriptions: which windows can we actually read?
 
-Checked 2026-12-13. **Offline normalization only, not a registered Cerith source.**
+Checked 2026-12-13. **Manual status line projection; other routes are offline previews.**
 No account was sampled. None of these rows establishes model availability, a token
 balance or continuous coverage. A model can have allowance left while a shared
 limit blocks it. Do not sum windows, copy a shared percentage to each model or
@@ -23,6 +23,35 @@ from stdin (64 KiB maximum). It never launches a client, contacts a provider,
 loads a profile or writes a cache. Do not pipe raw assistant messages, session
 files, status line envelopes or account data into it. Output describes a sample,
 not a fresh observation. A reset in the past does not imply a refill.
+
+## Manual Claude Code status line import
+
+Use the [payload filter](../tools/project_claude_statusline.py) only with a
+status line event you deliberately supply. This synthetic example is local:
+
+```powershell
+'{"rate_limits":{"five_hour":{"used_percentage":23.5,"resets_at":1797168600}}}' | python -I -S -B tools/project_claude_statusline.py
+python -B -m unittest tools.tests.test_project_claude_statusline
+```
+
+The filter reads **one** UTF-8 object (up to 256 KiB) on stdin, never installs
+a hook and does not read files, call Claude or write settings. Its stdout is
+only the `payload` for `claude-statusline`, not the complete import file. It
+keeps only the two shared windows and their percentage used and reset. Do not
+save or log the original status line: it may contain private session or path
+information. Do not use a transcript or credentials.
+
+The [native projection](../src/Cerith.TelemetryService/Providers/AI/ClaudeStatusline/ClaudeStatuslineProjection.cs)
+requires the separate opt-in importer, original UTC observation time and an
+opaque scope. Use the actual observation, never the redraw or import time.
+If unknown, do not import. This example at 2026-12-13T11:00:00Z represents
+**76.5% remaining** until 13:30 UTC, not a current reading. The 7d window is
+absent. Rereading a file cannot prove a refill. Each window must include
+both fields, with a reset no later than its length after observation. A
+passed reset removes that pair. The importer may expire the entire sample
+sooner. Values are always **Stale** and identified as imports, not verified
+live account state. An opaque scope separates series; it does not prove
+account ownership. Never reuse one across account switches.
 
 ## Four inputs: percentages, fractions and separate spend
 
@@ -59,13 +88,11 @@ or a promise that a specific product exposes those buckets.
   concern activity, spend or estimates, not personal subscription allowance.
   A [StopFailure hook](https://code.claude.com/docs/en/hooks) can signal rejection, not a running balance.
 
-**Integration gate:** a user would explicitly enable a separate Cerith input and
-opt into a minimal projection in an already authorized client. A user-managed
-status line could emit the two shared windows without replacing existing output;
-a cooperating SDK host could project only the structured report or use
+**Automatic integration gate:** a cooperating SDK host could project only the
+structured report or use
 `skipBehaviors: true` on a permitted control query to avoid scanning transcripts.
 No such bridge is installed. Require trusted producer and owner/workspace binding,
 original observation time, expiry and reset invalidation, re-login/switch tests,
 revocation without retained samples and same-window live comparison first.
 A session ID, display label, login check or repeated status redraw does not
-prove owner or freshness. Until then, no publication to IPC, history or the UI.
+prove owner or freshness. Do not publish these as live account readings.
