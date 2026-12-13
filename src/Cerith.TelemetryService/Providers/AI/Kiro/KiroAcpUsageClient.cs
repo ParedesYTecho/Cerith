@@ -132,7 +132,10 @@ internal static class KiroAcpUsageClient
         {
             // Never remove child-created files or mask the ACP result, failure or cancellation.
             try { agents.Delete(recursive: false); }
-            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            {
+                Debug.WriteLine("Kiro ACP agent directory cleanup skipped.");
+            }
         }
     }
 
