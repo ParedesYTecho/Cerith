@@ -15,7 +15,7 @@ internal sealed class MetricSparklineSequence(MetricRangeSpec spec, bool overvie
     private readonly List<Sample> _samples = [];
     private string? _source;
     private MetricConfidence _confidence;
-    private (string? Unit, string? Semantic, MetricValueKind? Kind) _metadata;
+    private (string? Unit, string? Semantic, MetricValueKind? Kind, TimeSpan? Window) _metadata;
     private bool _stale;
 
     internal IReadOnlyList<Sample> Samples => _samples;
@@ -38,7 +38,7 @@ internal sealed class MetricSparklineSequence(MetricRangeSpec spec, bool overvie
             return Clear();
         }
 
-        var metadata = (descriptor?.Unit, descriptor?.SemanticType, descriptor?.ValueKind);
+        var metadata = (descriptor?.Unit, descriptor?.SemanticType, descriptor?.ValueKind, snapshot.WindowDuration);
         var changed = false;
         if (_samples.Count > 0 &&
             (_source != snapshot.Source || _confidence != snapshot.Confidence || _metadata != metadata ||

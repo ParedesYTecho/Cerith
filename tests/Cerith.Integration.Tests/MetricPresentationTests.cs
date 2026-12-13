@@ -1,8 +1,13 @@
 #nullable enable
 
 using System;
+using System.Buffers.Binary;
 using System.IO;
+using System.Text;
+using System.Threading;
+using System.Threading.Tasks;
 using Cerith.Core;
+using Cerith.TelemetryService;
 using Cerith.WidgetHost;
 using Microsoft.VisualStudio.TestTools.UnitTesting;
 
@@ -17,6 +22,82 @@ public sealed class MetricPresentationTests
         new(PercentDescriptor.Id, "0.0");
 
     [TestMethod]
+    public async Task ReportedWindowFollowsEachSampleNotTheSlotOrFirstDescriptor()
+    {
+        using var bus = new MetricBus(1);
+        var registry = new MetricRegistry();
+        var id = new MetricId("ai.example.quota.primary.remaining");
+        registry.TryRegister(new(id, "Primary remaining", "quota_remaining", MetricValueKind.Double, unit: "%"));
+        var spec = new MetricPresentationSpec(id, "0");
+        var trend = new MetricSparklineSequence(new(spec, 0, 100));
+        var name = $"cerith-test-{Guid.NewGuid():N}";
+        using var stop = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+        var server = new NamedPipeMetricServer(name, bus, registry).RunAsync(stop.Token);
+        try
+        {
+            await using var client = new NamedPipeMetricClient(name);
+            await client.ConnectAsync(id, stop.Token);
+            await using var reader = client.ReadSnapshotsAsync(stop.Token).GetAsyncEnumerator();
+            var scope = new MetricScope();
+            var time = DateTimeOffset.UnixEpoch;
+            await Check(TimeSpan.FromHours(5), "Fresh · 5 h window", 1);
+            await Check(TimeSpan.FromHours(5), "Fresh · 5 h window", 2);
+            await Check(TimeSpan.FromDays(7), "Fresh · 7 d window", 1);
+            await Check(null, "Fresh", 1);
+
+            async Task Check(TimeSpan? duration, string expected, int retained)
+            {
+                time = time.AddSeconds(1);
+                await bus.PublishAsync(new MetricSnapshot(id, MetricValue.From(62d), time, MetricState.Fresh,
+                    MetricConfidence.Measured, "Example") { Scope = scope, WindowDuration = duration }, stop.Token);
+                Assert.IsTrue(await reader.MoveNextAsync());
+                var sample = reader.Current;
+                Assert.IsNull(sample.Scope);
+                Assert.AreEqual(duration, sample.WindowDuration);
+                var result = MetricPresentation.Create(spec, client.Descriptor, sample);
+                Assert.AreEqual("62 %", result.ValueText);
+                Assert.AreEqual(expected, result.StateText);
+                trend.Apply(client.Descriptor, sample);
+                Assert.AreEqual(retained, trend.Samples.Count);
+            }
+        }
+        finally
+        {
+            stop.Cancel();
+            await server.WaitAsync(TimeSpan.FromSeconds(5));
+        }
+    }
+
+    [TestMethod]
+    public async Task LegacyV2SnapshotHasNoWindowAndMalformedTicksAreRejected()
+    {
+        static MemoryStream Frame(string payload)
+        {
+            var bytes = new byte[sizeof(int) + Encoding.UTF8.GetByteCount(payload)];
+            BinaryPrimitives.WriteInt32BigEndian(bytes, Encoding.UTF8.GetBytes(payload, bytes.AsSpan(sizeof(int))));
+            return new MemoryStream(bytes);
+        }
+
+        const string fields = """
+            "Version":2,"Kind":"snapshot","MetricId":"ai.example.primary","ObservedAt":"2026-01-01T00:00:00Z","State":2,"Confidence":0
+            """;
+        using var original = Frame("{" + fields + "}");
+        var legacy = await MetricIpcProtocol.ReadSnapshotAsync(original);
+        Assert.IsNull(legacy.WindowDuration);
+        using var wire = new MemoryStream();
+        await MetricIpcProtocol.WriteSnapshotAsync(wire, legacy);
+        Assert.IsFalse(Encoding.UTF8.GetString(wire.ToArray()).Contains("WindowTicks", StringComparison.Ordinal));
+        var zero = new MetricSnapshot(legacy.MetricId, null, legacy.ObservedAt, legacy.State, legacy.Confidence)
+            { WindowDuration = TimeSpan.Zero };
+        await Assert.ThrowsExactlyAsync<InvalidDataException>(() => MetricIpcProtocol.WriteSnapshotAsync(wire, zero));
+        foreach (var ticks in new[] { "0", "-1", "3.5", "\"x\"", "9223372036854775808" })
+        {
+            using var invalid = Frame("{" + fields + ",\"WindowTicks\":" + ticks + "}");
+            await Assert.ThrowsExactlyAsync<InvalidDataException>(() => MetricIpcProtocol.ReadSnapshotAsync(invalid));
+        }
+    }
+
+    [TestMethod]
     [DataRow("route_unsupported", "Error · Unsupported connection")]
     [DataRow("history_disabled", "Error · History is disabled")]
     [DataRow("rate_limited", "Error · Rate limit reached")]
@@ -26,6 +107,30 @@ public sealed class MetricPresentationTests
             Snapshot(MetricState.Error, MetricConfidence.Unknown, null, "source", code));
         Assert.AreEqual(expected, result.StateText);
         Assert.AreEqual("—", result.ValueText);
+    }
+
+    [TestMethod]
+    public void ResetShowsLocalInstantWithOffsetAndRetainsExactWindowOnStaleReading()
+    {
+        var reset = new DateTimeOffset(2026, 10, 25, 1, 15, 23, TimeSpan.Zero);
+        var id = new MetricId("ai.example.reset");
+        var result = MetricPresentation.Create(new(id, "0"), new(id, "Reset", "timestamp", MetricValueKind.DateTimeOffset),
+            new MetricSnapshot(id, MetricValue.From(reset), reset.AddHours(-1), MetricState.Stale, MetricConfidence.Measured)
+            { WindowDuration = TimeSpan.FromMinutes(90) });
+        Assert.AreEqual(reset.ToLocalTime().ToString("d MMM yyyy HH:mm:ss zzz"), result.ValueText);
+        Assert.AreEqual("Stale · 90 min window", result.StateText);
+    }
+
+    [TestMethod]
+    public void DurationInSecondsIsNotAClockWithASecondsSuffixOrAnotherWindowLabel()
+    {
+        var id = new MetricId("ai.example.duration");
+        var duration = TimeSpan.FromSeconds(18000.125);
+        var result = MetricPresentation.Create(new(id, "0"), new(id, "Duration", "quota_duration", MetricValueKind.TimeSpan, unit: "s"),
+            new MetricSnapshot(id, MetricValue.From(duration), DateTimeOffset.UnixEpoch, MetricState.Fresh, MetricConfidence.Measured)
+            { WindowDuration = duration });
+        Assert.AreEqual("18000.125 s", result.ValueText);
+        Assert.AreEqual("Fresh", result.StateText);
     }
 
     [TestMethod]

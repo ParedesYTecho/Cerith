@@ -6,6 +6,7 @@ using System.Globalization;
 using System.IO;
 using System.Runtime.Versioning;
 using System.Text.Json;
+using System.Text.Json.Serialization;
 using System.Threading;
 using System.Threading.Tasks;
 
@@ -53,12 +54,14 @@ public static class MetricIpcProtocol
     {
         ArgumentNullException.ThrowIfNull(snapshot);
         ValidateDescriptor(descriptor, snapshot.MetricId.Value);
+        if (snapshot.WindowDuration is { Ticks: <= 0 }) throw new InvalidDataException("Invalid window duration.");
         var value = snapshot.Value;
         if (descriptor is not null && value.HasValue && descriptor.ValueKind != value.Value.Kind)
             throw new InvalidDataException("Snapshot value kind does not match its metric descriptor.");
         return WriteAsync(stream, new Message(Version, "snapshot", snapshot.MetricId.Value,
             value?.Kind, value is null ? null : Format(value.Value), snapshot.ObservedAt,
-            snapshot.State, snapshot.Confidence, snapshot.Source, snapshot.ErrorCode, descriptor), cancellationToken);
+            snapshot.State, snapshot.Confidence, snapshot.Source, snapshot.ErrorCode, descriptor,
+            snapshot.WindowDuration?.Ticks), cancellationToken);
     }
 
     public static async Task<MetricSnapshot> ReadSnapshotAsync(Stream stream, CancellationToken cancellationToken = default)
@@ -78,11 +81,15 @@ public static class MetricIpcProtocol
                 throw new InvalidDataException("Value kind is missing.");
             if (descriptor is not null && value.HasValue && descriptor.ValueKind != value.Value.Kind)
                 throw new InvalidDataException("Snapshot value kind does not match its metric descriptor.");
+            if (message.WindowTicks is <= 0) throw new InvalidDataException("Invalid window duration.");
             return (new MetricSnapshot(id,
                 value, message.ObservedAt ?? throw new InvalidDataException("Missing timestamp."),
                 message.State ?? throw new InvalidDataException("Missing state."),
                 message.Confidence ?? throw new InvalidDataException("Missing confidence."),
-                message.Source, message.ErrorCode), descriptor);
+                message.Source, message.ErrorCode)
+            {
+                WindowDuration = message.WindowTicks is long ticks ? TimeSpan.FromTicks(ticks) : null
+            }, descriptor);
         }
         catch (Exception ex) when (ex is ArgumentException or FormatException or OverflowException)
         {
@@ -159,5 +166,6 @@ public static class MetricIpcProtocol
     private sealed record Message(int Version, string Kind, string? MetricId = null,
         MetricValueKind? ValueKind = null, string? Value = null, DateTimeOffset? ObservedAt = null,
         MetricState? State = null, MetricConfidence? Confidence = null, string? Source = null,
-        string? ErrorCode = null, MetricDescriptor? Descriptor = null);
+        string? ErrorCode = null, MetricDescriptor? Descriptor = null,
+        [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] long? WindowTicks = null);
 }

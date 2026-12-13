@@ -167,7 +167,7 @@ public sealed class HistoryStoreTests
     }
 
     [TestMethod]
-    public async Task QuotaEpochAndWindowSeparateCollisionsGapsAndAggregatesButDoNotTravelOnIpc()
+    public async Task QuotaEpochAndWindowSeparateCollisionsGapsAndAggregatesButOnlyWindowTravelsOnIpc()
     {
         var id = new MetricId("ai.codex.quota.primary.remaining");
         var a = new MetricScope();
@@ -195,7 +195,7 @@ public sealed class HistoryStoreTests
         wire.Position = 0;
         var decoded = await MetricIpcProtocol.ReadSnapshotAsync(wire);
         Assert.IsNull(decoded.Scope);
-        Assert.IsNull(decoded.WindowDuration);
+        Assert.AreEqual(TimeSpan.FromHours(5), decoded.WindowDuration);
     }
 
     [TestMethod]
