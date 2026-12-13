@@ -19,6 +19,9 @@ This broader policy does **not** retroactively change CER-M3-002 Codex: its acce
 The optional [Claude Code callback](CLAUDE_STATUSLINE_CALLBACK.md) accepts
 shared 5h and 7d windows after separate setup. It timestamps receipt, not
 an authenticated account check. It never polls Claude or reads import files.
+The [Antigravity callback](ANTIGRAVITY_STATUSLINE_IMPORT.md#passive-callback-boundary)
+uses another endpoint and grant for explicit CLI group buckets, not desktop
+or account polling. An existing import or retired RPC grant enables neither.
 
 ### Manual observations are separate from account checks
 

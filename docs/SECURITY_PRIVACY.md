@@ -31,7 +31,7 @@ The shared file is `%LOCALAPPDATA%\Cerith\sources.json` (UTF-8). For example, to
 ```
 
 Set `"enabled":[]` to allow nothing. The service reads the list at startup before
-constructing collectors. The local callback also rechecks permission while running. Cerith serializes editors via a sibling lock, checks the original
+constructing collectors. Each local callback also rechecks permission while running. Cerith serializes editors via a sibling lock, checks the original
 document and publishes a complete file in the same directory. It cannot synchronize with
 arbitrary external editors. Stop both processes before editing manually.
 
@@ -45,6 +45,7 @@ arbitrary external editors. Stop both processes before editing manually.
 | `opencode-activity` | Local activity database reads, independent of OpenCode Go quota access. |
 | `claude-callback` | Receive only shared windows from [Claude Code's local callback](CLAUDE_STATUSLINE_CALLBACK.md). Requires separate user setup. Does not install a hook, replace a status line or access an account. |
 | `claude-statusline`, `claude-usage-report` | Each reads one local quota snapshot: shared windows or an explicit weekly report, respectively. Neither installs a hook or starts Claude. |
+| `antigravity-callback` | Receive [local CLI status line group updates](ANTIGRAVITY_STATUSLINE_IMPORT.md#passive-callback-boundary) after separate user setup. No RPC, account access, settings change or CLI polling. |
 | `antigravity-cli`, `antigravity-statusline` | Each reads a separate local group snapshot. No CLI invocation, status-line setup or account access. |
 | `muse-import`, `kimi-snapshot` | Each reads only its own reduced, locally supplied quota observation. |
 | `deepseek-balance-import` | Read private API money amounts (USD or CNY) from a local snapshot. No token, account access or network request. |

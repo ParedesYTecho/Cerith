@@ -12,6 +12,7 @@ public static class ManualQuota
     private static readonly (string Grant, string Source, string Key)[] Routes =
     [
         ("antigravity-cli", "Antigravity.CliUsage.Import.v1", "cbfaf194ee594660a9a721005f23257a"),
+        ("antigravity-callback", "Antigravity.StatusLine.Callback.v1", "6c7c6d2394de42939605a2e67e2816b9"),
         ("claude-callback", "Claude.StatusLine.Callback.v1", "81f8889534e14aadbd1d57a7b778aced"),
         ("claude-statusline", "Claude.Statusline.Import.v1", "09b9801619a34c3ab0bf91cabe9b9db6"),
         ("muse-import", "Muse.Usage.Import.v1", "4b61b7bda0a34bd1a53fc71c9c4cb447"),
@@ -21,13 +22,13 @@ public static class ManualQuota
         ("deepseek-balance-import", BalanceSource, "ce847ef7c05c4f34940fc5ff282e733c")
     ];
 
-    public static bool IsCallbackGrant(string grant) => grant == "claude-callback";
+    public static bool IsCallbackGrant(string grant) => grant is "claude-callback" or "antigravity-callback";
 
     public static bool IsGrant(string grant) =>
         !IsCallbackGrant(grant) && Array.Exists(Routes, r => r.Grant == grant);
 
     public static bool IsCallback(MetricId metric, string? source) =>
-        source == "Claude.StatusLine.Callback.v1" && Matches(metric, source);
+        source is "Claude.StatusLine.Callback.v1" or "Antigravity.StatusLine.Callback.v1" && Matches(metric, source);
 
     public static bool Matches(MetricId metric, string? source) =>
         source is not null && StorageKey(metric.Value, source) is not null;
@@ -73,7 +74,7 @@ public static class ManualQuota
         {
             "antigravity-cli" => slot is "gemini-5h" or "gemini-weekly" or "3p-5h" or "3p-weekly" or "gemini-argon-wtu-weekly"
                 && field is "remaining" or "used" or "reset",
-            "antigravity-statusline" => slot is "gemini-5h" or "gemini-weekly" or "3p-5h" or "3p-weekly"
+            "antigravity-statusline" or "antigravity-callback" => slot is "gemini-5h" or "gemini-weekly" or "3p-5h" or "3p-weekly"
                 && field is "remaining" or "used" or "remaining_count" or "reset",
             "claude-statusline" or "claude-callback" => slot is "five_hour" or "seven_day" && field is "remaining" or "reset",
             "claude-usage-report" => slot is "weekly_all" or "weekly_opus" or "weekly_sonnet" or "weekly_fable" or "weekly_haiku"

@@ -99,6 +99,8 @@ internal static class Program
             new QuotaImport.Reader(r, importRoot ?? Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData))
                 .RunAsync(registry, bus, stop.Token))), StringComparer.Ordinal)
         {
+            ["antigravity-callback"] = () => StatusLineRelay.Antigravity.RunAsync(registry, bus,
+                Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), stop.Token),
             ["claude-callback"] = () => StatusLineRelay.Claude.RunAsync(registry, bus,
                 Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), stop.Token),
             ["codex"] = async () =>

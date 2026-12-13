@@ -13,6 +13,7 @@ using System.Text.Json;
 using System.Threading;
 using System.Threading.Tasks;
 using Cerith.Core;
+using Cerith.TelemetryService.Providers.AI.AntigravityStatusLine;
 using Cerith.TelemetryService.Providers.AI.ClaudeStatusline;
 using Microsoft.Win32.SafeHandles;
 
@@ -22,6 +23,9 @@ internal sealed record StatusLineRelay(string Grant, string Source, IReadOnlyLis
     Func<JsonElement, byte[]> Filter,
     Func<JsonElement, DateTimeOffset, DateTimeOffset, MetricScope, IReadOnlyList<MetricSnapshot>> Project)
 {
+    internal static readonly StatusLineRelay Antigravity = new("antigravity-callback", AntigravityStatusLineRelay.Source,
+        AntigravityStatusLineRelay.Descriptors, AntigravityStatusLineRelay.Filter, AntigravityStatusLineRelay.Project);
+
     internal static readonly StatusLineRelay Claude = new("claude-callback", ClaudeStatusLineRelay.Source,
         ClaudeStatusLineRelay.Descriptors, ClaudeStatusLineRelay.Filter, ClaudeStatusLineRelay.Project);
 
@@ -35,12 +39,18 @@ internal sealed record StatusLineRelay(string Grant, string Source, IReadOnlyLis
     // This short-lived process is invoked by the user's status line. It cannot start a service or enable a source.
     internal static async Task<int> CommandAsync(string[] args, Stream input, string local)
     {
-        if (args is not ["--statusline", "claude-callback"]) return 2;
+        var route = args switch
+        {
+            ["--statusline", "claude-callback"] => Claude,
+            ["--statusline", "antigravity-callback"] => Antigravity,
+            _ => null
+        };
+        if (route is null) return 2;
         try
         {
             var policy = SourcePermissions.Load(local);
-            if (!policy.Enabled.Contains(Claude.Grant) || !SingleInstance.HasLoadedPolicy(policy)) return 2;
-            return await Claude.ForwardAsync(input, Claude.Endpoint);
+            if (!policy.Enabled.Contains(route.Grant) || !SingleInstance.HasLoadedPolicy(policy)) return 2;
+            return await route.ForwardAsync(input, route.Endpoint);
         }
         catch (Exception ex) when (ex is UnauthorizedAccessException or IOException or System.Security.SecurityException) { return 2; }
     }
