@@ -237,7 +237,27 @@ public sealed class CursorQuotaProviderTests
     [DataRow("""{"billingCycleEnd":"2026-09-01T00:00:00Z","billingCycleEnd":"2026-10-01T00:00:00Z"}""")]
     [DataRow("""{"billingCycleStart":"\uD800"}""")]
     [DataRow("""{"billingCycleEnd":"\uDC00"}""")]
-    public async Task InvalidPlanDocumentClearsOnlyPlanCacheAndRecoversOnNextValidSummary(string invalid)
+    public Task InvalidPlanDocumentClearsOnlyPlanCacheAndRecoversOnNextValidSummary(string invalid) =>
+        AssertPlanInvalidationAsync(invalid, "schema_invalid");
+
+    [TestMethod]
+    [DataRow("false")]
+    [DataRow("\"not-a-date\"")]
+    [DataRow("\"2026-10-01T00:00:00\"")]
+    public Task PresentInvalidEndCannotLeaveValidPercentagesCachedWithoutExpiry(string end) =>
+        AssertPlanInvalidationAsync(UsageSummary.Replace("\"2026-10-01T00:00:00Z\"", end,
+            StringComparison.Ordinal), "invalid_reset");
+
+    [TestMethod]
+    public void MissingEndIsNotReportedAsAnInvalidOrInventedReset()
+    {
+        var summary = UsageSummary.Replace("billingCycleEnd", "absent", StringComparison.Ordinal);
+        var points = CursorQuotaParser.ParseUsageSummary(Encoding.UTF8.GetBytes(summary), InitialUtc);
+        Assert.IsTrue(points.Take(3).All(point => point.State == MetricState.Fresh));
+        Assert.IsTrue(points.Skip(3).All(point => point.State == MetricState.Unavailable && point.Value is null));
+    }
+
+    private static async Task AssertPlanInvalidationAsync(string invalid, string errorCode)
     {
         using var harness = new Harness();
         string? summary = UsageSummary;
@@ -256,7 +276,7 @@ public sealed class CursorQuotaProviderTests
         summary = invalid;
         var rejected = await PollAndReadAllAsync(harness);
         Assert.IsTrue(rejected.Take(5).All(point => point.State == MetricState.Error &&
-            point.ErrorCode == "schema_invalid" && point.Value is null));
+            point.ErrorCode == errorCode && point.Value is null));
         Assert.IsTrue(rejected.Skip(5).All(point => point.State == MetricState.Fresh));
         Assert.AreEqual(32.5d, rejected[5].Value!.Value.AsDouble());
 

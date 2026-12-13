@@ -69,6 +69,8 @@ internal static class CursorQuotaParser
         }
 
         var cycle = ReadBillingCycle(root);
+        if (cycle.Reset.State == MetricState.Error)
+            return Repeat(PlanPointCount, cycle.Reset);
         points[3] = cycle.Reset;
         points[4] = cycle.Duration;
         if (cycle.ResetAt is DateTimeOffset resetAt && resetAt <= observedAt)
