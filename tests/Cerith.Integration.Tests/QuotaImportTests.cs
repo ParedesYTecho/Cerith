@@ -27,6 +27,10 @@ public sealed class QuotaImportTests
     private static readonly DateTimeOffset Observed = new(2026, 12, 13, 11, 0, 0, TimeSpan.Zero);
     private const string Claude = "claude-statusline";
     private const string Kimi = "kimi-snapshot";
+    private const string Weekly = "claude-usage-report";
+    private const string Status = "antigravity-statusline";
+    private const string Balance = "deepseek-balance-import";
+    private const string Tiny = "0.000000000000000000000001";
     private const string KimiPayload = """{"kind":"ok","quota":{"usages":{"limit5h":{"usedRatio":0.23}}}}""";
 
     [TestInitialize]
@@ -52,6 +56,11 @@ public sealed class QuotaImportTests
     [DataRow("antigravity-cli", "gemini-5h.remaining", "25.0")]
     [DataRow("muse-import", "window.used_percent", "23.0")]
     [DataRow(Kimi, "5h.used_percent", "23.0")]
+    [DataRow(Weekly, "weekly_opus.remaining", "76.5")]
+    [DataRow(Status, "3p-5h.remaining_count", "9007199254740993")]
+    [DataRow(Status, "gemini-5h.remaining_count", "0")]
+    [DataRow(Balance, "usd.total", Tiny)]
+    [DataRow(Balance, "cny.total", "-" + Tiny)]
     public async Task IsolatedImportReachesPipeWidgetAndRetainedManualHistory(string grant, string meter, string value)
     {
         var at = DateTimeOffset.FromUnixTimeMilliseconds(DateTimeOffset.UtcNow.ToUnixTimeMilliseconds() - 15000);
@@ -66,6 +75,18 @@ public sealed class QuotaImportTests
             "muse-import" => JsonSerializer.Serialize(new { usage = new { tier = "redacted", observedAtMs = at.ToUnixTimeMilliseconds(),
                 window = new { windowDurationMins = 300, usedPercent = 23, resetsAtMs = at.AddHours(1).ToUnixTimeMilliseconds() },
                 weekly = new { usedPercent = 102, resetsAtMs = at.AddDays(2).ToUnixTimeMilliseconds() } } }),
+            Weekly => JsonSerializer.Serialize(new { limits = new[]
+            {
+                new { kind = "weekly_scoped", model = "Opus", percent = 23.5, resets_at = Time(at.AddDays(1)) }
+            } }),
+            Status => """
+                {"product":"antigravity","version":"1.5.30","quota":{
+                 "3p-5h":{"remaining_amount":9007199254740993},"gemini-5h":{"remaining_amount":0}}}
+                """,
+            Balance => JsonSerializer.Serialize(new { balance_infos = new[]
+            {
+                new { currency = "USD", total_balance = Tiny }, new { currency = "CNY", total_balance = "-" + Tiny }
+            } }),
             _ => KimiPayload
         };
         var preview = Run(grant, Time(at), payload, at);
@@ -73,12 +94,17 @@ public sealed class QuotaImportTests
         Assert.IsFalse(Directory.Exists(Home));
         Directory.CreateDirectory(Home);
         Run(grant, "--commit", preview, at);
+        Assert.IsTrue(Reader(grant).Read(at.AddMinutes(15)).All(row =>
+            row.State == MetricState.Unavailable && row.Value is null && row.ErrorCode == "import_expired"));
         Assert.AreEqual(SourcePolicyState.Missing, SourcePermissions.Load(_local).State);
 
         var policy = SourcePermissions.Load(_local).Save([grant, "history"]);
         using var import = JsonDocument.Parse(File.ReadAllBytes(PathFor(grant)));
         var epoch = import.RootElement.GetProperty("epoch").GetString()!;
-        var id = new MetricId($"ai.{grant}.quota.{meter}");
+        var group = grant == Balance ? "balance" : "quota";
+        var id = new MetricId($"ai.{grant}.{group}.{meter}");
+        var unit = grant switch { Balance => meter == "usd.total" ? "USD" : "CNY", Status => null, _ => "%" };
+        TimeSpan? duration = grant switch { Balance => null, Weekly => TimeSpan.FromDays(7), _ => TimeSpan.FromHours(5) };
         var database = Path.Combine(_local, "synthetic.db");
         var name = $"cerith-import-{Guid.NewGuid():N}";
         using var stop = new CancellationTokenSource(TimeSpan.FromSeconds(15));
@@ -106,19 +132,20 @@ public sealed class QuotaImportTests
             var sample = frames.Current;
             Assert.IsNull(sample.Scope);
             Assert.AreEqual(route.Source, sample.Source);
-            Assert.AreEqual(TimeSpan.FromHours(5), sample.WindowDuration);
+            Assert.AreEqual(duration, sample.WindowDuration);
             Assert.AreEqual(at, sample.ObservedAt);
             Assert.AreEqual(MetricState.Stale, sample.State);
             Assert.AreEqual(MetricConfidence.Unknown, sample.Confidence);
             Assert.IsNotNull(client.Descriptor);
             var view = MetricPresentation.Create(new(id, "0.0"), client.Descriptor, sample);
-            Assert.AreEqual(value + " %", view.ValueText);
+            Assert.AreEqual(unit, client.Descriptor.Unit);
+            Assert.AreEqual(unit is null ? value : value + " " + unit, view.ValueText);
             StringAssert.Contains(view.StateText, "Import");
             StringAssert.Contains(view.StateText, "Stale");
             Assert.AreEqual("Unverified", view.ConfidenceText);
             Assert.IsFalse(service.IsCompleted);
             Assert.IsTrue(registry.GetSnapshot().All(d => d.Id.Value.StartsWith("cerith.history.", StringComparison.Ordinal)
-                || d.Id.Value.StartsWith($"ai.{grant}.quota.", StringComparison.Ordinal)));
+                || d.Id.Value.StartsWith($"ai.{grant}.{group}.", StringComparison.Ordinal)));
         }
         finally
         {
@@ -135,22 +162,73 @@ public sealed class QuotaImportTests
         var report = ImportedHistory.Describe(store, metric, from, to);
         StringAssert.Contains(report, "Manual import");
         StringAssert.Contains(report, "Unverified");
-        StringAssert.Contains(report, value.TrimEnd('0').TrimEnd('.'));
+        Assert.AreEqual(unit, metric.Unit);
+        Assert.AreEqual(duration, metric.WindowDuration);
+        var reading = grant == Kimi ? "23.00" : value.EndsWith(".0", StringComparison.Ordinal) ? value[..^2] : value;
+        StringAssert.Contains(report, "UTC · " + (unit is null ? reading : reading + " " + unit));
         Assert.IsFalse(report.Contains(epoch, StringComparison.Ordinal));
         using var raw = new SqliteHandle(database, true, 500);
         Assert.AreEqual(5L, raw.ScalarInt64("PRAGMA user_version"));
-        using var query = raw.Prepare("SELECT source,scope FROM metric WHERE id=?1");
+        using var query = raw.Prepare("SELECT source,scope,unit FROM metric WHERE id=?1");
         query.Bind(1, metric.SeriesId);
         Assert.IsTrue(query.Step());
         Assert.IsTrue(Guid.TryParseExact(query.Text(0), "N", out _)); // prior v5 writer's opaque source rule
         Assert.IsTrue(Guid.TryParseExact(query.Text(1), "N", out _));
         Assert.AreNotEqual(epoch, query.Text(1));
+        if (grant == Balance)
+        {
+            Assert.IsTrue(Guid.TryParseExact(query.Text(2), "N", out _)); // prior v5 readers reject raw currency labels
+            Assert.IsFalse(report.Contains(query.Text(2)!, StringComparison.Ordinal));
+        }
         Assert.IsNull(ManualQuota.PublicName("ai.codex.quota.primary.remaining", query.Text(0)!));
         Assert.IsNull(ManualQuota.PublicName(id.Value + ".private-canary", query.Text(0)!));
         Assert.IsFalse(ManualQuota.Matches(id, query.Text(0)));
         Assert.IsFalse(report.Contains(query.Text(0)!, StringComparison.Ordinal));
         Assert.IsFalse(report.Contains(query.Text(1)!, StringComparison.Ordinal));
         Assert.IsFalse(ManualQuota.Matches(id, "Codex.Usage.ReadOnly.v1"));
+    }
+
+    [TestMethod]
+    [DataRow("ai.deepseek-balance-import.balance.usd.total", "DeepSeek.Balance.Import.v1", "CNY")]
+    [DataRow("ai.deepseek-balance-import.balance.eur.total", "DeepSeek.Balance.Import.v1", "USD")]
+    [DataRow("ai.deepseek-balance-import.balance.usd.total", "private-canary", "USD")]
+    [DataRow("ai.codex.quota.primary.remaining", "DeepSeek.Balance.Import.v1", "USD")]
+    public void CurrencyIsNotPublicForOtherIdsSourcesOrMismatchedUnits(string name, string source, string unit)
+    {
+        var registry = new MetricRegistry();
+        var id = new MetricId(name);
+        Assert.IsTrue(registry.TryRegister(new(id, "Test", "balance", MetricValueKind.Decimal, unit: unit)));
+        using var store = HistoryStore.OpenWriter(Path.Combine(_local, "currency.db"), registry);
+        var point = new MetricSnapshot(id, MetricValue.From(1m), Observed, MetricState.Stale, MetricConfidence.Unknown, source)
+            { Scope = new() };
+        Assert.AreEqual(1, store.Append([point]).Written);
+        Assert.IsNull(store.ReadCatalog().Single().Unit);
+    }
+
+    [TestMethod]
+    public void OpeningHistoryNeverAutoSelectsAPrivateAmount()
+    {
+        var money = new HistoryMetric(1, new("ai.deepseek-balance-import.balance.usd.total"),
+            MetricValueKind.Decimal, "DeepSeek.Balance.Import.v1", "USD", null, false);
+        var other = money with { MetricId = new("ram.used") };
+        var cpu = money with { MetricId = new("cpu.total.usage") };
+        Assert.AreEqual(-1, ImportedHistory.DefaultSeriesIndex([]));
+        Assert.AreEqual(-1, ImportedHistory.DefaultSeriesIndex([money, money with { Source = null, IsLegacy = true }]));
+        Assert.AreEqual(1, ImportedHistory.DefaultSeriesIndex([money, other]));
+        Assert.AreEqual(2, ImportedHistory.DefaultSeriesIndex([money, other, cpu]));
+    }
+
+    [TestMethod]
+    [DataRow("0.001", "99.999")]
+    [DataRow("99.999", "0.001")]
+    public void RoundedPercentagesDoNotBecomeFalseEndpoints(string used, string remaining)
+    {
+        var input = """{"rate_limits":{"five_hour":{"used_percentage":""" + used + ""","resets_at":1797168600}}}""";
+        Directory.CreateDirectory(Home);
+        Run(Claude, "--commit", Run(Claude, Time(Observed), input, Observed), Observed);
+        var sample = Reader(Claude).Read(Observed).Single(x => x.MetricId.Value.EndsWith("five_hour.remaining", StringComparison.Ordinal));
+        var descriptor = QuotaImport.Routes.Single(r => r.Grant == Claude).Descriptors.Single(d => d.Id == sample.MetricId);
+        Assert.AreEqual(remaining + " %", MetricPresentation.Create(new(sample.MetricId, "0.0"), descriptor, sample).ValueText);
     }
 
     [TestMethod]

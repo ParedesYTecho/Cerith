@@ -34,7 +34,7 @@ public sealed partial class HistoryStore
         if (_registry is not null && _registry.TryGet(snapshot.MetricId, out var descriptor))
         {
             unit = descriptor!.Unit ?? "";
-            if (unit == "?" || !PublicUnit(unit)) unit = Opaque(unit);
+            if (unit == "?" || !PublicUnit(unit)) unit = ManualQuota.UnitKey(name, source, unit) ?? Opaque(unit);
         }
         return new(name, PublicSource(source) ? source : ManualQuota.StorageKey(name, source) ?? Opaque(source), unit,
             scope, snapshot.WindowDuration?.Ticks ?? 0);
@@ -158,9 +158,10 @@ public sealed partial class HistoryStore
         {
             ValidateEntry(rows);
             var (source, unit) = (rows.Text(3) ?? "", rows.Text(4) ?? "");
-            result.Add(new(rows.Int64(0), new(rows.Text(1)!), (MetricValueKind)rows.Int64(2),
-                source.Length > 0 && PublicSource(source) ? source : ManualQuota.PublicName(rows.Text(1)!, source),
-                unit is not ("" or "?") && PublicUnit(unit) ? unit : null,
+            var name = rows.Text(1)!;
+            var label = source.Length > 0 && PublicSource(source) ? source : ManualQuota.PublicName(name, source);
+            result.Add(new(rows.Int64(0), new(name), (MetricValueKind)rows.Int64(2), label,
+                unit is not ("" or "?") && PublicUnit(unit) ? unit : ManualQuota.PublicUnit(name, label, unit),
                 rows.Int64(5) > 0 ? TimeSpan.FromTicks(rows.Int64(5)) : null, rows.Int64(6) != 0));
         }
         return result;
