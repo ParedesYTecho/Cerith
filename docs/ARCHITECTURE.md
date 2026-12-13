@@ -138,7 +138,7 @@ SQLite stores the active composition and recorded telemetry separately. Window p
 
 ### History store
 
-Design in D-030. `Cerith.Core.History.HistoryStore` (winsqlite3, `%LOCALAPPDATA%\Cerith\history.db`) is written only by TelemetryService: `HistoryRecorder` taps `MetricBus` (`MetricBus.Tap`), enqueues into a bounded queue (drop-and-count, never blocks publishers) and flushes a batch transaction every 2 s. Raw samples, one-minute and one-hour rollups; retention 12 h / 90 d / 730 d. Readers open the file read-only (`HistoryStore.OpenReader`, `ReadRaw`, `ReadRollup`, `ReadSessions`). Gaming sessions are derived from `game.session.application` with per-session statistics (D-031). An existing file that is not a Cerith history store, or is newer than the build, is preserved and history is disabled instead of overwritten.
+Design in D-030. `Cerith.Core.History.HistoryStore` (winsqlite3, `%LOCALAPPDATA%\Cerith\history.db`) is written only by TelemetryService: `HistoryRecorder` taps `MetricBus` (`MetricBus.Tap`), enqueues into a bounded queue (drop-and-count, never blocks publishers) and flushes queued samples every 2 s. Raw samples, one-minute and one-hour rollups; retention 12 h / 90 d / 730 d. Readers open the file read-only (`HistoryStore.OpenReader`, `ReadRaw`, `ReadRollup`, `ReadSessions`). Gaming sessions are derived from `game.session.application` with per-session statistics (D-031). An existing file that is not a Cerith history store, or is newer than the build, is preserved and history is disabled instead of overwritten.
 
 Before SQLite opens, the writer exclusively opens `history.db.writer` beside the store and checks for existing read/write handles from older services. It holds the sidecar through the final flush, session closure and SQLite disposal. The empty file can remain: Windows releases the handle on process exit. Never delete it to reclaim ownership. Readers do not take the lock.
 
@@ -154,7 +154,16 @@ A Fresh row owns its series and millisecond. A replay is accepted without changi
 
 Series read one SQLite snapshot. They prefer raw observations up to two hours, minutes through three days and hours thereafter. When detail has expired they select a coarser retained tier. Only complete buckets inside the half-open interval contribute directly. Partial edges use finer data where retained. Counts weight the mean by observations, and raw state interruptions mark line breaks.
 
-The live recorder loss counters bypass the recording queue to prevent feedback. See [recorder diagnostics](METRICS.md#recorder-diagnostics). An unreadable history directory or invalid catalog can disable recording while live telemetry continues. Successful polling alone cannot confirm a successful disk write.
+Session headers and statistics are read in one SQLite snapshot, even if a writer closes a session or prunes data while the reader is iterating.
+
+A flush takes at most the backlog it saw at the start, in FIFO transactions of up to 1024 observations. Producers cannot extend it by refilling the queue. A failed batch counts as dropped; earlier commits stand. Later queued observations wait for the next flush instead of repeating a busy timeout immediately. On final disposal a failed batch also leaves the remaining queue counted as dropped. This bounds rows, not disk latency.
+
+Live [loss counters](METRICS.md#recorder-diagnostics) and health indicators bypass the recording queue. The service reports two additional local diagnostics every five seconds when recording is requested:
+
+- `cerith.history.last_commit` is the UTC time sampled just after an append committed at least one accepted observation. Replays can count; this does not establish a new row, freshness of measurements or power-loss durability. It is unavailable until the first such commit of this run. Empty, rejected-only or failed batches and maintenance do not advance it.
+- `cerith.history.maintenance_failed` is unavailable before the first completed maintenance attempt, then true for failure or false for success. Maintenance is scheduled hourly after success, with a one-minute retry after failure, checked on the recorder loop.
+
+An unreadable history directory or invalid catalog can disable recording while live telemetry continues. If opening the requested recorder failed, diagnostics report `history_disabled`, not zero loss.
 
 ## Dependency direction
 

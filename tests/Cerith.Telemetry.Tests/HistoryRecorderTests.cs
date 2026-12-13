@@ -3,6 +3,7 @@
 using System;
 using System.IO;
 using System.Linq;
+using System.Reflection;
 using System.Threading;
 using System.Threading.Tasks;
 using Cerith.Core;
@@ -61,6 +62,131 @@ public sealed class HistoryRecorderTests
             s.ErrorCode == "history_disabled" && s.Confidence == MetricConfidence.Unknown));
     }
 
+    // Faults are local to the synthetic connection. Do not change filesystem permissions or fill a disk.
+    private static Action<string> Sql(HistoryStore store)
+    {
+        const BindingFlags flags = BindingFlags.Instance | BindingFlags.NonPublic;
+        var connection = typeof(HistoryStore).GetField("_db", flags)!.GetValue(store)!;
+        return connection.GetType().GetMethod("Execute", flags)!.CreateDelegate<Action<string>>(connection);
+    }
+
+    [TestMethod]
+    public async Task AFailureInTheNextBoundedBatchCannotRollBackTheFirst()
+    {
+        var path = Path.Combine(_dir, "history.db");
+        var at = DateTimeOffset.UtcNow.AddMinutes(-1);
+        using var bus = new MetricBus(1);
+        var store = HistoryStore.OpenWriter(path);
+        using var recorder = new HistoryRecorder(bus, store, HistoryRetention.Default, TimeSpan.FromMinutes(10), 2048);
+        Sql(store)("CREATE TEMP TRIGGER fail_second BEFORE INSERT ON sample WHEN NEW.num=1024 " +
+            "BEGIN SELECT RAISE(ABORT, 'synthetic'); END");
+        for (var i = 0; i <= 1024; i++) await bus.PublishAsync(Sample(i, at.AddMilliseconds(i)));
+        recorder.Flush();
+        Assert.AreEqual(1L, recorder.Dropped);
+        using var reader = HistoryStore.OpenReader(path);
+        var committed = reader.ReadRaw(Cpu, at, at.AddSeconds(2));
+        Assert.AreEqual(1024, committed.Count);
+        Assert.AreEqual(1023d, committed[^1].Value!.Value.AsDouble());
+    }
+
+    [TestMethod]
+    public async Task FlushLeavesUnattemptedRowsForNextCycleAfterAnError()
+    {
+        var path = Path.Combine(_dir, "history.db");
+        var at = DateTimeOffset.UtcNow.AddMinutes(-1);
+        using var bus = new MetricBus(1);
+        var store = HistoryStore.OpenWriter(path);
+        using var recorder = new HistoryRecorder(bus, store, HistoryRetention.Default, TimeSpan.FromMinutes(10), 2500);
+        for (var i = 0; i < 2600; i++) await bus.PublishAsync(Sample(i, at.AddMilliseconds(i)));
+        var sql = Sql(store);
+        sql("PRAGMA query_only=ON");
+        try { recorder.Flush(); }
+        finally { sql("PRAGMA query_only=OFF"); }
+        Assert.AreEqual(1124L, recorder.Dropped); // 100 overflow + one failed batch
+        recorder.Flush();
+        using var reader = HistoryStore.OpenReader(path);
+        var points = reader.ReadRaw(Cpu, at, at.AddSeconds(5));
+        Assert.AreEqual(1476, points.Count);
+        Assert.AreEqual(1024d, points[0].Value!.Value.AsDouble());
+        Assert.AreEqual(2499d, points[^1].Value!.Value.AsDouble());
+    }
+
+    [TestMethod]
+    public async Task ShutdownCountsUnattemptedRowsAfterTheFinalBatchFails()
+    {
+        var path = Path.Combine(_dir, "history.db");
+        var at = DateTimeOffset.UtcNow.AddMinutes(-1);
+        using var bus = new MetricBus(1);
+        var store = HistoryStore.OpenWriter(path);
+        var recorder = new HistoryRecorder(bus, store, HistoryRetention.Default, TimeSpan.FromMinutes(10), 3072);
+        using (recorder)
+        {
+            Sql(store)("CREATE TEMP TRIGGER fail_second BEFORE INSERT ON sample WHEN NEW.num=1024 " +
+                "BEGIN SELECT RAISE(ABORT, 'synthetic'); END");
+            for (var i = 0; i < 2500; i++) await bus.PublishAsync(Sample(i, at.AddMilliseconds(i)));
+        }
+        using var reader = HistoryStore.OpenReader(path);
+        Assert.AreEqual(1024, reader.ReadRaw(Cpu, at, at.AddSeconds(5)).Count);
+        Assert.AreEqual(1476L, recorder.Dropped);
+    }
+
+    [TestMethod]
+    public async Task HealthReflectsOnlyCommittedBatchesAndActualMaintenanceAttempts()
+    {
+        var path = Path.Combine(_dir, "history.db");
+        using var bus = new MetricBus(1);
+        var store = HistoryStore.OpenWriter(path);
+        using var recorder = new HistoryRecorder(bus, store, HistoryRetention.Default, TimeSpan.FromMinutes(10), 16);
+        var sql = Sql(store);
+        var at = DateTimeOffset.UtcNow.AddMinutes(-5);
+        var initial = await ReadCounters(recorder, bus);
+        Assert.AreEqual(MetricState.Unavailable, Commit(initial).State);
+        Assert.AreEqual(MetricState.Unavailable, Maintenance(initial).State);
+
+        var before = DateTimeOffset.UtcNow;
+        await bus.PublishAsync(Sample(42, at));
+        recorder.Flush();
+        var committed = Commit(await ReadCounters(recorder, bus)).Value!.Value.AsDateTimeOffset();
+        Assert.IsTrue(committed >= before && committed <= DateTimeOffset.UtcNow);
+        sql("PRAGMA query_only=ON");
+        try
+        {
+            await RunMaintenance();
+            var failed = await ReadCounters(recorder, bus);
+            Assert.IsTrue(Maintenance(failed).Value!.Value.AsBoolean());
+            Assert.AreEqual(0L, recorder.Dropped);
+            await bus.PublishAsync(Sample(43, at.AddSeconds(1)));
+            recorder.Flush();
+            Assert.AreEqual(1L, recorder.Dropped);
+            Assert.AreEqual(committed, Commit(await ReadCounters(recorder, bus)).Value!.Value.AsDateTimeOffset());
+        }
+        finally { sql("PRAGMA query_only=OFF"); }
+
+        await RunMaintenance();
+        await bus.PublishAsync(Sample(double.NaN, at.AddSeconds(2)));
+        recorder.Flush();
+        var recovered = await ReadCounters(recorder, bus);
+        Assert.IsFalse(Maintenance(recovered).Value!.Value.AsBoolean());
+        Assert.AreEqual(committed, Commit(recovered).Value!.Value.AsDateTimeOffset());
+        Assert.AreEqual(1L, recorder.Rejected);
+        await bus.PublishAsync(Sample(44, at.AddSeconds(3)));
+        recorder.Flush();
+        using var reader = HistoryStore.OpenReader(path);
+        CollectionAssert.AreEqual(new[] { 42d, 44d },
+            reader.ReadRaw(Cpu, at, at.AddSeconds(5)).Select(p => p.Value!.Value.AsDouble()).ToArray());
+        Assert.IsFalse(reader.ReadMetrics().Any(id => id.Value.StartsWith("cerith.history.", StringComparison.Ordinal)));
+
+        static MetricSnapshot Commit(MetricSnapshot[] points) => points.Single(p => p.MetricId.Value == "cerith.history.last_commit");
+        static MetricSnapshot Maintenance(MetricSnapshot[] points) => points.Single(p => p.MetricId.Value == "cerith.history.maintenance_failed");
+        async Task RunMaintenance()
+        {
+            using var stop = new CancellationTokenSource();
+            var run = recorder.RunAsync(stop.Token);
+            await stop.CancelAsync();
+            await Assert.ThrowsAsync<OperationCanceledException>(() => run);
+        }
+    }
+
     private static async Task<MetricSnapshot[]> ReadCounters(HistoryRecorder? recorder, MetricBus bus)
     {
         var registry = new MetricRegistry();
@@ -70,9 +196,19 @@ public sealed class HistoryRecorderTests
         var run = HistoryRecorder.ReportLossAsync(recorder, registry, bus, stop.Token);
         await stop.CancelAsync();
         await Assert.ThrowsAsync<OperationCanceledException>(() => run);
-        Assert.AreEqual(2, points.Count);
-        Assert.IsTrue(points.All(s => registry.TryGet(s.MetricId, out var descriptor) &&
-            descriptor?.ValueKind == MetricValueKind.Int64));
+        Assert.AreEqual(4, points.Count);
+        foreach (var point in points)
+        {
+            Assert.IsTrue(registry.TryGet(point.MetricId, out var descriptor));
+            var expected = point.MetricId.Value switch
+            {
+                "cerith.history.last_commit" => MetricValueKind.DateTimeOffset,
+                "cerith.history.maintenance_failed" => MetricValueKind.Boolean,
+                _ => MetricValueKind.Int64
+            };
+            Assert.AreEqual(expected, descriptor!.ValueKind);
+            if (point.Value is { } value) Assert.AreEqual(expected, value.Kind);
+        }
         return points.ToArray();
     }
 
