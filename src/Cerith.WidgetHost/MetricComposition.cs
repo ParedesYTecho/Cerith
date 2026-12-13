@@ -6,6 +6,8 @@ using System.IO;
 using System.Linq;
 using System.Text;
 using System.Text.Json;
+using System.Threading;
+using System.Threading.Tasks;
 using Cerith.Core;
 
 namespace Cerith.WidgetHost;
@@ -33,6 +35,97 @@ internal sealed record CompositionRow(CompositionKind Kind, string Id, string Fo
         else if (Minimum is not double min || Maximum is not double max || !double.IsFinite(min) ||
                  !double.IsFinite(max) || max <= min || !double.IsFinite(max - min))
             throw new InvalidDataException("Range must have a finite positive span.");
+    }
+}
+
+// Each temporary page is a separate, bounded composition. Never append its rows to the
+// user's layout, or derive an ID from an account, a descriptor label or an unknown grant.
+internal sealed record QuotaPreset(string Grant, string Label, MetricComposition Composition)
+{
+    private static readonly QuotaPreset[] Presets =
+    [
+        Page("antigravity-callback", "Antigravity CLI",
+            "ai.antigravity-callback.quota.gemini-5h.remaining", "ai.antigravity-callback.quota.gemini-5h.remaining_count",
+            "ai.antigravity-callback.quota.gemini-weekly.remaining", "ai.antigravity-callback.quota.gemini-weekly.remaining_count",
+            "ai.antigravity-callback.quota.3p-5h.remaining", "ai.antigravity-callback.quota.3p-5h.remaining_count",
+            "ai.antigravity-callback.quota.3p-weekly.remaining", "ai.antigravity-callback.quota.3p-weekly.remaining_count"),
+        Page("ark-agent-plan", "Ark Agent Plan", "ai.ark.agent_plan.5h.used_percent", "ai.ark.agent_plan.daily.used_percent",
+            "ai.ark.agent_plan.weekly.used_percent", "ai.ark.agent_plan.monthly.used_percent"),
+        Page("ark-coding-plan", "Ark Coding Plan", "ai.ark-coding-plan.quota.session.used",
+            "ai.ark-coding-plan.quota.weekly.used", "ai.ark-coding-plan.quota.monthly.used"),
+        Page("claude-callback", "Claude Code", "ai.claude-callback.quota.five_hour.remaining",
+            "ai.claude-callback.quota.seven_day.remaining"),
+        Page(ClaudeDesktopUsage.Grant, "Claude Desktop", ClaudeDesktopUsage.FiveHour.Value,
+            ClaudeDesktopUsage.SevenDay.Value),
+        Page("codex", "Codex", "ai.codex.quota.primary.remaining", "ai.codex.quota.secondary.remaining"),
+        Page("command-code", "Command Code", "ai.commandcode.quota.5h.used_percent", "ai.commandcode.quota.weekly.used_percent"),
+        Page("cursor", "Cursor", "ai.cursor.quota.plan.total.used_percent", "ai.cursor.quota.plan.auto.used_percent",
+            "ai.cursor.quota.plan.api.used_percent", "ai.cursor.quota.grok_bot.period.used_percent"),
+        Page("github-copilot", "GitHub Copilot", "ai.github_copilot.quota.chat.percent_remaining",
+            "ai.github_copilot.quota.completions.percent_remaining", "ai.github_copilot.quota.premium_interactions.percent_remaining"),
+        Page("kiro", "Kiro", "ai.kiro.credits.included.remaining"),
+        Page("opencode-go", "OpenCode Go", "ai.opencode-go.quota.rolling.used",
+            "ai.opencode-go.quota.weekly.used", "ai.opencode-go.quota.monthly.used"),
+        Page("qoder-cn", "Qoder CN", "ai.qoder-cn.quota.included.remaining"),
+        Page("zcode", "ZCode", "ai.zcode.coding_plan.five_hour.remaining_percent",
+            "ai.zcode.coding_plan.weekly.remaining_percent", "ai.zcode.coding_plan.tools.remaining_percent")
+    ];
+
+    private static QuotaPreset Page(string grant, string label, params string[] ids) =>
+        new(grant, label, new(ids.Select(id => new CompositionRow(CompositionKind.Text, id, "0.00"))));
+
+    internal static ImmutableArray<QuotaPreset> Added(IEnumerable<string> before, IEnumerable<string> selected)
+    {
+        var added = selected.Except(before, StringComparer.Ordinal).ToHashSet(StringComparer.Ordinal);
+        return Presets.Where(p => added.Contains(p.Grant)).ToImmutableArray();
+    }
+
+    internal ImmutableArray<int> VisibleRows(Func<int, bool> hasValue)
+    {
+        var rows = Composition.Rows;
+        var visible = ImmutableArray.CreateBuilder<int>();
+        for (int i = 0; i < rows.Length; i++)
+        {
+            // The same group reports a percentage OR an integer. When neither has arrived,
+            // show one waiting state, not two empty rows or a guessed percentage.
+            if (i + 1 < rows.Length && rows[i + 1].Id == rows[i].Id + "_count")
+            {
+                visible.Add(!hasValue(i) && hasValue(i + 1) ? i + 1 : i);
+                i++;
+            }
+            else visible.Add(i);
+        }
+        return visible.ToImmutable();
+    }
+
+    // Keep permission checks off the UI thread, not in every subscription callback.
+    // No metric is painted until both the saved and running grants have been checked.
+    internal async Task<bool> WatchAsync(string pipe, Func<bool> confirmed, Action<MetricSubscription[]> render,
+        CancellationToken stop)
+    {
+        if (stop.IsCancellationRequested) return true;
+        if (!await Task.Run(confirmed)) return false;
+        if (stop.IsCancellationRequested) return true;
+        using var lifetime = CancellationTokenSource.CreateLinkedTokenSource(stop);
+        var readings = MetricSubscription.ForDistinctMetrics(Composition.Rows.Select(r => new MetricId(r.Id)),
+            new MetricConnectionAttempt(), pipe);
+        var readers = Task.WhenAll(readings.Select(r => r.RunAsync(lifetime.Token)));
+        try
+        {
+            while (!stop.IsCancellationRequested)
+            {
+                await Task.Delay(TimeSpan.FromSeconds(1), stop);
+                if (!await Task.Run(confirmed)) return false;
+                if (!stop.IsCancellationRequested) render(readings);
+            }
+        }
+        catch (OperationCanceledException) when (stop.IsCancellationRequested) { }
+        finally
+        {
+            lifetime.Cancel();
+            await readers;
+        }
+        return true;
     }
 }
 
