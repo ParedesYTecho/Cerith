@@ -225,7 +225,9 @@ without a value. The next valid sample is independent of the last one.
 **Sources → Hardware** shows the exact ID. After saving, open **Configure metrics**,
 add a **Text** row with that ID and format `0`, then **Save and apply**.
 No default row, new polling loop or automatic recording is added. With
-**Record local history** separately enabled the numeric series retains source `GetTickCount64`.
+**Record local history** separately enabled the series uses the existing `Windows`
+source so earlier v5 writers can reopen the catalog. `GetTickCount64` is the API,
+not a new stored source.
 The [synthetic pipe test](../tests/Cerith.Integration.Tests/WindowsUptimeTests.cs)
 checks the Text row and an isolated history store. A separate non-elevated
 Windows probe on 2026-12-13 confirmed that the native counter advanced.

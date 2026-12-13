@@ -53,7 +53,7 @@ public sealed partial class HistoryStore
         "ArkCodingPlan.Usage.Plan.ReadOnly.v1" or "ArkCli.AgentPlanUsage.v1" or "ZCode.CodingPlan.ReadOnly.v1" or
         "GitHubCopilot.GhCli.ReadOnly.v1" or "OpenCodeGo.Usage.ReadOnly.v1" or "Kiro.Usage.ACP.v3" or
         "CommandCode.ObservedBillingApi.v1" or "QoderCN.CliControl.v1" or "OpenCode.Activity.Local.v1" or
-        "GetSystemTimes" or "GetIPStatistics" or "GetTickCount64";
+        "GetSystemTimes" or "GetIPStatistics";
 
     private static bool PublicUnit(string value) => value is "" or "?" or "%" or "B" or "B/s" or "MHz" or "Hz" or
         "\u00B0C" or "RPM" or "FPS" or "ms" or "s" or "credits" or "Credits" or "AFP" or "json" or "tokens";

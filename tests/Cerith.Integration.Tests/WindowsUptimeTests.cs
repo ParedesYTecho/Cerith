@@ -55,7 +55,7 @@ public sealed class WindowsUptimeTests
             Assert.AreEqual(1, store.Append([sample]).Written);
             var metric = store.ReadCatalog(numericOnly: true).Single();
             Assert.AreEqual(id, metric.MetricId);
-            Assert.AreEqual("GetTickCount64", metric.Source);
+            Assert.AreEqual("Windows", metric.Source);
             Assert.AreEqual("s", metric.Unit);
             var series = store.ReadSeries(id, sample.ObservedAt.AddSeconds(-1), sample.ObservedAt.AddSeconds(1), metric.SeriesId);
             Assert.AreEqual(90061d, series.Points.Single().Average);

@@ -281,8 +281,9 @@ internal sealed class HardwareTelemetryProvider : IDisposable
         try { uptime = MetricValue.From((long)(_readUptimeMs() / 1000UL)); }
         catch (Exception) { uptime = null; }
         cancellationToken.ThrowIfCancellationRequested();
+        // Older v5 writers reject the entire catalog if a new public source literal is persisted.
         await Publish(_uptime.Id, uptime, uptime.HasValue ? MetricState.Fresh : MetricState.Error,
-            nameof(GetTickCount64), uptime.HasValue ? null : "uptime_read_failed", _clock.GetUtcNow(), diagnostics, cancellationToken);
+            "Windows", uptime.HasValue ? null : "uptime_read_failed", _clock.GetUtcNow(), diagnostics, cancellationToken);
         return diagnostics;
 
         ValueTask PublishCounter(MetricDescriptor descriptor, double? reading, string source, string? error, DateTimeOffset at) =>

@@ -216,7 +216,7 @@ public sealed class HardwareTelemetryProviderTests
             Assert.AreEqual(expected, point.Value!.Value.AsInt64());
             Assert.AreEqual(MetricState.Fresh, point.State);
             Assert.AreEqual(MetricConfidence.Measured, point.Confidence);
-            Assert.AreEqual("GetTickCount64", point.Source);
+            Assert.AreEqual("Windows", point.Source);
             Assert.AreEqual(clock.Utc, point.ObservedAt);
             Assert.IsNull(point.WindowDuration);
         }
@@ -240,6 +240,7 @@ public sealed class HardwareTelemetryProviderTests
         Assert.AreEqual("fresh=5 stale=0 unavailable=0 error=1 codes=uptime_read_failed:1", failed.ToString());
         Assert.AreEqual(1L, points[0].Value!.Value.AsInt64());
         Assert.AreEqual(MetricState.Error, points[1].State);
+        Assert.AreEqual("Windows", points[1].Source);
         Assert.AreEqual(MetricConfidence.Unknown, points[1].Confidence);
         Assert.AreEqual("uptime_read_failed", points[1].ErrorCode);
         Assert.IsNull(points[1].Value);
