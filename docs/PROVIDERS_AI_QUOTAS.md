@@ -14,6 +14,17 @@ Default setup policy: first reuse a safe existing official local authorization w
 
 This broader policy does **not** retroactively change CER-M3-002 Codex: its accepted production path remains read-only and non-renewing. A provider-specific reconnect after genuine expiration/revocation is different from asking the user to repeat configuration on every Cerith startup.
 
+### Manual observations are separate from account checks
+
+See [manual import coverage](QUOTA_IMPORT_COVERAGE.md) for the exact grants,
+source versions, supported fields, filters and widget IDs. Claude shared
+windows and explicitly scoped weekly reports have separate sources. So do
+Antigravity CLI and status line groups. Muse and Kimi report consumption;
+DeepSeek reports money by currency, not an allowance. Do not combine
+overlapping meters. These routes never use account credentials and do not
+satisfy the live comparison gate. A missing, rejected or expired observation
+is not a zero, an inferred refill or permission to try a different transport.
+
 ### Validation outcomes
 
 Provider coverage is independent of the validation host's subscriptions. Claude remains a required subscription-quota target: a compatible signed-in subscriber must be eligible for discovery/acquisition even when the development host has no subscription or token. Missing local authorization yields a truthful valueless state on that host, not a global provider disablement or proof that the source is unusable elsewhere. Same-account live comparison may need another compatible host; deterministic coverage must still exercise valid subscriber acquisition, absent credentials, expired credentials and owner transitions. This requirement does not waive the provider's source, identity or credential-ownership gates.

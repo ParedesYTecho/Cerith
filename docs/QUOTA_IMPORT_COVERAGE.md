@@ -29,11 +29,11 @@ remain on disk after expiry. Opening History does not select a balance by
 default. Select its exact series only when you want to display the amount.
 Keep previews, widgets and history out of shared screenshots.
 
-The old Antigravity language-server RPC is **not release-qualified**.
+The old Antigravity language-server RPC is [retired](PROVIDERS_AI_QUOTAS.md).
 [Google's guidance](https://github.com/google-antigravity/antigravity-cli/issues/2053#issuecomment-7276575602)
 rules out relying on it, reading private credentials or polling unattended.
-Do not enable it for this workflow. The new choice does not migrate an old
-permission or join existing series.
+The old grant reports unavailable. Neither new choice inherits permission
+or joins the previous series.
 
 ## Review and publish one observation
 

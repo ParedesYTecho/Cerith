@@ -52,7 +52,8 @@ backend fetch time. Even a recent import is **Stale / Unknown**.
   weekly pool and 18 unspecified units left for the third-party five-hour
   pool. No conversion to tokens, credits, requests, cost or percentages.
   A bucket with both fraction and count is ambiguous and rejected. Missing
-  data is not zero; disabled or elapsed buckets contribute nothing.
+  data is not zero; disabled or elapsed buckets contribute nothing. Both
+  imports apply the same [fraction precision guard](ANTIGRAVITY_CLI_IMPORT.md#example-and-boundaries).
 
 ## Why not poll the CLI or its language server?
 
