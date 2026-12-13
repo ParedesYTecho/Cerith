@@ -35,3 +35,6 @@ jobs:
 
       - name: Test IPC integration
         run: dotnet test tests/Cerith.Integration.Tests/Cerith.Integration.Tests.csproj --configuration Release --no-build --verbosity normal
+
+      - name: Test offline Python tools
+        run: python -B -m unittest discover -s tools/tests

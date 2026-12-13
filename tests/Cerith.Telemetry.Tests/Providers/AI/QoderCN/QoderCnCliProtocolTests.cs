@@ -55,6 +55,29 @@ public sealed class QoderCnCliProtocolTests
     }
 
     [TestMethod]
+    [DataRow("account")]
+    [DataRow("usage")]
+    public async Task DuplicateOwnerIsRejectedBeforeReturningAControlResponse(string field)
+    {
+        var line = """{"type":"control_response","response":{"subtype":"success","request_id":"r","response":{"FIELD":{"userId":"private-canary","user\u0049d":"cn-user-17"}}}}"""
+            .Replace("FIELD", field, StringComparison.Ordinal) + "\n";
+        var reader = new QoderCnCliOutputReader(new MemoryStream(Encoding.UTF8.GetBytes(line)));
+        var error = await Assert.ThrowsAsync<QoderCnCliProtocolException>(
+            () => reader.ReadResponseAsync("r", CancellationToken.None));
+        Assert.AreEqual("protocol_invalid", error.Code);
+    }
+
+    [TestMethod]
+    public async Task SuccessfulControlFrameCannotTurnAnAccountFailureIntoARemainingBalance()
+    {
+        var peer = new ControlExchangeStream(switchAccountAfterUsage: false, usageFailed: true);
+        var reading = await QoderCnCliClient.QueryUsageAsync(peer, peer, CancellationToken.None);
+        CollectionAssert.AreEqual(new[] { "initialize", "account_info", "get_usage_info", "account_info" },
+            peer.RequestTypes.ToArray());
+        Assert.IsTrue(reading.Points.AllErrorsWithCode("usage_lookup_failed"));
+    }
+
+    [TestMethod]
     public async Task RejectsMalformedMissingAndOversizedFrames()
     {
         var malformed = new QoderCnCliOutputReader(new MemoryStream(Encoding.UTF8.GetBytes("{\n")));
@@ -267,7 +290,7 @@ public sealed class QoderCnCliProtocolTests
         StringAssert.Contains(args[10], "\"usageStatisticsEnabled\":false");
     }
 
-    private sealed class ControlExchangeStream(bool switchAccountAfterUsage) : Stream
+    private sealed class ControlExchangeStream(bool switchAccountAfterUsage, bool usageFailed = false) : Stream
     {
         private readonly Queue<byte[]> _responses = new();
         private readonly List<string> _requestTypes = new();
@@ -321,6 +344,12 @@ public sealed class QoderCnCliProtocolTests
                     {
                         userId = switchAccountAfterUsage && ++_accountInfoCount > 1 ? "cn-user-18" : "cn-user-17"
                     }
+                },
+                "get_usage_info" when usageFailed => new
+                {
+                    usage_error = "private-canary",
+                    usage = new { userId = "cn-user-17", userQuota = new { remaining = 80, unit = "Credits" } },
+                    session = new { total_credits = 999 }
                 },
                 "get_usage_info" => new
                 {

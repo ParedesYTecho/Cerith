@@ -54,7 +54,10 @@ internal static class QoderCnQuotaParser
         JsonDocument document;
         try
         {
-            document = JsonDocument.Parse(payload, new JsonDocumentOptions { MaxDepth = 16 });
+            document = JsonDocument.Parse(payload, new JsonDocumentOptions
+            {
+                MaxDepth = 16, AllowDuplicateProperties = false
+            });
         }
         catch (JsonException)
         {
@@ -66,6 +69,9 @@ internal static class QoderCnQuotaParser
             var root = document.RootElement;
             if (root.ValueKind != JsonValueKind.Object)
                 return QoderCnQuotaReading.Failure("schema_invalid");
+            if (root.TryGetProperty("usage_error", out var error))
+                return QoderCnQuotaReading.Failure(error.ValueKind == JsonValueKind.String
+                    ? "usage_lookup_failed" : "schema_invalid");
             if (!root.TryGetProperty("usage", out var usage) || usage.ValueKind is JsonValueKind.Null or JsonValueKind.Undefined)
                 return QoderCnQuotaReading.Missing();
             if (usage.ValueKind != JsonValueKind.Object)

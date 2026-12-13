@@ -78,6 +78,22 @@ public sealed class QoderCnQuotaParserTests
     }
 
     [TestMethod]
+    public void AccountFailureIsDistinctFromMissingUsageAndIndependentSessionCredits()
+    {
+        var failed = Parse("""{"usage":null,"usage_error":"private-canary","session":{"total_credits":42}}""");
+        Assert.IsTrue(failed.Points.AllErrorsWithCode("usage_lookup_failed"));
+        var malformed = Parse("""{"usage_error":false,"usage":{"userQuota":{"remaining":80}}}""");
+        Assert.IsTrue(malformed.Points.AllErrorsWithCode("schema_invalid"));
+    }
+
+    [TestMethod]
+    public void DuplicateRemainingIsNotResolvedByPropertyOrder()
+    {
+        var duplicate = Parse("""{"usage":{"userQuota":{"remaining":0,"remaining":80}}}""");
+        Assert.IsTrue(duplicate.Points.AllErrorsWithCode("schema_invalid"));
+    }
+
+    [TestMethod]
     public void InvalidDocumentFailsClosedWhileNullUsageIsMissing()
     {
         var malformed = QoderCnQuotaParser.Parse(Encoding.UTF8.GetBytes("{"));
