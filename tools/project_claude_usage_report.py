@@ -95,6 +95,9 @@ def project(data):
         if type(used) not in (int, Decimal) or not 0 <= used <= 100:
             raise ValueError
         if isinstance(used, Decimal):
+            # Match the native projection: reject excessive precision, never round to 0 or 100.
+            if used.quantize(Decimal("1e-12")) != used:
+                raise ValueError
             number = float(used)
             if Decimal(str(number)) != used:
                 raise ValueError

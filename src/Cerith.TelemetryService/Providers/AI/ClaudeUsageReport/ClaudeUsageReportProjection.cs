@@ -49,8 +49,7 @@ internal static class ClaudeUsageReportProjection
             // Validate uniqueness before dropping expired rows. Never select a winner for the same ID.
             int meter = MeterIndex(row);
             if (!seen.Add(meter) ||
-                !row.TryGetProperty("percent", out var percent) || percent.ValueKind != JsonValueKind.Number ||
-                !percent.TryGetDecimal(out var used) || used is < 0 or > 100 ||
+                !row.TryGetProperty("percent", out var percent) || !TryPercentage(percent, out var used) ||
                 !row.TryGetProperty("resets_at", out var timestamp) || timestamp.ValueKind != JsonValueKind.String)
             {
                 throw new JsonException();
@@ -70,6 +69,28 @@ internal static class ClaudeUsageReportProjection
                 Scope = scope,
                 WindowDuration = Week
             };
+    }
+
+    private static bool TryPercentage(JsonElement percent, out decimal used)
+    {
+        used = default;
+        if (percent.ValueKind != JsonValueKind.Number) return false;
+
+        // Decimal can silently round out-of-range values before comparison. The projected
+        // token and exponent bounds keep its exact scale below 28, even in scientific notation.
+        const int scale = 12;
+        var token = percent.GetRawText().AsSpan();
+        if (token.Length > 18) return false;
+        int exponent = token.IndexOfAny('e', 'E');
+        if (exponent >= 0 &&
+            (!int.TryParse(token[(exponent + 1)..], NumberStyles.AllowLeadingSign, CultureInfo.InvariantCulture, out int power) ||
+             power is < -scale or > scale))
+        {
+            return false;
+        }
+
+        // At this precision both endpoints are distinguishable after the conversion to double.
+        return percent.TryGetDecimal(out used) && used is >= 0 and <= 100 && decimal.Round(used, scale) == used;
     }
 
     private static int MeterIndex(JsonElement row)

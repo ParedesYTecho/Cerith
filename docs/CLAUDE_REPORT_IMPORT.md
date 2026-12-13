@@ -40,7 +40,10 @@ not an import envelope. The filter does not write or activate anything.
   catalog. Never match a prefix, expand a family to versions or use the
   session model to fill gaps. Model + surface, surface-only, unrecognized
   labels, other meter kinds and extra usage do not enter this projection.
-- A server percentage is **used**, 0 through 100. The
+- A server percentage is **used**, 0 through 100. To preserve both endpoints
+  in double-valued metrics, this import accepts up to 12 fractional decimal
+  places, rejecting finer values instead of rounding. This is a local limit,
+  not a claim about the API's precision. The
   [adapter](../src/Cerith.TelemetryService/Providers/AI/ClaudeUsageReport/ClaudeUsageReportProjection.cs)
   publishes its complement and reset in source order. A model can have
   allowance when the shared meter has none. Do not add, distribute or

@@ -137,6 +137,34 @@ public sealed class ClaudeUsageReportProjectionTests
         Assert.IsFalse(error.Message.Contains("private-canary", StringComparison.Ordinal));
     }
 
+    [TestMethod]
+    [DataRow("-1e-30")]
+    [DataRow("-1e-100")]
+    [DataRow("100.00000000000000000000000000001")]
+    [DataRow("99.99999999999999999999999999999")]
+    [DataRow("1e-31")]
+    [DataRow("1e-18")]
+    [DataRow("0.0000000000001")]
+    [DataRow("1.2345678901234")]
+    [DataRow("1.000000000000001e-12")]
+    public void DoesNotRoundInvalidPercentagesToFullOrEmpty(string percent) =>
+        Assert.ThrowsExactly<JsonException>(() => Project(WeeklyPercent(percent)));
+
+    [TestMethod]
+    [DataRow("99.999", 0.001d)]
+    [DataRow("99.999999999999", 0.000000000001d)]
+    [DataRow("1e-12", 99.999999999999d)]
+    [DataRow("0.000000000001", 99.999999999999d)]
+    public void KeepsRepresentableFractionsOnBothSidesOfTheRange(string percent, double expected)
+    {
+        var remaining = Project(WeeklyPercent(percent))[0].Value!.Value.AsDouble();
+        Assert.AreEqual(expected, remaining);
+        Assert.IsTrue(remaining is > 0 and < 100);
+    }
+
+    private static string WeeklyPercent(string percent) =>
+        """{"limits":[{"kind":"weekly_all","percent":""" + percent + ""","resets_at":"2026-12-14T11:00:00Z"}]}""";
+
     private static IReadOnlyList<MetricSnapshot> Project(string json, MetricScope? scope = null)
     {
         using var document = JsonDocument.Parse(json);

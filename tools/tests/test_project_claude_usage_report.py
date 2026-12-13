@@ -79,6 +79,21 @@ class ClaudeUsageReportTests(unittest.TestCase):
             with self.subTest(rows=rows):
                 self.assert_rejected(encode(rows))
 
+    def test_numeric_precision_rejects_underflow_and_does_not_round_to_endpoints(self):
+        def sample(number):
+            return b'{"limits":[{"kind":"weekly_all","percent":' + number + b',"resets_at":"2026-12-14T11:00:00Z"}]}'
+
+        for number in (b"-1e-30", b"-1e-100", b"100.00000000000000000000000000001",
+                       b"99.99999999999999999999999999999", b"1e-31", b"1e-18",
+                       b"0.0000000000001", b"1.2345678901234", b"1.000000000000001e-12"):
+            with self.subTest(number=number):
+                self.assert_rejected(sample(number))
+        for number in (b"99.999", b"99.999999999999", b"1e-12", b"0.000000000001"):
+            with self.subTest(number=number):
+                result = self.project(sample(number))["limits"][0]
+                self.assertEqual(result["percent"], float(number))
+                self.assertTrue(0 < result["percent"] < 100)
+
     def test_rejects_bad_calendar_time_and_precision_loss(self):
         for reset in ("2026-12-15", "2026-12-15T11:00:00", "2026-12-15T24:00:00Z",
                       "2026-12-15T12:00:00+01:99", "2026-12-15T11:00:00.12345678Z",
