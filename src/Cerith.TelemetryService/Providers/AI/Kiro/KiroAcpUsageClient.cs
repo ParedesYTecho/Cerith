@@ -510,7 +510,10 @@ internal static class KiroAcpUsageClient
         }
     }
 
-    private readonly record struct AcpResponse(bool Error, JsonElement? Result, bool RateLimitSignaled);
+    private readonly record struct AcpResponse(bool Error, JsonElement? Result, bool RateLimitSignaled)
+    {
+        public override string ToString() => nameof(AcpResponse);
+    }
 
     internal sealed class BoundedLineReader(Stream stream, int maximumBytes)
     {

@@ -1,0 +1,63 @@
+#nullable enable
+
+using System;
+using System.Collections.Generic;
+using System.Reflection;
+using System.Text.Json;
+using Cerith.TelemetryService;
+using Cerith.TelemetryService.Providers.AI.ArkAgentPlan;
+using Cerith.TelemetryService.Providers.AI.GitHubCopilot;
+using Cerith.TelemetryService.Providers.AI.Kiro;
+using Microsoft.VisualStudio.TestTools.UnitTesting;
+
+namespace Cerith.Telemetry.Tests.Providers.AI;
+
+[TestClass]
+public sealed class QuotaRecordFormattingTests
+{
+    private const string Canary = "CANARY_61B2";
+
+    [TestMethod]
+    public void ArkCodingIdentityDoesNotFormatPrincipalFields() =>
+        AssertRedacted(new ArkCodingPlanIdentity(Canary, "sso", Canary, Canary, Canary, false, Canary));
+
+    [TestMethod]
+    public void ArkCodingFailureDoesNotFormatOwnerFingerprint() =>
+        AssertRedacted(ArkCodingPlanQuotaReading.Failure("schema_invalid", Canary));
+
+    [TestMethod]
+    public void ArkAgentIdentityDoesNotFormatViewerFields() =>
+        AssertRedacted(new ArkAgentPlanIdentity("sso", false, Canary, Canary, Canary, Canary, Canary));
+
+    [TestMethod]
+    public void ArkAgentReadingDoesNotFormatNestedViewerOrTier() =>
+        AssertRedacted(new ArkAgentPlanReading(
+            new ArkAgentPlanIdentity("sso", false, Canary, Canary, Canary, Canary, Canary),
+            [], IsSubscribed: true, Tier: Canary));
+
+    [TestMethod]
+    public void CopilotReadingDoesNotFormatStableAccountKey() =>
+        AssertRedacted(new CopilotQuotaReading(Canary, false, new Dictionary<string, CopilotQuotaBucket>()));
+
+    [TestMethod]
+    public void KiroResponseDoesNotFormatNestedJson()
+    {
+        var type = typeof(KiroAcpUsageClient).GetNestedType("AcpResponse", BindingFlags.NonPublic);
+        Assert.IsNotNull(type);
+        var result = JsonSerializer.SerializeToElement(new { account = new { id = Canary } });
+        StringAssert.Contains(result.ToString(), Canary);
+        var response = Activator.CreateInstance(type, false, result, false);
+        Assert.IsNotNull(response);
+        AssertRedacted(response);
+    }
+
+    private sealed record Diagnostic(object Detail);
+
+    private static void AssertRedacted(object value)
+    {
+        StringAssert.Contains(new Diagnostic(Canary).ToString(), Canary);
+        var typeName = value.GetType().Name;
+        Assert.AreEqual(new Diagnostic(typeName).ToString(), new Diagnostic(value).ToString());
+        Assert.AreEqual(typeName, value.ToString());
+    }
+}

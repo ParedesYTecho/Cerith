@@ -18,6 +18,8 @@ internal readonly record struct ArkCodingPlanQuotaPoint(MetricState State, Metri
 
 internal sealed record ArkCodingPlanQuotaReading(ArkCodingPlanQuotaPoint[] Points, string OwnerFingerprint)
 {
+    public override string ToString() => nameof(ArkCodingPlanQuotaReading);
+
     public static ArkCodingPlanQuotaReading Failure(string code, string ownerFingerprint) =>
         new(EnumerablePoints(code), ownerFingerprint);
 
@@ -38,6 +40,8 @@ internal readonly record struct ArkCodingPlanIdentity(
     bool? IsRoot,
     string Fingerprint)
 {
+    public override string ToString() => nameof(ArkCodingPlanIdentity);
+
     public bool SamePrincipal(ArkCodingPlanIdentity other) =>
         StringComparer.Ordinal.Equals(Profile, other.Profile) &&
         StringComparer.Ordinal.Equals(AuthMethod, other.AuthMethod) &&

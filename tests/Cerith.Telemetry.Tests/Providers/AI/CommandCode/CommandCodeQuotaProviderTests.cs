@@ -357,6 +357,41 @@ public sealed class CommandCodeQuotaProviderTests
     }
 
     [TestMethod]
+    [DataRow("CANARY_61B2")]
+    [DataRow("active-CANARY_61B2")]
+    public async Task UnknownStatusNeverReachesMetricBusOrIpc(string status)
+    {
+        using var handler = new RecordingHandler(request => request.RequestUri!.AbsolutePath switch
+        {
+            "/alpha/whoami" => Json(request, "{}"),
+            "/alpha/billing/credits" => Json(request, "{}"),
+            "/alpha/billing/subscriptions" => Json(request,
+                $$$"""{"data":{"status":"{{{status}}}","planId":"individual-pro-v1"}}"""),
+            _ => throw new InvalidOperationException("Unexpected route")
+        });
+        using var client = Client(handler);
+        using var bus = new MetricBus(8);
+        using var provider = Provider(new MetricRegistry(), bus, client, FixedCredentialReader(ApiKey), TimeProvider.System);
+        var snapshots = new List<MetricSnapshot>();
+        using var tap = bus.Tap(snapshots.Add);
+
+        await provider.PollOnceAsync();
+        await provider.PublishCurrentAsync();
+
+        using var frames = new MemoryStream();
+        foreach (var snapshot in snapshots)
+            await MetricIpcProtocol.WriteSnapshotAsync(frames, snapshot);
+        var payload = Encoding.UTF8.GetString(frames.ToArray());
+        Assert.Contains("\"Value\":\"Pro\"", payload, StringComparison.Ordinal);
+        Assert.DoesNotContain("CANARY_61B2", payload, StringComparison.OrdinalIgnoreCase);
+        var point = snapshots.Find(s => s.MetricId.Value == StatusMetricId);
+        Assert.IsNotNull(point);
+        Assert.IsNull(point.Value);
+        Assert.AreEqual(MetricState.Unavailable, point.State);
+        Assert.AreEqual("subscription_status_unknown", point.ErrorCode);
+    }
+
+    [TestMethod]
     public async Task InvalidQuotaAndSubscriptionFieldsPublishValuelessErrors()
     {
         using var handler = new RecordingHandler(request => request.RequestUri!.AbsolutePath switch

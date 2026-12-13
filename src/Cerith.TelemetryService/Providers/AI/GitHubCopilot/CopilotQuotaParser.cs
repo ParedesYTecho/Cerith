@@ -226,7 +226,10 @@ internal static class CopilotQuotaParser
 internal sealed record CopilotQuotaReading(
     string StableAccountKey,
     bool TokenBasedBilling,
-    IReadOnlyDictionary<string, CopilotQuotaBucket> Buckets);
+    IReadOnlyDictionary<string, CopilotQuotaBucket> Buckets)
+{
+    public override string ToString() => nameof(CopilotQuotaReading);
+}
 
 internal sealed record CopilotQuotaBucket(
     double? Entitlement,
