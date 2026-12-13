@@ -39,9 +39,13 @@ public sealed partial class SourceSelector : UserControl
             AutomationProperties.SetHelpText(box, detail);
             box.Click += (_, _) => DescribeDraft();
             _boxes.Add(id, box);
-            var group = id is "hardware" or "gaming" or "opencode-activity" or "history" ||
-                        ManualQuota.IsCallbackGrant(id) || ManualQuota.IsGrant(id)
-                ? LocalChoices : AccountChoices;
+            var group = id switch
+            {
+                "hardware" or "gaming" or "opencode-activity" or "history" => LocalChoices,
+                _ when ManualQuota.IsCallbackGrant(id) => LocalChoices,
+                _ when ManualQuota.IsGrant(id) => ImportChoices,
+                _ => AccountChoices
+            };
             group.Children.Add(box);
         }
     }
