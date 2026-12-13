@@ -63,9 +63,13 @@ uses `ai.antigravity-callback.quota.<id>` with the fields below. Empty or
 inactive events withdraw readings. Each retained group expires after 15 min
 or at its explicit reset, whichever comes first, using elapsed and wall
 time independently. An unchanged redraw cannot extend that deadline.
-As with the [Claude callback](CLAUDE_STATUSLINE_CALLBACK.md), only the last
-event is retained in memory. Same-user programs are not authenticated as the
-client. Use only one account; changed groups get new opaque scopes. History,
+As with the [Claude callback](CLAUDE_STATUSLINE_CALLBACK.md), the receiver
+retains the current scalar set for active groups. Only a bounded, in-memory
+fingerprint remains per withdrawn group until a changed value or reset,
+revocation or shutdown. An identical redraw cannot bring a withdrawn group
+back, even after an empty event or a clock rollback. Same-user programs are
+not authenticated as the client. Use only one account; changed groups get
+new opaque scopes. History,
 if enabled, retains scalar observations, not the raw callback. No live CLI
 delivery or account parity was verified. See the [synthetic integration tests](../tests/Cerith.Integration.Tests/AntigravityCallbackTests.cs).
 

@@ -84,6 +84,37 @@ public sealed class AntigravityCallbackTests
     }
 
     [TestMethod]
+    [DataRow(true)]
+    [DataRow(false)]
+    public void WithdrawalAtResetRejectsTheSameRedrawEvenAcrossEmptyFrames(bool publish)
+    {
+        var clock = new Clock();
+        var state = new StatusLineRelay.Receipts(Route, clock);
+        var original = """
+            {"3p-5h":{"remaining_amount":18},"gemini-weekly":{"remaining_fraction":0.9,"reset_time":"2026-12-13T11:01:00Z"}}
+            """u8.ToArray();
+        state.Receive(original, At);
+        clock.Elapsed = TimeSpan.FromMinutes(1);
+        if (publish) Assert.IsNull(state.Read(At.AddMinutes(1)).Single(r => r.MetricId == Weekly).Value);
+        state.Receive(original, At.AddMinutes(1));
+        clock.Elapsed = TimeSpan.FromSeconds(61);
+        var corrected = At.AddSeconds(45);
+        state.Receive(original, corrected);
+        var one = state.Read(corrected).Single(r => r.Value is not null);
+        Assert.AreEqual(Count, one.MetricId);
+        Assert.AreEqual(At, one.ObservedAt);
+        state.Receive("{}"u8.ToArray(), corrected);
+        state.Receive(original, corrected);
+        Assert.IsTrue(state.Read(corrected).All(r => r.Value is null));
+
+        var changed = """
+            {"3p-5h":{"remaining_amount":17},"gemini-weekly":{"remaining_fraction":0.9,"reset_time":"2026-12-13T11:02:00Z"}}
+            """u8.ToArray();
+        state.Receive(changed, corrected);
+        Assert.AreEqual(4, state.Read(corrected).Count(r => r.Value is not null));
+    }
+
+    [TestMethod]
     public void ResetWithdrawsOnlyItsGroupAndAnEmptyEventWithdrawsEverything()
     {
         var state = new StatusLineRelay.Receipts(Route);
