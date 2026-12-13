@@ -4,12 +4,14 @@ using System;
 using System.Collections.Generic;
 using System.Globalization;
 using System.Linq;
+using System.Text;
 using Cerith.Core.History;
 
 namespace Cerith.WidgetHost;
 
 internal sealed class HistoryChart
 {
+    private const int PreviewRows = 8;
     private readonly TimeSpan _threshold;
     internal HistorySeries Series { get; }
     internal long Count { get; }
@@ -64,9 +66,15 @@ internal sealed class HistoryChart
             $"  ·  min {Format(point.Min)}  ·  max {Format(point.Max)}  ·  {point.Count:N0} {(point.Count == 1 ? "sample" : "samples")}";
     }
 
-    // No free text in cells: labels, units, account and application names stay out of the CSV.
-    // These are the plotted doubles, not an export of the original Int64 or Decimal values.
     internal (int Shown, string Csv)? PreviewCsv(DateTimeOffset from, DateTimeOffset to)
+    {
+        var csv = ProjectChartCsv(from, to, previewOnly: true);
+        return csv is null ? null : (Math.Min(PreviewRows, Series.Points.Count), csv);
+    }
+
+    // chart.v1 contains plotted doubles, not original Int64 or Decimal values.
+    // No free text in cells: labels, units, account and application names stay out.
+    internal string? ProjectChartCsv(DateTimeOffset from, DateTimeOffset to, bool previewOnly = false)
     {
         // HistoryStore clips the first bucket and the exclusive end to Unix milliseconds.
         from = DateTimeOffset.FromUnixTimeMilliseconds(from.ToUnixTimeMilliseconds());
@@ -79,22 +87,35 @@ internal sealed class HistoryChart
             _ => null
         };
         var points = Series.Points;
-        if (level is null || points[0].At < from || points[^1].At >= to) return null;
-        var count = Math.Min(8, points.Count);
-        var lines = new string[count + 1];
-        lines[0] = "schema,at_utc,level,after_gap,samples,value,mean,min,max";
-        for (var i = 0; i < count; i++)
+        if (level is null || points.Count is 0 or > 10_000) return null;
+        const string header = "schema,at_utc,level,after_gap,samples,value,mean,min,max";
+        var csv = new StringBuilder(header);
+        var bytes = Encoding.UTF8.GetByteCount(header);
+        for (var i = 0; i < points.Count; i++)
         {
             var point = points[i];
             if (point.At < from || point.At >= to || point.Count < 1 || !double.IsFinite(point.Average) ||
-                !double.IsFinite(point.Min) || !double.IsFinite(point.Max)) return null;
+                !double.IsFinite(point.Min) || !double.IsFinite(point.Max) || point.Min > point.Max ||
+                (i > 0 && point.At.ToUnixTimeMilliseconds() <= points[i - 1].At.ToUnixTimeMilliseconds()) ||
+                (Series.Resolution == HistoryResolution.Raw &&
+                    (point.Count != 1 || point.Min != point.Average || point.Max != point.Average))) return null;
+            // A rounded sum/count can fall just outside an extreme. Allow one binary64
+            // epsilon per addition, at most one sample/ms in an hour. Never clamp the result.
+            var tolerance = Math.ScaleB(Math.Min(point.Count, 3_600_000L), -52);
+            if (point.Min - point.Average > Math.Abs(point.Min) * tolerance ||
+                point.Average - point.Max > Math.Abs(point.Max) * tolerance) return null;
+            // Validate the entire selection even when only formatting its visible prefix.
+            if (previewOnly && i >= PreviewRows) continue;
             var at = point.At.UtcDateTime.ToString("yyyy-MM-dd'T'HH:mm:ss.fff'Z'", CultureInfo.InvariantCulture);
             var values = Series.Resolution == HistoryResolution.Raw
                 ? FormattableString.Invariant($"{point.Average:R},,,")
                 : FormattableString.Invariant($",{point.Average:R},{point.Min:R},{point.Max:R}");
-            lines[i + 1] = FormattableString.Invariant($"chart.v1,{at},{level},{(AfterGap(i) ? 1 : 0)},{point.Count},{values}");
+            var line = FormattableString.Invariant($"\r\nchart.v1,{at},{level},{(AfterGap(i) ? 1 : 0)},{point.Count},{values}");
+            bytes += Encoding.UTF8.GetByteCount(line);
+            if (bytes > 2 * 1024 * 1024) return null;
+            csv.Append(line);
         }
-        return (count, string.Join("\r\n", lines));
+        return csv.ToString();
     }
 
     internal int Nearest(DateTimeOffset time)

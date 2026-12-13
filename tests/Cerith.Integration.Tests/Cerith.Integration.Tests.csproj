@@ -8,6 +8,8 @@
     <ProjectReference Include="..\..\src\Cerith.TelemetryService\Cerith.TelemetryService.csproj" />
     <Compile Include="..\..\src\Cerith.WidgetHost\ImportedHistory.cs" Link="ImportedHistory.cs" />
     <Compile Include="..\..\src\Cerith.WidgetHost\HistoryChart.cs" Link="HistoryChart.cs" />
+    <Compile Include="..\..\src\Cerith.WidgetHost\ChartCsvFile.cs" Link="ChartCsvFile.cs" />
+    <Compile Include="..\..\src\Cerith.WidgetHost\ChartCsvConfirmation.cs" Link="ChartCsvConfirmation.cs" />
     <Compile Include="..\..\src\Cerith.WidgetHost\NamedPipeMetricClient.cs" Link="NamedPipeMetricClient.cs" />
     <Compile Include="..\..\src\Cerith.WidgetHost\MetricPresentation.cs" Link="MetricPresentation.cs" />
     <Compile Include="..\..\src\Cerith.WidgetHost\MetricSubscription.cs" Link="MetricSubscription.cs" />

@@ -4,6 +4,7 @@ using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
+using System.Threading;
 using System.Threading.Tasks;
 using Cerith.Core;
 using Cerith.Core.History;
@@ -32,6 +33,8 @@ public sealed partial class HistoryWindow : Window
     private HistorySessionHeader? _selectedGame;
     private bool _closed;
     private string? _unit;
+    private ChartCsvConfirmation? _review;
+    private CancellationTokenSource? _saving;
 
     internal HistoryWindow(AppWindow owner)
     {
@@ -56,12 +59,28 @@ public sealed partial class HistoryWindow : Window
         Closed += (_, _) =>
         {
             _closed = true;
+            ResetCsv();
             if (Root.XamlRoot is { } root) root.Changed -= OnRootChanged;
         };
         Metric.SelectionChanged += OnSelection;
         Span.SelectionChanged += OnSelection;
         Session.SelectionChanged += OnSelection;
         PointIndex.ValueChanged += (_, _) => ShowPoint();
+        CsvPath.TextChanging += (_, _) =>
+        {
+            if (_review is not { } edited) return;
+            edited.Cancel();
+            _saving?.Cancel();
+            // TextChanging is synchronous; wait until layout permits visual changes.
+            DispatcherQueue.TryEnqueue(() =>
+            {
+                if (!_closed && _saving is null && ReferenceEquals(_review, edited)) ClearReview();
+            });
+        };
+        CsvPath.CopyingToClipboard += (_, args) => args.Handled = true;
+        CsvPath.CuttingToClipboard += (_, args) => args.Handled = true;
+        CsvPath.Paste += (_, args) => args.Handled = true;
+        CsvPath.ContextMenuOpening += (_, args) => args.Handled = true;
     }
 
     private void OnRootChanged(XamlRoot sender, XamlRootChangedEventArgs args) => SetMinimum();
@@ -78,6 +97,7 @@ public sealed partial class HistoryWindow : Window
     private void OnSelection(object sender, SelectionChangedEventArgs args)
     {
         if (_updating) return;
+        Preview.IsChecked = false;
         if (Equals(sender, Session))
         {
             if (Session.SelectedIndex < 0) return;
@@ -301,6 +321,8 @@ public sealed partial class HistoryWindow : Window
 
     private void OnPreview(object sender, RoutedEventArgs args)
     {
+        ResetCsv();
+        SavePanel.Visibility = Visibility.Collapsed;
         if (Preview.IsChecked != true || _chart is not { } chart)
         {
             PreviewPanel.Visibility = Visibility.Collapsed;
@@ -312,18 +334,97 @@ public sealed partial class HistoryWindow : Window
         {
             PreviewSummary.Text = $"First {preview.Shown} of {chart.Series.Points.Count:N0} chart points ({_unit ?? "unit unknown"}). " +
                 FormattableString.Invariant($"UTC: {_from.UtcDateTime:yyyy-MM-dd HH:mm:ss.fff} to {end.UtcDateTime:yyyy-MM-dd HH:mm:ss.fff} (exclusive). ") +
-                "Chart values can be approximate. No labels or units in the CSV. No file is saved.";
+                "Chart values can be approximate. No labels or units in the CSV. Preview creates no file.";
             PreviewData.Text = preview.Csv;
+            SavePanel.Visibility = Visibility.Visible;
         }
         else
         {
-            PreviewSummary.Text = "The chart cannot be previewed safely. Refresh or choose another time range.";
+            PreviewSummary.Text = "Cannot preview this chart. Try a shorter range (up to 10,000 points) or refresh.";
             PreviewData.Text = "";
         }
         PreviewPanel.Visibility = Visibility.Visible;
         HistoryScroll.UpdateLayout();
         PreviewScroll.ChangeView(0, null, null, true);
         HistoryScroll.ChangeView(null, HistoryScroll.ScrollableHeight, null, true);
+    }
+
+    private void ClearReview()
+    {
+        _review?.Cancel();
+        _review = null;
+        CsvStatus.Text = "";
+        ReviewCsv.IsEnabled = _saving is null;
+        SaveCsv.IsEnabled = false;
+    }
+
+    private void ResetCsv()
+    {
+        _saving?.Cancel();
+        _saving = null;
+        ClearReview();
+        CsvPath.IsEnabled = true;
+        CsvPath.Text = "";
+        CsvPath.ClearUndoRedoHistory();
+    }
+
+    private void OnCancelCsv(object sender, RoutedEventArgs args)
+    {
+        var writing = _saving is not null;
+        ResetCsv();
+        CsvStatus.Text = writing ? "Cancellation requested. A file already saved will not be removed." : "Path cleared.";
+    }
+
+    private void OnReviewCsv(object sender, RoutedEventArgs args)
+    {
+        if (_closed || _reading || _saving is not null || Preview.IsChecked != true || _chart is not { } chart) return;
+        ClearReview();
+        var path = CsvPath.Text;
+        _review = ChartCsvConfirmation.Review(chart, _from, _from + _duration, path, PreviewData.Text);
+        if (_review is null)
+        {
+            CsvStatus.Text = "Enter a full local .csv path. Use letters, numbers, spaces, dots, parentheses, hyphens or underscores in names.";
+            return;
+        }
+        CsvStatus.Text = $"Save all {chart.Series.Points.Count:N0} chart points to this new file?\n{path}";
+        ReviewCsv.IsEnabled = false;
+        SaveCsv.IsEnabled = true;
+    }
+
+    private async void OnSaveCsv(object sender, RoutedEventArgs args)
+    {
+        if (_closed || _reading || _saving is not null || Preview.IsChecked != true ||
+            _chart is not { } chart || _review is not { } reviewed) return;
+        var path = CsvPath.Text;
+        var from = _from;
+        var to = from + _duration;
+        using var stop = new CancellationTokenSource();
+        _saving = stop;
+        SaveCsv.IsEnabled = CsvPath.IsEnabled = false;
+        CsvStatus.Text = "Saving…";
+        ChartCsvResult result;
+        try
+        {
+            result = await Task.Run(() => reviewed.Save(chart, from, to, path, stop.Token), stop.Token);
+        }
+        catch (OperationCanceledException) when (stop.IsCancellationRequested) { result = ChartCsvResult.Cancelled; }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or NotSupportedException
+            or DllNotFoundException or EntryPointNotFoundException)
+        {
+            result = ChartCsvResult.Failed;
+        }
+        if (_closed || !ReferenceEquals(_saving, stop)) return;
+        _saving = null;
+        ResetCsv();
+        CsvStatus.Text = result switch
+        {
+            ChartCsvResult.Saved => "Chart CSV saved.",
+            ChartCsvResult.Exists => "That file already exists. Choose a new name. Nothing was replaced.",
+            ChartCsvResult.NotFixedNtfs => "Choose a local fixed NTFS drive. Network and removable drives are not supported.",
+            ChartCsvResult.Unavailable => "Choose an existing, accessible folder without links or redirects.",
+            ChartCsvResult.Cancelled => "Selection changed. Review the chart and path again.",
+            _ => "Could not save the chart. Check folder permissions and free space."
+        };
     }
 
     private void OnInspect(object sender, PointerRoutedEventArgs args)

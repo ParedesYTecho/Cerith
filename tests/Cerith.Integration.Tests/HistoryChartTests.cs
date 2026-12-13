@@ -1,6 +1,7 @@
 using System;
 using System.Globalization;
 using System.Linq;
+using System.Text;
 using Cerith.Core.History;
 using Cerith.WidgetHost;
 using Microsoft.VisualStudio.TestTools.UnitTesting;
@@ -10,6 +11,115 @@ namespace Cerith.Integration.Tests;
 [TestClass]
 public sealed class HistoryChartTests
 {
+    [TestMethod]
+    public void PreviewRejectsBadPointsBeyondTheVisibleEight()
+    {
+        var start = DateTimeOffset.UnixEpoch;
+        var end = start.AddSeconds(10);
+        var points = Enumerable.Range(0, 10)
+            .Select(i => new HistorySeriesPoint(start.AddSeconds(i), i, i, i)).ToArray();
+        var ninth = points[8];
+        foreach (var invalid in new[]
+        {
+            ninth with { Average = double.NaN },
+            ninth with { Min = double.NegativeInfinity },
+            ninth with { Max = double.PositiveInfinity },
+            ninth with { Count = 0 },
+            ninth with { Count = 2 },
+            ninth with { Min = 7 },
+            ninth with { At = start.AddMilliseconds(-1) },
+            ninth with { At = end },
+            ninth with { At = points[7].At },
+            ninth with { At = points[7].At.AddTicks(1) },
+            ninth with { At = start.AddSeconds(6) }
+        })
+        {
+            points[8] = invalid;
+            var chart = new HistoryChart(new(HistoryResolution.Raw, points));
+            Assert.IsNull(chart.PreviewCsv(start, end), invalid.ToString());
+            Assert.IsNull(chart.ProjectChartCsv(start, end), invalid.ToString());
+        }
+    }
+
+    [TestMethod]
+    public void PreviewRefusesAnOversizeProjectionRatherThanSilentlyTruncating()
+    {
+        var start = DateTimeOffset.UnixEpoch;
+        var chart = new HistoryChart(new(HistoryResolution.Raw, Enumerable.Range(0, 10_001)
+            .Select(i => new HistorySeriesPoint(start.AddMilliseconds(i), i, i, i)).ToArray()));
+        Assert.IsNull(chart.PreviewCsv(start, start.AddMinutes(1)));
+        Assert.IsNull(chart.ProjectChartCsv(start, start.AddMinutes(1)));
+    }
+
+    [TestMethod]
+    public void ProjectionRejectsAnUnknownLevelOrInvertedBucket()
+    {
+        var start = DateTimeOffset.UnixEpoch;
+        var unknown = new HistoryChart(new((HistoryResolution)42, [new(start, 1, 1, 1)]));
+        var inverted = new HistoryChart(new(HistoryResolution.Hour, [new(start, 10, 5, 7, 3)]));
+        Assert.IsNull(unknown.ProjectChartCsv(start, start.AddHours(1)));
+        Assert.IsNull(inverted.ProjectChartCsv(start, start.AddHours(1)));
+    }
+
+    [TestMethod]
+    [DataRow(HistoryResolution.Minute)]
+    [DataRow(HistoryResolution.Hour)]
+    public void AggregateBeyondPreviewRejectsImpossibleMeansButKeepsRoundingNoise(HistoryResolution resolution)
+    {
+        var start = DateTimeOffset.UnixEpoch;
+        var end = start.AddHours(9);
+        var points = Enumerable.Range(0, 9)
+            .Select(i => new HistorySeriesPoint(start.AddHours(i), 1, 2, 1.5, 2)).ToArray();
+        foreach (var mean in new[] { 99d, -1d })
+        {
+            points[8] = points[8] with { Average = mean };
+            var invalid = new HistoryChart(new(resolution, points));
+            Assert.IsNull(invalid.PreviewCsv(start, end));
+            Assert.IsNull(invalid.ProjectChartCsv(start, end));
+        }
+
+        var rounded = (0.1 + 0.1 + 0.1) / 3;
+        points[8] = new(start.AddHours(8), 0.1, 0.1, rounded, 3);
+        var chart = new HistoryChart(new(resolution, points));
+        Assert.IsNotNull(chart.PreviewCsv(start, end));
+        StringAssert.EndsWith(chart.ProjectChartCsv(start, end), ",3,,0.10000000000000002,0.1,0.1");
+    }
+
+    [TestMethod]
+    public void FullProjectionAtTheLimitKeepsLargeFiniteNumbersAndFitsWithinTwoMiB()
+    {
+        var start = DateTimeOffset.UnixEpoch;
+        var chart = new HistoryChart(new(HistoryResolution.Minute, Enumerable.Range(0, 10_000)
+            .Select(i => new HistorySeriesPoint(start.AddMinutes(i), double.MinValue, double.MaxValue,
+                -1.2345678901234567E+300, 12345678901234)).ToArray()));
+        var csv = chart.ProjectChartCsv(start, start.AddMinutes(10_000));
+        Assert.IsNotNull(csv);
+        Assert.IsTrue(Encoding.UTF8.GetByteCount(csv) <= 2 * 1024 * 1024);
+        Assert.AreEqual(10_001, csv.Split("\r\n").Length);
+        StringAssert.EndsWith(csv, ",minute,0,12345678901234,,-1.2345678901234567E+300,-1.7976931348623157E+308,1.7976931348623157E+308");
+    }
+
+    [TestMethod]
+    public void ProjectionMatchesPreviewAndPreservesGapsAcrossTheRepeatedLocalHour()
+    {
+        var before = new DateTimeOffset(2026, 10, 25, 2, 30, 0, 123, TimeSpan.FromHours(2));
+        var after = before.ToOffset(TimeSpan.FromHours(1)).AddHours(1);
+        var points = Enumerable.Range(0, 8)
+            .Select(i => new HistorySeriesPoint(before.AddSeconds(i), i, i, i)).ToArray();
+        var chart = new HistoryChart(new(HistoryResolution.Raw, [
+            .. points, new(after, -5, -5, -5), new(after.AddSeconds(1), 0, 0, 0, BreakBefore: true)
+        ]));
+        var from = before.AddTicks(4567);
+        var to = after.AddSeconds(2);
+        var preview = chart.PreviewCsv(from, to);
+        Assert.IsNotNull(preview);
+        Assert.AreEqual(preview.Value.Csv +
+            "\r\nchart.v1,2026-10-25T01:30:00.123Z,raw,1,1,-5,,," +
+            "\r\nchart.v1,2026-10-25T01:30:01.123Z,raw,1,1,0,,,", chart.ProjectChartCsv(from, to));
+        Assert.IsNull(chart.ProjectChartCsv(from.AddMilliseconds(1), to));
+        Assert.IsNull(chart.ProjectChartCsv(from, after.AddSeconds(1).AddTicks(123)));
+    }
+
     [TestMethod]
     public void PreviewShowsOnlyTheFirstEightPointsInUtcWithInvariantNumbersAndExplicitGaps()
     {
@@ -82,6 +192,7 @@ public sealed class HistoryChartTests
             var preview = chart.PreviewCsv(start, start.AddHours(1));
             Assert.IsNotNull(preview);
             Assert.AreEqual("chart.v1,1970-01-01T00:00:00.000Z,hour,1,4,,-2.25,-5,1", preview.Value.Csv.Split("\r\n")[1]);
+            Assert.AreEqual(preview.Value.Csv, chart.ProjectChartCsv(start, start.AddHours(1)));
         }
         finally { CultureInfo.CurrentCulture = original; }
     }
