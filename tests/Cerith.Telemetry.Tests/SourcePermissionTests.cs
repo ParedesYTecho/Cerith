@@ -164,7 +164,26 @@ public sealed class SourcePermissionTests
         Assert.AreEqual(SourcePolicyState.Invalid, SourcePermissions.Load("").State);
     }
 
-    private async Task<string[]> Start()
+    [TestMethod]
+    public async Task DeniedReplacementLeavesNeitherAnEnabledSourceNorATemporaryGrant()
+    {
+        var current = SourcePermissions.Load(_local).Save([]);
+        using (File.Open(SettingsPath, FileMode.Open, FileAccess.Read, FileShare.Read))
+            Assert.Throws<IOException>(() => current.Save(["codex"]));
+        Assert.AreEqual(0, Directory.GetFiles(Path.GetDirectoryName(SettingsPath)!, "*.tmp").Length);
+        CollectionAssert.AreEqual(Array.Empty<string>(), await Start());
+    }
+
+    [TestMethod]
+    public async Task RevokedDuringStartupDoesNotStartLaterSources()
+    {
+        SourcePermissions.Load(_local).Save(SourcePermissions.Supported);
+        CollectionAssert.AreEqual(Array.Empty<string>(), await Start(stopBeforeLaunch: true));
+        CollectionAssert.AreEqual(new[] { "history" }, await Start(stopDuringHistory: true));
+        CollectionAssert.AreEqual(new[] { "history", "hardware", "gaming" }, await Start(stopDuringIpc: true));
+    }
+
+    private async Task<string[]> Start(bool stopBeforeLaunch = false, bool stopDuringHistory = false, bool stopDuringIpc = false)
     {
         using var stop = new CancellationTokenSource();
         using var bus = new MetricBus(1);
@@ -181,18 +200,25 @@ public sealed class SourcePermissionTests
         {
             Hardware = () => { opened.Add("hardware"); return null!; },
             Gaming = () => { opened.Add("gaming"); return null!; },
-            History = () => { opened.Add("history"); throw new UnauthorizedAccessException(); },
-            Server = () => { serverStarted = true; return pending; },
+            History = () => { opened.Add("history"); if (stopDuringHistory) stop.Cancel(); throw new UnauthorizedAccessException(); },
+            Server = () =>
+            {
+                serverStarted = true;
+                if (!stopDuringIpc) return pending;
+                stop.Cancel();
+                return Task.CompletedTask;
+            },
             Ai = sources.Ai.Keys.ToDictionary(id => id, id => new Func<Task>(() =>
             {
                 opened.Add(id);
                 return pending;
             }), StringComparer.Ordinal)
         };
+        if (stopBeforeLaunch) await stop.CancelAsync();
         var running = Program.RunSourcesAsync(sources, SourcePermissions.Load(_local), registry, bus, stop);
         await stop.CancelAsync();
         await running.WaitAsync(TimeSpan.FromSeconds(5));
-        Assert.IsTrue(serverStarted, "A denied source must not prevent IPC startup.");
+        Assert.AreEqual(!stopBeforeLaunch && !stopDuringHistory, serverStarted, "Only shutdown can prevent IPC startup.");
         return opened.ToArray();
     }
 }

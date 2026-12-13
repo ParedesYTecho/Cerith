@@ -7,25 +7,33 @@ Launching WidgetHost can start the local TelemetryService in the signed-in user'
 - Hardware readings, game metrics and the selected application label can reach local IPC and history. Treat the game label as personal activity. Full-screen detection can select a non-game.
 - Only explicitly enabled AI providers start with the service. When supported clients and authorization are available, some use authenticated network requests to the original provider. Others query local applications, command-line tools or a local database. Review [quota acquisition](PROVIDERS_AI_QUOTAS.md) and [activity fields](AI_TELEMETRY.md) before running. A Cerith cloud account is unnecessary.
 - History lives in `%LOCALAPPDATA%\Cerith\history.db`. Raw readings, aggregates, gaming sessions and observed AI events have different [retention rules](ARCHITECTURE.md#history-store). The recorder stores selected metadata including model and provider identifiers and token counts. Even compact aliases can identify a user. The database, WAL, backups and exports need the same care as other private user files. Cerith does not add database encryption.
-- Quitting does not delete history. In-app source controls, retention settings and erasure are [open release work](ROADMAP.md). A local pipe restricted to the current user does not isolate other processes running as that user. Concurrent Windows sign-in isolation needs testing.
+- Quitting does not delete history. In-app retention settings and erasure are [open release work](ROADMAP.md). A local pipe restricted to the current user does not isolate other processes running as that user. Concurrent Windows sign-in isolation needs testing.
 
-## Choose sources before starting
+## Choose sources in the widget
 
-**Upgrade change:** without a settings file, only live hardware starts, even if an older
-build recorded history or used a signed-in client. Neither an installed client, an existing
-database nor `--pid` grants permission. Only enable sources you want to use.
+**First run and upgrades:** no grants means **no collection**, including hardware. A
+signed-in client, old history, a configured metric, startup registration or `--pid` is not
+consent. Stop previous builds across all sessions before upgrading. Use a matched pair.
 
-Create `%LOCALAPPDATA%\Cerith\sources.json` as UTF-8. For example,
-to collect live hardware and the Codex allowance and **not** record either:
+Open **Sources** next to History. Review the local and network disclosures and select
+individual readers. **Record local history** is a separate choice. Cancel or Escape
+discards the draft. **Save and restart** saves the entire list and asks this session's
+service to restart if needed. Confirmation means the matching service loaded those
+permissions, not that any reading succeeded. Until confirmed, earlier collection can
+continue, including requests already in flight. If another login or older version owns
+the service, stop it there, then restart Cerith. Merely reopening the widget does not
+revoke a grant. No Windows setting is required.
+
+The shared file is `%LOCALAPPDATA%\Cerith\sources.json` (UTF-8). For example, to collect live hardware and the Codex allowance and **not** record either:
 
 ```json
 {"version":1,"enabled":["hardware","codex"]}
 ```
 
-This is the entire list, not additions to a default. Set `"enabled":[]` for no sources. The service
-reads the file once at startup, before constructing collectors. To change it, stop both the
-widget and TelemetryService, edit the file, then restart. Hiding or reopening a widget
-attached to a running service does not revoke a grant. No Windows setting is required.
+Set `"enabled":[]` to allow nothing. The service reads the list once at startup, before
+constructing collectors. Cerith serializes editors via a sibling lock, checks the original
+document and publishes a complete file in the same directory. It cannot synchronize with
+arbitrary external editors. Stop both processes before editing manually.
 
 | Exact name | What it permits |
 | --- | --- |
@@ -44,12 +52,11 @@ database and sidecars before enabling recording after an upgrade.
 
 The file is limited to 4096 bytes. Names are case-sensitive. Unknown fields or names,
 duplicates, malformed content and unsupported versions invalidate the entire file.
-A **missing** file enables hardware only. An **unreadable or invalid** file disables
-all sources, including hardware, while the local pipe remains available. Repair the file
-and restart to restore collection. To keep everything off, use an empty list rather
-than deleting the file. The service console reports grants, not successful acquisition.
-These controls are preferences
-for this user, not a security boundary against other processes running as that user.
+Missing, unreadable or invalid settings leave every source disabled **at startup**;
+the local pipe remains available. The selector does not overwrite unknown or damaged
+settings. Back up the file and repair it before trying again. Reparse points for the
+Cerith folder or file are unsupported. These controls are preferences, not a security
+boundary against other processes running as this user.
 
 ## Secrets
 

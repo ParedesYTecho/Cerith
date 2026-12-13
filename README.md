@@ -77,11 +77,11 @@ dotnet test Cerith.sln -c Release --no-build
 
 Publish into an empty folder to avoid stale dependencies. If `publish` already contains files, use a fresh path with `./publish.ps1 -Output ./tmp/new-build` and launch `Cerith.WidgetHost.exe` there.
 
-The app starts TelemetryService. Start with Windows is optional. Configure the widget with exact [metric IDs](docs/METRICS.md). Open History from the widget or tray.
+The app starts TelemetryService with all collection off unless you have opted in. Open [Sources](docs/SECURITY_PRIVACY.md#choose-sources-in-the-widget) beside History to allow individual readings and optional recording. Start with Windows is optional. Configure the widget with exact [metric IDs](docs/METRICS.md). Open History from the widget or tray.
 
 Before upgrading, stop both processes in **every Windows session**. Use the two executables from the same build. Older services do not honor the [writer lock](docs/ARCHITECTURE.md#processes-d-033) and must not run alongside this build.
 
-The writer upgrades `%LOCALAPPDATA%\Cerith\history.db` to schema v5. Earlier readings remain separate as legacy series with unknown identity. For rollback, stop both processes and back up the database and sidecars before launching. Builds supporting only schemas before v5 cannot read the upgraded database. Raw samples are retained for 12 hours, minute aggregates for 90 days and hourly aggregates for 730 days. See [storage and recovery](docs/ARCHITECTURE.md).
+If recording is enabled, the writer upgrades `%LOCALAPPDATA%\Cerith\history.db` to schema v5. Earlier readings remain separate as legacy series with unknown identity. For rollback, stop both processes and back up the database and sidecars before launching. Builds supporting only schemas before v5 cannot read the upgraded database. Raw samples are retained for 12 hours, minute aggregates for 90 days and hourly aggregates for 730 days. See [storage and recovery](docs/ARCHITECTURE.md).
 
 ## Contributing
 

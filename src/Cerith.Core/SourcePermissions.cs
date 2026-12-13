@@ -103,13 +103,28 @@ public sealed class SourcePermissions
             throw new IOException("Source settings changed. Reopen the selector.");
 
         var temporary = Path.Combine(folder, $".sources-{Guid.NewGuid():N}.tmp");
-        using (var file = new FileStream(temporary, FileMode.CreateNew, FileAccess.Write, FileShare.None))
+        var file = new FileStream(temporary, FileMode.CreateNew, FileAccess.Write, FileShare.None);
+        bool published = false;
+        try
         {
-            file.Write(bytes);
-            file.Flush(flushToDisk: true);
+            using (file)
+            {
+                file.Write(bytes);
+                file.Flush(flushToDisk: true);
+            }
+            if (State == SourcePolicyState.Missing) File.Move(temporary, _path, overwrite: false);
+            else File.Replace(temporary, _path, null);
+            published = true;
+            return new(_path, SourcePolicyState.Valid, bytes, ids);
         }
-        if (State == SourcePolicyState.Missing) File.Move(temporary, _path, overwrite: false);
-        else File.Replace(temporary, _path, null);
-        return new(_path, SourcePolicyState.Valid, bytes, ids);
+        finally
+        {
+            if (!published)
+            {
+                try { File.Delete(temporary); }
+                catch (Exception error) when (error is IOException or UnauthorizedAccessException)
+                { System.Diagnostics.Debug.WriteLine("Could not remove temporary source settings."); }
+            }
+        }
     }
 }

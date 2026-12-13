@@ -55,8 +55,8 @@ public sealed partial class SourceSelector : UserControl
         Save.IsEnabled = editable;
         PolicyNote.Text = !editable
             ? "Cannot read sources.json. It was preserved. Repair it before saving. An earlier service may still be collecting."
-            : confirmed ? "This session loaded the saved choices. Changes below are a draft until you save."
-            : "Saved choices only. An earlier service may still be collecting. Stop older versions and other sessions before switching.";
+            : confirmed ? "Saved choices loaded here. Changes wait for Save."
+            : "Unconfirmed. A previous service may still collect. Stop older versions and other sessions first.";
         if (editable) DescribeDraft();
         else Summary.Text = "Settings unavailable. Saving disabled.";
         Scroll.ChangeView(null, 0, null, true);
@@ -67,7 +67,7 @@ public sealed partial class SourceSelector : UserControl
     {
         var count = _boxes.Count(pair => pair.Value.IsChecked == true && pair.Key != "history");
         Summary.Text = $"Draft: {count} selected · " + (_boxes["history"].IsChecked == true
-            ? "Record all locally" : "No new history") + ". Restarts telemetry here; existing history stays.";
+            ? "Record all locally" : "No new history") + ". Restarts telemetry here.";
     }
 
     private void OnSave(object sender, RoutedEventArgs args) =>
@@ -84,10 +84,10 @@ public sealed partial class SourceSelector : UserControl
 
     private static (string Name, string Detail) Describe(string id) => id switch
     {
-        "hardware" => ("Hardware", "Read device sensors, memory, disks and network counters."),
-        "gaming" => ("Gaming", "Use PresentMon and identify the foreground app, even if it is not a game."),
-        "opencode-activity" => ("OpenCode activity", "Read local model, provider, time and token counts. Separate from quota access."),
-        "history" => ("Record local history", "Open or upgrade the database and keep all selected readings. Turning this off keeps past data."),
+        "hardware" => ("Hardware", "Read sensors, memory, disks and network counters."),
+        "gaming" => ("Gaming", "PresentMon can identify non-game foreground apps."),
+        "opencode-activity" => ("OpenCode activity", "Read local model, provider, time and token counts."),
+        "history" => ("Record local history", "Open or upgrade the database. Keep all selected readings. Turning this off keeps past data."),
         "codex" => ("Codex", "Read local authorization and request quota from OpenAI."),
         "cursor" => ("Cursor", "Use local sign-in to request usage from Cursor."),
         "antigravity" => ("Antigravity", "Find the running client and query its local service."),

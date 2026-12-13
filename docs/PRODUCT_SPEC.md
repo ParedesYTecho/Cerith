@@ -79,7 +79,7 @@ Cerith treats AI observability as two related but distinct capability families.
 
 **Local AI tool activity telemetry** reads or receives the minimum structured local usage data needed for tokens, model activity, project attribution and cost analysis. The current breadth target follows the 42-tool catalog recorded in `AI_TELEMETRY.md`. Passive local sources and official hooks are preferred; prompts, completions, source code and credentials are not telemetry.
 
-The default experience is zero-config when an existing official local session/source can be detected safely. A provider may require one explicit setup/authorization when no safe reusable source exists, but normal app restarts must not ask the user to configure it again. Credentials and renewal ownership remain provider-specific and must be verified rather than generalized.
+After explicit per-source opt-in, reuse an existing official local session or source only when safe. A provider may require one explicit setup/authorization when no safe reusable source exists, but normal app restarts must not ask the user to configure it again. Credentials and renewal ownership remain provider-specific and must be verified rather than generalized.
 
 Quota, credits, billing, token activity, model cost and service status remain separate semantics even when one external product displays them together.
 
@@ -141,7 +141,7 @@ install
 
 UX target: when detection and preset selection succeed normally, a new user should reach a useful, polished first setup in about 30 seconds. This is a product-experience target, not a measured performance claim.
 
-For AI telemetry, first run should auto-detect supported local tools, sessions and passive data sources. Optional hooks or explicit provider authorization may be offered once when they unlock materially better data. Successful setup persists; repeated reconfiguration on ordinary startup is a UX defect.
+For AI telemetry, first run offers individual sources without probing tools, sessions or local data before consent. Optional hooks or explicit provider authorization may be offered once when they unlock materially better data. Successful setup persists; repeated reconfiguration on ordinary startup is a UX defect.
 
 Advanced:
 

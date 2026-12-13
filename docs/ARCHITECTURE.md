@@ -30,7 +30,7 @@ Contracts stay independent of WinUI and concrete providers. The separate `Cerith
 
 ## Cerith.TelemetryService
 
-The service owns hardware acquisition, PresentMon, AI quota and activity readers, IPC and the history writer. Runtime entry is `Program.RunAsync`. AI provider loops and recording run independently. The initial hardware provider and game target are created before serving clients. A fatal initialization error there can still terminate the process.
+The service owns hardware acquisition, PresentMon, AI quota and activity readers, IPC and the history writer. Runtime entry is `Program.RunAsync`. Core shares the [source policy](SECURITY_PRIVACY.md#choose-sources-in-the-widget) with WidgetHost. A grant is required before each provider constructor, the history writer and retention maintenance. AI provider loops and recording run independently. When enabled, the initial hardware provider and game target are created before serving clients. A fatal initialization error there can still terminate the process.
 
 ## AI telemetry acquisition
 
@@ -106,7 +106,9 @@ NvidiaTemperatureGauge
 
 ## IPC
 
-TelemetryService serves bounded Named Pipe v1 frames on a local-only, current-user pipe (D-016). One subscription per connection names one exact MetricId. Subscription starts before acceptance. The client receives future publications only. A descriptor registered by acceptance accompanies the acknowledgement. If registered later, it accompanies the first subsequent snapshot, including valueless states. Missing metadata does not delay a subscription.
+TelemetryService serves bounded Named Pipe v2 frames on a local-only, current-user pipe (D-016). One subscription per connection names one exact MetricId. Subscription starts before acceptance. The client receives future publications only. A descriptor registered by acceptance accompanies the acknowledgement. If registered later, it accompanies the first subsequent snapshot, including valueless states. Missing metadata does not delay a subscription.
+
+The widget passes both `--ipc-version=2` and `--explicit-sources`. This prevents a v1 executable from accepting the launch even if the Core library has been replaced separately. Service startup holds an account-, session- and version-scoped marker for the exact loaded grant set. The marker is a local acknowledgement, not evidence that a provider succeeded or that other sessions have stopped. No additional grant fields travel over IPC.
 
 A peer has five seconds to subscribe and receive acceptance. A snapshot write has a two-second deadline. A stalled write cancels that connection and its bus subscription together so a full subscriber queue cannot hold publishers indefinitely. A blocked client can still delay a publisher until that deadline. The server applies no timer while waiting for the next sample. Silence between observations carries no state transition. On disconnect the widget marks the connection unavailable and reconnects. Providers own metric state.
 

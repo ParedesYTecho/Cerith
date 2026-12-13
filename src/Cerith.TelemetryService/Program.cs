@@ -146,14 +146,18 @@ internal static class Program
         if (policy.State == SourcePolicyState.Invalid)
             Console.Error.WriteLine("Invalid or unreadable Cerith sources.json; all sources disabled.");
         var enabled = policy.Enabled;
+        if (stop.IsCancellationRequested) return;
         using var history = enabled.Contains("history") ? OpenHistory(bus, sources.History) : null;
+        if (stop.IsCancellationRequested) return;
         using var provider = enabled.Contains("hardware") ? sources.Hardware() : null;
+        if (stop.IsCancellationRequested) return;
         using var gamingProvider = enabled.Contains("gaming") ? sources.Gaming() : null;
 
+        if (stop.IsCancellationRequested) return;
         var server = sources.Server();
         if (server.IsCompleted) await server;
         var workers = new List<Task> { server };
-        if (provider is not null)
+        if (!stop.IsCancellationRequested && provider is not null)
         {
             var discovered = provider.Discovered;
             Console.WriteLine($"Hardware discovered: cpu={discovered.Cpu} gpu={discovered.Gpu} storage={discovered.Storage} network={discovered.Network}; zero means not discovered, cause unknown.");
@@ -162,21 +166,21 @@ internal static class Program
             Console.WriteLine($"Hardware sample: {first}");
             workers.Add(PublishAsync(provider, first, stop.Token));
         }
-        if (gamingProvider is not null)
+        if (!stop.IsCancellationRequested && gamingProvider is not null)
         {
             await gamingProvider.PublishNextAsync(stop.Token);
             workers.Add(PublishGamingAsync(gamingProvider, stop.Token));
         }
         foreach (var (id, start) in sources.Ai)
-            if (enabled.Contains(id))
+            if (!stop.IsCancellationRequested && enabled.Contains(id))
                 workers.Add(KeepServiceAliveAfterProviderExitAsync(start, id, stop.Token));
 
-        if (history is not null)
+        if (!stop.IsCancellationRequested && history is not null)
             workers.Add(KeepServiceAliveAfterProviderExitAsync(() => history.RunAsync(stop.Token), "history", stop.Token));
-        if (enabled.Contains("history"))
+        if (!stop.IsCancellationRequested && enabled.Contains("history"))
             workers.Add(KeepServiceAliveAfterProviderExitAsync(
                 () => HistoryRecorder.ReportLossAsync(history, registry, bus, stop.Token), "history-loss", stop.Token));
-        Console.WriteLine($"TelemetryService ready: local pipe; permissions: [{string.Join(", ", enabled)}].");
+        if (!stop.IsCancellationRequested) Console.WriteLine($"TelemetryService ready: local pipe; {enabled.Count} grants.");
 
         try { await Task.WhenAny(workers); }
         finally { await stop.CancelAsync(); }
