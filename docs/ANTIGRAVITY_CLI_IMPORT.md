@@ -1,8 +1,11 @@
 # Antigravity CLI: import an existing observation
 
-This is **manual**, not a login, polling integration or substitute for the live
-Antigravity RPC source. Cerith does not run `agy`, read its settings, discover
-credentials or query a quota server for this source.
+This is **manual**, not a login or polling integration. Cerith does not run
+`agy`, read its settings, discover credentials or query a quota server for this
+source. It neither relies on nor authorizes the legacy internal RPC path.
+[Google's CLI collaborator](https://github.com/google-antigravity/antigravity-cli/issues/2053#issuecomment-7276575602)
+advises against internal language-server interfaces, credential reads and
+unattended quota polling. An existing grant for another source does not apply.
 
 ## Capture and review
 
@@ -39,7 +42,8 @@ Do not redirect output into a watched file. The import needs a separate
 `antigravity-cli` opt-in in Sources. A local epoch keeps series separate;
 never reuse one across account or workspace changes. It is not proof of
 ownership. The common reader requires a non-future observation less than
-15 minutes old. Values are **Stale / Measured** at the original timestamp.
+15 minutes old. The shared reader publishes **Stale / Unknown** (unverified)
+values at the original timestamp, never a live or authenticated reading.
 
 ## Example and boundaries
 
