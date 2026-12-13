@@ -293,6 +293,34 @@ public sealed class ArkAgentPlanProviderTests
     }
 
     [TestMethod]
+    [DataRow("none")]
+    [DataRow("apikey")]
+    [DataRow("unknown")]
+    public async Task RejectsUnverifiedControlPlaneAuthEvenWithAMatchingAccount(string method)
+    {
+        var identity = new ArkAgentPlanIdentity(method, false, "user-A", "account-A", "cn-beijing",
+            "default", "profile-A");
+        var payload = CreateUsagePayload(identity);
+        Assert.IsNull(ArkAgentPlanParser.Parse(payload).Identity);
+        using var harness = new Harness(_ => Task.FromResult(ArkCliResult.SuccessWithDaily(
+            payload, CreateDailyPayload())));
+        Assert.IsTrue((await ReadAfterPollAsync(harness)).All(snapshot =>
+            snapshot.State == MetricState.Error && snapshot.Value is null && snapshot.ErrorCode == "identity_unverified"));
+    }
+
+    [TestMethod]
+    [DataRow("aksk")]
+    [DataRow("sts")]
+    public void DocumentedControlPlaneModesKeepTheirOwnViewerScope(string method)
+    {
+        var identity = new ArkAgentPlanIdentity(method, false, "user-A", "account-A", "cn-beijing",
+            "default", "profile-A");
+        var reading = ArkAgentPlanParser.Parse(CreateUsagePayload(identity));
+        Assert.AreEqual(identity, reading.Identity);
+        Assert.AreEqual(2m, reading.Points[0].Value!.Value.AsDecimal());
+    }
+
+    [TestMethod]
     public void MissingAndUnsubscribedPlanFieldsAreUnavailableRatherThanZero()
     {
         var missing = ArkAgentPlanParser.Parse(Encoding.UTF8.GetBytes(

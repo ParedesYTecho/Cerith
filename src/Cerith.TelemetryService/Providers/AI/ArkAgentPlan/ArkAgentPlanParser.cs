@@ -213,6 +213,7 @@ internal static class ArkAgentPlanParser
         identity = null;
         if (viewer.ValueKind != JsonValueKind.Object ||
             !TryReadRequiredString(viewer, "auth_method", out var authMethod) ||
+            authMethod is not ("sso" or "aksk" or "sts") ||
             !TryReadRequiredBoolean(viewer, "is_root", out var isRoot) ||
             !TryReadOptionalString(viewer, "user_id", out var userId) ||
             !TryReadRequiredString(viewer, "account_id", out var accountId) ||
@@ -222,9 +223,7 @@ internal static class ArkAgentPlanParser
             !TryReadOptionalString(viewer, "tenant", out var tenant))
             return false;
 
-        var hasUser = !string.IsNullOrWhiteSpace(userId);
-        if (StringComparer.OrdinalIgnoreCase.Equals(authMethod, "sso") &&
-            !isRoot && !hasUser)
+        if (authMethod == "sso" && !isRoot && userId is null)
             return false;
 
         identity = new ArkAgentPlanIdentity(authMethod, isRoot, userId, accountId, region, projectName, profile, tenant);
