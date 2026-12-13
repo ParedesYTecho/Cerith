@@ -17,6 +17,7 @@ internal readonly record struct QoderCnQuotaPoint(MetricState State, MetricValue
 internal sealed record QoderCnQuotaReading(QoderCnQuotaPoint[] Points)
 {
     public const int MetricCount = 10;
+    internal MetricScope? Scope { get; init; }
 
     public static QoderCnQuotaReading Failure(string code) => new(
     [

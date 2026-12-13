@@ -27,6 +27,7 @@ internal sealed class CopilotQuotaProvider : IDisposable
     private static readonly MetricDefinition[] Definitions = CreateDefinitions();
 
     private readonly MetricBus _bus;
+    private readonly QuotaScope _history = new();
     private readonly MetricDescriptor[] _descriptors;
     private readonly CopilotQuotaAcquirer _acquirer;
     private readonly TimeProvider _timeProvider;
@@ -567,6 +568,7 @@ internal sealed class CopilotQuotaProvider : IDisposable
     private MetricSnapshot[] BuildSnapshotsLocked(DateTimeOffset now, long timestamp)
     {
         var snapshots = new MetricSnapshot[_descriptors.Length];
+        var scope = _activeAccountKey is null ? null : _history.ForGeneration(_accountGeneration);
         for (var i = 0; i < _descriptors.Length; i++)
         {
             var descriptor = _descriptors[i];
@@ -575,17 +577,17 @@ internal sealed class CopilotQuotaProvider : IDisposable
                 var age = _timeProvider.GetElapsedTime(cached.Timestamp, timestamp);
                 var state = cached.ForceStale || age >= StaleAfter ? MetricState.Stale : MetricState.Fresh;
                 snapshots[i] = new MetricSnapshot(descriptor.Id, cached.Value, cached.ObservedAt, state,
-                    MetricConfidence.Measured, source: Source, errorCode: cached.ErrorCode);
+                    MetricConfidence.Measured, source: Source, errorCode: cached.ErrorCode) { Scope = scope };
             }
             else if (_missing.TryGetValue(descriptor.Id.Value, out var missing))
             {
                 snapshots[i] = new MetricSnapshot(descriptor.Id, null, missing.ObservedAt,
-                    missing.State, MetricConfidence.Unknown, source: Source, errorCode: missing.ErrorCode);
+                    missing.State, MetricConfidence.Unknown, source: Source, errorCode: missing.ErrorCode) { Scope = scope };
             }
             else
             {
                 snapshots[i] = new MetricSnapshot(descriptor.Id, null, _emptyObservedAt == default ? now : _emptyObservedAt,
-                    _emptyState, MetricConfidence.Unknown, source: Source, errorCode: _emptyErrorCode);
+                    _emptyState, MetricConfidence.Unknown, source: Source, errorCode: _emptyErrorCode) { Scope = scope };
             }
         }
 

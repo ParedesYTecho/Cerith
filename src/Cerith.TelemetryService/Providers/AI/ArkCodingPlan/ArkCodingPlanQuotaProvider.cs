@@ -33,6 +33,7 @@ internal sealed class ArkCodingPlanQuotaProvider : IDisposable
 
     private readonly object _stateLock = new();
     private readonly MetricBus _bus;
+    private readonly QuotaScope _history = new();
     private readonly MetricDescriptor[] _descriptors;
     private readonly ArkCodingPlanQuotaAcquirer _acquirer;
     private readonly TimeProvider _timeProvider;
@@ -628,7 +629,7 @@ internal sealed class ArkCodingPlanQuotaProvider : IDisposable
             var point = _points[i];
             snapshots[i] = new MetricSnapshot(_descriptors[i].Id, point.Value, _pointObservedAt[i], point.State,
                 point.Value.HasValue ? MetricConfidence.Measured : MetricConfidence.Unknown,
-                source: "ArkCodingPlan.Usage.Plan.ReadOnly.v1", errorCode: point.ErrorCode);
+                source: "ArkCodingPlan.Usage.Plan.ReadOnly.v1", errorCode: point.ErrorCode) { Scope = _ownerFingerprint is null ? null : _history.ForGeneration(_ownerGeneration) };
         }
         return snapshots;
     }

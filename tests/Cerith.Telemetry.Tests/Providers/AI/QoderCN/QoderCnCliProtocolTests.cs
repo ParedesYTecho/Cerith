@@ -92,6 +92,23 @@ public sealed class QoderCnCliProtocolTests
     }
 
     [TestMethod]
+    public async Task VerifiedOwnerEpochUsesFieldBoundariesAndNeverPublishesTheAccount()
+    {
+        var scope = new QuotaScope();
+        var peer = new ControlExchangeStream(switchAccountAfterUsage: false);
+        var reading = await QoderCnCliClient.QueryUsageAsync(peer, peer, CancellationToken.None, scope);
+        Assert.IsNotNull(reading.Scope);
+        var next = new ControlExchangeStream(switchAccountAfterUsage: false);
+        var repeated = await QoderCnCliClient.QueryUsageAsync(next, next, CancellationToken.None, scope);
+        Assert.AreSame(reading.Scope, repeated.Scope);
+        var changed = new ControlExchangeStream(switchAccountAfterUsage: true);
+        Assert.IsNull((await QoderCnCliClient.QueryUsageAsync(changed, changed, CancellationToken.None, scope)).Scope);
+        var a = scope.ForVerifiedOwner("ab", "c");
+        Assert.AreNotSame(a, scope.ForVerifiedOwner("a", "bc"));
+        Assert.AreNotSame(a, scope.ForVerifiedOwner("ab", "c"));
+    }
+
+    [TestMethod]
     public async Task BracketsUsageWithTheSameAccountOnOneControlPeer()
     {
         var peer = new ControlExchangeStream(switchAccountAfterUsage: false);

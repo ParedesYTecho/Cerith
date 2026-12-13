@@ -99,7 +99,7 @@ internal sealed class QoderCnQuotaProvider
             var point = reading.Points[i];
             var snapshot = new MetricSnapshot(_descriptors[i].Id, point.Value, observedAt, point.State,
                 point.Value.HasValue ? MetricConfidence.Measured : MetricConfidence.Unknown,
-                source: Source, errorCode: point.ErrorCode);
+                source: Source, errorCode: point.ErrorCode) { Scope = reading.Scope };
             await _bus.PublishAsync(snapshot, cancellationToken).ConfigureAwait(false);
         }
     }

@@ -16,6 +16,7 @@ using System.Text.Json;
 using System.Threading;
 using System.Threading.Tasks;
 using Cerith.Core;
+using Cerith.Core.History;
 using Cerith.TelemetryService;
 using Microsoft.VisualStudio.TestTools.UnitTesting;
 
@@ -228,6 +229,35 @@ public sealed class CursorQuotaProviderTests
         Assert.IsTrue(snapshots.All(snapshot => snapshot.State == MetricState.Error &&
             snapshot.ErrorCode == "config_invalid" && snapshot.Value is null &&
             snapshot.Confidence == MetricConfidence.Unknown));
+    }
+
+    [TestMethod]
+    public async Task HistoryKeepsPlanCycleSeparateFromBotDurationAndNeverBorrowsTheLastCycle()
+    {
+        using var harness = new Harness();
+        var summary = UsageSummary;
+        harness.Handler.Responder = (request, _) => Task.FromResult(request.RequestUri switch
+        {
+            { } uri when uri == CursorQuotaProvider.UsageSummaryEndpoint => JsonResponse(summary),
+            { } uri when uri == CursorQuotaProvider.SandAccessEndpoint => ProtoResponse(MakeSandAccess(1)),
+            { } uri when uri == CursorQuotaProvider.SandUsageEndpoint => ProtoResponse(
+                MakeSandUsage(InitialUtc.AddDays(-7), InitialUtc.AddDays(7), 32.5)),
+            _ => new HttpResponseMessage(HttpStatusCode.NotFound)
+        });
+        using var store = HistoryStore.OpenWriter(harness.StateDatabasePath + ".history", harness.Registry);
+        Assert.AreEqual(8, store.Append(await PollAndReadAllAsync(harness)).Written);
+        harness.Time.Advance(CursorQuotaProvider.PollInterval);
+        summary = UsageSummary.Replace("billingCycleStart", "absent", StringComparison.Ordinal);
+        Assert.AreEqual(8, store.Append(await PollAndReadAllAsync(harness)).Written);
+        var all = store.ReadCatalog();
+        for (var i = 0; i < Ids.Length; i++)
+        {
+            var windows = all.Where(m => m.MetricId.Value == Ids[i]).Select(m => m.WindowDuration).ToArray();
+            if (i < 5)
+                CollectionAssert.AreEquivalent(new TimeSpan?[] { null, TimeSpan.FromDays(30) }, windows, Ids[i]);
+            else
+                Assert.AreEqual(TimeSpan.FromDays(14), windows.Single(), Ids[i]);
+        }
     }
 
     [TestMethod]

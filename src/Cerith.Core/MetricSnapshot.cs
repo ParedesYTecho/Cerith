@@ -21,6 +21,12 @@ public enum MetricConfidence
     Estimated
 }
 
+/// <summary>One continuous observation scope. Never constructed from a hardware, account or credential identifier.</summary>
+public sealed class MetricScope
+{
+    internal string Epoch { get; } = Guid.NewGuid().ToString("N");
+}
+
 public sealed class MetricSnapshot
 {
     private const int MaxErrorCodeLength = 64;
@@ -38,6 +44,13 @@ public sealed class MetricSnapshot
     public string? Source { get; }
 
     public string? ErrorCode { get; }
+
+    // Captured at publication, before the recorder queue. Neither travels on the wire.
+    [System.Text.Json.Serialization.JsonIgnore]
+    public MetricScope? Scope { internal get; init; }
+
+    [System.Text.Json.Serialization.JsonIgnore]
+    public TimeSpan? WindowDuration { internal get; init; }
 
     public MetricSnapshot(
         MetricId metricId,

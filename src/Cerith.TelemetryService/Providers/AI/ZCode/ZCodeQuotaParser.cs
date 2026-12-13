@@ -11,6 +11,7 @@ namespace Cerith.TelemetryService;
 
 internal readonly record struct ZCodeQuotaPoint(MetricState State, MetricValue? Value, string? ErrorCode)
 {
+    internal long? BucketNumber { get; init; }
     public static ZCodeQuotaPoint Fresh(MetricValue value) => new(MetricState.Fresh, value, null);
     public static ZCodeQuotaPoint Unavailable(string? code = null) => new(MetricState.Unavailable, null, code);
     public static ZCodeQuotaPoint Error(string code) => new(MetricState.Error, null, code);
@@ -98,7 +99,8 @@ internal static class ZCodeQuotaParser
 
         points[remainingIndex] = ReadRemaining(selected);
         points[resetIndex] = ReadReset(selected);
-        points[metadataIndex] = ReadMetadata(selected, label, expectedType, expectedUnit);
+        var metadata = ReadMetadata(selected, label, expectedType, expectedUnit, out var numberInSource);
+        points[metadataIndex] = metadata with { BucketNumber = numberInSource };
     }
 
     private static ZCodeQuotaPoint ReadRemaining(JsonElement limit)
@@ -122,8 +124,19 @@ internal static class ZCodeQuotaParser
         return ZCodeQuotaPoint.Fresh(MetricValue.From(dateTime));
     }
 
-    private static ZCodeQuotaPoint ReadMetadata(JsonElement limit, string label, string type, int unit)
+    private static ZCodeQuotaPoint ReadMetadata(JsonElement limit, string label, string type, int unit,
+        out long? sourceNumber)
     {
+        // A bad model list must not erase a valid boundary for the separately measured percentage.
+        sourceNumber = null;
+        if (limit.TryGetProperty("number", out var sourceNumberElement))
+        {
+            if (sourceNumberElement.ValueKind != JsonValueKind.Number ||
+                !sourceNumberElement.TryGetInt64(out var parsedSourceNumber) || parsedSourceNumber < 0)
+                return ZCodeQuotaPoint.Error("invalid_bucket_number");
+            sourceNumber = parsedSourceNumber;
+        }
+
         var details = new List<ModelDetail>();
         if (limit.TryGetProperty("usageDetails", out var usageDetails) && usageDetails.ValueKind == JsonValueKind.Array)
         {
@@ -138,14 +151,6 @@ internal static class ZCodeQuotaParser
             }
         }
         var distinct = details.Distinct().ToArray();
-        long? sourceNumber = null;
-        if (limit.TryGetProperty("number", out var sourceNumberElement))
-        {
-            if (sourceNumberElement.ValueKind != JsonValueKind.Number ||
-                !sourceNumberElement.TryGetInt64(out var parsedSourceNumber) || parsedSourceNumber < 0)
-                return ZCodeQuotaPoint.Error("invalid_bucket_number");
-            sourceNumber = parsedSourceNumber;
-        }
         var value = JsonSerializer.Serialize(new BucketMetadata(label, type, unit, sourceNumber, distinct));
         return value.Length <= 8192
             ? ZCodeQuotaPoint.Fresh(MetricValue.From(value))

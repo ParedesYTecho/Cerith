@@ -13,6 +13,7 @@ using System.Text.Json;
 using System.Threading;
 using System.Threading.Tasks;
 using Cerith.Core;
+using Cerith.Core.History;
 using Cerith.Telemetry.Tests.Providers.AI.Antigravity;
 using Cerith.TelemetryService;
 using Cerith.TelemetryService.Providers.AI.Antigravity;
@@ -152,6 +153,61 @@ public sealed class CodexQuotaProviderTests
         var malformedWindow = Parse("{\"rate_limit\":{\"primary_window\":false}}");
         Assert.IsTrue(new[] { 0, 2, 4 }.All(index => malformedWindow.Points[index].ErrorCode == "schema_invalid"));
         Assert.IsTrue(new[] { 1, 3, 5 }.All(index => malformedWindow.Points[index].State == MetricState.Unavailable));
+    }
+
+    [TestMethod]
+    public async Task HistoryCapturesOwnerAndDurationBeforeTheQueueAndIgnoresTokenRotation()
+    {
+        using var harness = new Harness();
+        var path = Path.Combine(harness.Home, "history.db");
+        var firstOwner = harness.AuthReader.Read().Identity!.StableId;
+        using (var recorder = new HistoryRecorder(harness.Bus, HistoryStore.OpenWriter(path, harness.Registry),
+            HistoryRetention.Default, TimeSpan.FromMinutes(10), 64))
+        {
+            async Task Publish(string json)
+            {
+                harness.Handler.EnqueueJson(json);
+                await harness.Provider.PollOnceAsync();
+                await harness.Provider.PublishCurrentAsync();
+                harness.Time.Advance(CodexQuotaProvider.PollInterval);
+            }
+
+            await Publish(harness.Fixture);
+            harness.WriteAuth("synthetic-access-B", "synthetic-account-primary", "synthetic-subject-A", "synthetic-user-A");
+            await Publish(harness.Fixture);
+            await Publish(harness.Fixture.Replace("18000", "86400", StringComparison.Ordinal));
+            await Publish(harness.Fixture.Replace("18000", "null", StringComparison.Ordinal));
+            harness.WriteAuth("synthetic-access-C", "synthetic-account-secondary", "synthetic-subject-B", "synthetic-user-B");
+            await Publish(harness.Fixture.Replace("account-primary", "account-secondary", StringComparison.Ordinal)
+                .Replace("user-A", "user-B", StringComparison.Ordinal));
+
+            // Flush only after switching. Looking up the current owner or duration here would splice the series.
+            recorder.Flush();
+            Assert.AreEqual(0L, recorder.Rejected);
+            Assert.AreEqual(0L, recorder.Dropped);
+        }
+
+        using var store = HistoryStore.OpenReader(path);
+        var all = store.ReadCatalog();
+        for (var i = 0; i < Ids.Length; i++)
+        {
+            var id = new MetricId(Ids[i]);
+            var catalog = all.Where(m => m.MetricId == id).ToArray();
+            var primary = i % 2 == 0;
+            Assert.AreEqual(primary ? 4 : 2, catalog.Length, Ids[i]);
+            var five = TimeSpan.FromHours(5);
+            if (primary)
+            {
+                Assert.AreEqual(1, catalog.Count(m => m.WindowDuration is null));
+                Assert.AreEqual(1, catalog.Count(m => m.WindowDuration == TimeSpan.FromDays(1)));
+            }
+            var usual = catalog.Where(m => m.WindowDuration == (primary ? five : TimeSpan.FromDays(7)));
+            var counts = usual.Select(m => store.ReadRaw(id, InitialUtc, InitialUtc.AddHours(1), seriesId: m.SeriesId).Count);
+            CollectionAssert.AreEquivalent(new[] { 1, primary ? 2 : 4 }, counts.ToArray(), Ids[i]);
+        }
+        var disk = Encoding.UTF8.GetString(File.ReadAllBytes(path));
+        foreach (var marker in new[] { firstOwner, "synthetic-access", "synthetic-account", "synthetic-subject", "synthetic-user" })
+            Assert.IsFalse(disk.Contains(marker, StringComparison.Ordinal));
     }
 
     [TestMethod]

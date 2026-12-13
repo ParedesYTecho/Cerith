@@ -24,6 +24,7 @@ internal sealed class ArkAgentPlanProvider : IDisposable
         ];
 
     private readonly MetricBus _bus;
+    private readonly QuotaScope _history = new();
     private readonly MetricDescriptor[] _descriptors;
     private readonly Func<CancellationToken, Task<ArkCliResult>> _acquire;
     private readonly TimeProvider _timeProvider;
@@ -84,6 +85,7 @@ internal sealed class ArkAgentPlanProvider : IDisposable
             stop.Token.ThrowIfCancellationRequested();
             var observedAt = _timeProvider.GetUtcNow();
             ArkAgentPlanPoint[] points;
+            MetricScope? scope = null;
             if (acquisition.Payload is not null)
             {
                 var reading = ArkAgentPlanParser.Parse(acquisition.Payload);
@@ -99,6 +101,9 @@ internal sealed class ArkAgentPlanProvider : IDisposable
                              !StringComparer.Ordinal.Equals(reading.Tier, currentReading.Tier))
                         reading = ArkAgentPlanReading.Failure("identity_changed");
                 }
+                if (reading.Identity is { } owner)
+                    scope = _history.ForVerifiedOwner(owner.AuthMethod, owner.IsRoot.ToString(), owner.UserId,
+                        owner.AccountId, owner.Region, owner.ProjectName, owner.Profile);
                 points = reading.Points;
                 if (reading.Identity is not null && reading.IsSubscribed && !reading.HasDailyPeriod)
                 {
@@ -136,7 +141,7 @@ internal sealed class ArkAgentPlanProvider : IDisposable
             InvalidateElapsedPeriods(points, observedAt);
 
             for (var index = 0; index < _descriptors.Length; index++)
-                await PublishPointAsync(index, points, observedAt, stop.Token).ConfigureAwait(false);
+                await PublishPointAsync(index, points, observedAt, scope, stop.Token).ConfigureAwait(false);
         }
         finally
         {
@@ -184,7 +189,7 @@ internal sealed class ArkAgentPlanProvider : IDisposable
         }
     }
 
-    private async Task PublishPointAsync(int index, ArkAgentPlanPoint[] points, DateTimeOffset observedAt,
+    private async Task PublishPointAsync(int index, ArkAgentPlanPoint[] points, DateTimeOffset observedAt, MetricScope? scope,
         CancellationToken cancellationToken)
     {
         while (true)
@@ -201,7 +206,7 @@ internal sealed class ArkAgentPlanProvider : IDisposable
                     : (DateTimeOffset?)null;
             var confidence = point.Value.HasValue ? MetricConfidence.Measured : MetricConfidence.Unknown;
             var snapshot = new MetricSnapshot(_descriptors[index].Id, point.Value, observedAt,
-                point.State, confidence, ArkAgentPlanCli.Source, point.ErrorCode);
+                point.State, confidence, ArkAgentPlanCli.Source, point.ErrorCode) { Scope = scope };
             if (resetAt is not DateTimeOffset deadline || deadline <= now)
             {
                 await _bus.PublishAsync(snapshot, cancellationToken).ConfigureAwait(false);
