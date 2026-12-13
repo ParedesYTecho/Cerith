@@ -23,7 +23,7 @@ internal static class Program
     {
         // The pre-scope UI launches with no arguments and cannot stop a scoped service.
         if (args.Length == 0 && SingleInstance.LegacyAppRunning ||
-            args is [var argument] && argument.StartsWith("--ipc-version=", StringComparison.Ordinal) &&
+            args is [var argument, ..] && argument.StartsWith("--ipc-version=", StringComparison.Ordinal) &&
             argument != MetricIpcProtocol.LaunchArgument)
         {
             Console.Error.WriteLine("TelemetryService failed: incompatible_ipc");
@@ -63,7 +63,9 @@ internal static class Program
         var sources = CreateSources(registry, bus, processId, stop);
         var local = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
         Console.CancelKeyPress += (_, args) => { args.Cancel = true; stop.Cancel(); };
-        await RunSourcesAsync(sources, local, registry, bus, stop);
+        var policy = SourcePermissions.Load(local);
+        using var marker = SingleInstance.MarkPolicy(policy);
+        await RunSourcesAsync(sources, policy, registry, bus, stop);
     }
 
     // Nothing here probes an installation or touches a user's data. Even a provider's
@@ -138,10 +140,12 @@ internal static class Program
             },
         });
 
-    internal static async Task RunSourcesAsync(ServiceSources sources, string localAppData,
+    internal static async Task RunSourcesAsync(ServiceSources sources, SourcePermissions policy,
         MetricRegistry registry, MetricBus bus, CancellationTokenSource stop)
     {
-        var enabled = SourcePermissions.Load(localAppData, sources.Ai);
+        if (policy.State == SourcePolicyState.Invalid)
+            Console.Error.WriteLine("Invalid or unreadable Cerith sources.json; all sources disabled.");
+        var enabled = policy.Enabled;
         using var history = enabled.Contains("history") ? OpenHistory(bus, sources.History) : null;
         using var provider = enabled.Contains("hardware") ? sources.Hardware() : null;
         using var gamingProvider = enabled.Contains("gaming") ? sources.Gaming() : null;
@@ -210,10 +214,10 @@ internal static class Program
         catch (OperationCanceledException) when (serviceStop.IsCancellationRequested) { }
     }
 
-    private static bool TryParseTarget(string[] args, out int? processId)
+    internal static bool TryParseTarget(string[] args, out int? processId)
     {
         processId = null;
-        if (args.Length == 0 || args is [var version] && version == MetricIpcProtocol.LaunchArgument) return true;
+        if (args.Length == 0 || args is [var version, MetricIpcProtocol.ConsentArgument] && version == MetricIpcProtocol.LaunchArgument) return true;
         if (args.Length != 2 || !StringComparer.Ordinal.Equals(args[0], "--pid") ||
             !int.TryParse(args[1], NumberStyles.None, CultureInfo.InvariantCulture, out var value) || value <= 0)
             return false;

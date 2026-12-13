@@ -33,6 +33,7 @@ public sealed partial class MainWindow : Window
     private CompositionLoad _baseline = new(CompositionLoadState.Missing, null, null);
     private bool _busy;
     private CompositionDialog? _dialog;
+    private SourcePermissions? _editingSources;
     private bool _closing;
     private TrayIcon? _tray;
     private HistoryWindow? _history;
@@ -54,7 +55,7 @@ public sealed partial class MainWindow : Window
     {
         _startupDisplay = startupDisplay;
         InitializeComponent();
-        if (!PresentMonInstallation.IsInstalled()) PresentMonHint.Visibility = Visibility.Visible;
+        Selector.Completed += FinishSources;
         OverviewViewport.SizeChanged += (_, _) => ScheduleOverviewPage();
         OverviewNavigation.SizeChanged += (_, _) => ScheduleOverviewPage();
         Title = "Cerith";
@@ -248,7 +249,9 @@ public sealed partial class MainWindow : Window
         _page++;
         ScheduleOverviewPage();
     }
-    private void OnToggleDetails(object sender, RoutedEventArgs args)
+    private void OnToggleDetails(object sender, RoutedEventArgs args) => ToggleDetails();
+
+    private void ToggleDetails()
     {
         if (_closing) return;
         _details = !_details;
@@ -265,7 +268,7 @@ public sealed partial class MainWindow : Window
 
     private void ToggleCompact()
     {
-        if (_closing) return;
+        if (_closing || Selector.Visibility == Visibility.Visible || (!_compact && !CompactButton.IsEnabled)) return;
         if (!_compact)
         {
             var position = AppWindow.Position;
@@ -350,7 +353,9 @@ public sealed partial class MainWindow : Window
             AppWindow.Resize(new SizeInt32(
                 Math.Min((int)Math.Ceiling(420d * _scale), _startupDisplay?.WorkArea.Width ?? int.MaxValue),
                 Math.Min((int)Math.Ceiling(464d * _scale), _startupDisplay?.WorkArea.Height ?? int.MaxValue)));
-        if (saved?.Compact == true) ToggleCompact();
+        var policy = ReadSources();
+        ShowSelection(policy);
+        if (saved?.Compact == true && CompactButton.IsEnabled && SourceNotice.Visibility != Visibility.Visible) ToggleCompact();
         StartSupervision();
         _operation = InitializeAsync();
     }
@@ -380,9 +385,16 @@ public sealed partial class MainWindow : Window
         catch (Exception error) { Debug.WriteLine(error); }
     }
 
+    private void SetBusy(bool busy)
+    {
+        _busy = busy;
+        SourcesButton.IsEnabled = !_closing && !busy;
+        ConfigureButton.IsEnabled = SourcesButton.IsEnabled && _baseline.State is (CompositionLoadState.Missing or CompositionLoadState.Valid);
+    }
+
     private async Task InitializeAsync()
     {
-        _busy = true;
+        SetBusy(true);
         try
         {
             var load = await _store.LoadAsync(_lifetime.Token);
@@ -415,13 +427,105 @@ public sealed partial class MainWindow : Window
                 StartSubscriptions();
             }
         }
-        finally { _busy = false; ConfigureButton.IsEnabled = !_closing && _baseline.State is (CompositionLoadState.Missing or CompositionLoadState.Valid); }
+        finally { SetBusy(false); }
     }
 
     private void Warn(string warning)
     {
         StorageWarning.Text = warning;
         StorageWarning.Visibility = Visibility.Visible;
+    }
+
+    private static SourcePermissions ReadSources() =>
+        SourcePermissions.Load(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData));
+
+    private static bool IsConfirmed(SourcePermissions policy)
+    {
+        try { return SingleInstance.HasLoadedPolicy(policy); }
+        catch (Exception) { return false; }
+    }
+
+    private void ShowSelection(SourcePermissions policy)
+    {
+        bool empty = !policy.Enabled.Any(id => id != "history");
+        SourceIntro.Visibility = empty ? Visibility.Visible : Visibility.Collapsed;
+        DetailsButton.IsEnabled = CompactButton.IsEnabled = !empty;
+        if (empty && _details) ToggleDetails();
+        OverviewView.Visibility = empty || _details ? Visibility.Collapsed : Visibility.Visible;
+        if (!empty) ScheduleOverviewPage();
+        PresentMonHint.Visibility = Visibility.Collapsed;
+        if (policy.Enabled.Contains("gaming"))
+        {
+            try { if (!PresentMonInstallation.IsInstalled()) PresentMonHint.Visibility = Visibility.Visible; }
+            catch (Exception error) when (error is IOException or UnauthorizedAccessException or System.Security.SecurityException)
+            { Debug.WriteLine("PresentMon installation status unavailable."); }
+        }
+        if (policy.State == SourcePolicyState.Invalid)
+            ShowSourceNotice("Cannot read sources.json. Previous collection may continue. Open Sources for details.");
+        else if (SingleInstance.ServiceClaimed && !IsConfirmed(policy))
+            ShowSourceNotice("The service has not confirmed these choices. Stop any older version or other session.");
+        else ShowSourceNotice(null);
+    }
+
+    private void ShowSourceNotice(string? message)
+    {
+        SourceNotice.Text = message ?? "";
+        SourceNotice.Visibility = message is null ? Visibility.Collapsed : Visibility.Visible;
+    }
+
+    private void OnSources(object sender, RoutedEventArgs args)
+    {
+        if (_closing || _busy) return;
+        _editingSources = ReadSources();
+        NormalShell.Visibility = NormalActions.Visibility = Visibility.Collapsed;
+        Selector.Visibility = Visibility.Visible;
+        Selector.Open(_editingSources, IsConfirmed(_editingSources));
+    }
+
+    private void FinishSources(string[]? ids)
+    {
+        if (_closing || _editingSources is not { } baseline) return;
+        _editingSources = null;
+        Selector.Visibility = Visibility.Collapsed;
+        NormalShell.Visibility = NormalActions.Visibility = Visibility.Visible;
+        SourcesButton.Focus(FocusState.Programmatic);
+        if (ids is null)
+        {
+            ShowSelection(ReadSources());
+            return;
+        }
+        _operation = SaveSourcesAsync(baseline, ids);
+    }
+
+    private async Task SaveSourcesAsync(SourcePermissions baseline, string[] ids)
+    {
+        SetBusy(true);
+        bool saved = false;
+        try
+        {
+            var policy = await Task.Run(() => baseline.Save(ids));
+            saved = true;
+            // Do not rely on quitting the widget: sign-in startup may keep its service running.
+            // Never signal a different session or incompatible pair.
+            if (!IsConfirmed(policy)) SingleInstance.Signal(SingleInstance.ServiceName);
+            if (_closing) return;
+            ShowSelection(policy);
+            ShowSourceNotice("Saved. Waiting for the service; previous collection may continue.");
+            for (var attempt = 0; attempt < 40 && !IsConfirmed(policy); attempt++)
+                await Task.Delay(250, _lifetime.Token);
+            if (!_closing)
+                ShowSourceNotice(IsConfirmed(policy)
+                    ? "This session loaded your choices. Readings depend on availability."
+                    : "Saved but unconfirmed. Previous collection may continue. Stop older pairs and restart Cerith.");
+        }
+        catch (OperationCanceledException) when (_closing) { }
+        catch (Exception)
+        {
+            if (!_closing) ShowSourceNotice(saved
+                ? "Saved but unconfirmed. Previous collection may continue. Restart both processes."
+                : "Could not save. Previous choices may still apply. Reopen Sources to check the file.");
+        }
+        finally { SetBusy(false); }
     }
 
     private void OnConfigure(object sender, RoutedEventArgs args)
@@ -432,8 +536,7 @@ public sealed partial class MainWindow : Window
 
     private async Task ConfigureAsync()
     {
-        _busy = true;
-        ConfigureButton.IsEnabled = false;
+        SetBusy(true);
         try
         {
             var dialog = new CompositionDialog(_active) { XamlRoot = Root.XamlRoot };
@@ -469,7 +572,7 @@ public sealed partial class MainWindow : Window
             Debug.WriteLine(error);
             if (!_closing) Warn("Configuration could not be opened or validated.");
         }
-        finally { _busy = false; ConfigureButton.IsEnabled = !_closing && _baseline.State is (CompositionLoadState.Missing or CompositionLoadState.Valid); }
+        finally { SetBusy(false); }
     }
 
     private void OnXamlRootChanged(XamlRoot sender, XamlRootChangedEventArgs args)

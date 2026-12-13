@@ -2,6 +2,7 @@
 
 using System;
 using System.Diagnostics;
+using System.Linq;
 using System.Runtime.Versioning;
 using System.Security.Cryptography;
 using System.Security.Principal;
@@ -21,6 +22,15 @@ internal sealed class InstanceNames(string sid, int session, int version)
     internal string App => $@"Local\Cerith.App.{Endpoint}";
     internal string Service => $@"Local\Cerith.TelemetryService.{Endpoint}";
     internal string Pipe => $"Cerith.Metrics.{Endpoint}";
+
+    // Match the exact set accepted at service start, not successful acquisition or
+    // individual readings. No provider names or user-supplied text in object names.
+    internal string Policy(SourcePermissions permissions)
+    {
+        var ids = string.Join(",", permissions.Enabled.Order(StringComparer.Ordinal));
+        var digest = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(ids)));
+        return $@"Local\Cerith.Sources.{Endpoint}.{digest}";
+    }
 
     [SupportedOSPlatform("windows")]
     internal static InstanceNames Current { get; } = FromProcess();
@@ -52,6 +62,12 @@ public sealed class SingleInstance : IDisposable
 
     public static bool ServiceClaimed => IsRunning(InstanceNames.Current.Owner, Account) || LegacyRunning(LegacyService);
     public static bool LegacyAppRunning => LegacyRunning(@"Local\Cerith.App");
+
+    public static IDisposable MarkPolicy(SourcePermissions permissions) =>
+        new Mutex(false, InstanceNames.Current.Policy(permissions), Local);
+
+    public static bool HasLoadedPolicy(SourcePermissions permissions) =>
+        IsRunning(ServiceName) && IsRunning(InstanceNames.Current.Policy(permissions));
 
     public static IDisposable? TryClaimService() => TryClaimService(InstanceNames.Current, LegacyService);
 

@@ -33,9 +33,9 @@ public sealed class SourcePermissionTests
     public void Cleanup() => Directory.Delete(_local, recursive: true);
 
     [TestMethod]
-    public async Task MissingSettingsDoNotOpenHistoryOrClientsEvenWithAnExplicitPid()
+    public async Task MissingSettingsDoNotStartAnySourceEvenWithAnExplicitPid()
     {
-        CollectionAssert.AreEqual(new[] { "hardware" }, await Start());
+        CollectionAssert.AreEqual(Array.Empty<string>(), await Start());
         Assert.IsFalse(Directory.Exists(Path.Combine(_local, "Cerith")));
     }
 
@@ -102,6 +102,68 @@ public sealed class SourcePermissionTests
         CollectionAssert.AreEqual(Array.Empty<string>(), await Start());
     }
 
+    [TestMethod]
+    public void WidgetAndServiceRequireTheConsentAwareStartupProtocol()
+    {
+        Assert.IsFalse(Program.TryParseTarget(["--ipc-version=1"], out _));
+        Assert.IsFalse(Program.TryParseTarget(["--ipc-version=1", "--explicit-sources"], out _));
+        Assert.IsFalse(Program.TryParseTarget([MetricIpcProtocol.LaunchArgument], out _));
+        Assert.IsTrue(Program.TryParseTarget([MetricIpcProtocol.LaunchArgument, MetricIpcProtocol.ConsentArgument], out _));
+        Assert.IsTrue(Program.TryParseTarget(["--pid", "123"], out var target));
+        Assert.AreEqual(123, target);
+    }
+
+    [TestMethod]
+    public async Task SelectorAndServiceAgreeOnEveryGrantAndOnTurningEverythingOff()
+    {
+        var current = SourcePermissions.Load(_local);
+        Assert.AreEqual(SourcePolicyState.Missing, current.State);
+        CollectionAssert.AreEquivalent(Ai.Concat(["hardware", "gaming", "history"]).ToArray(),
+            SourcePermissions.Supported.ToArray());
+        foreach (var grant in SourcePermissions.Supported)
+        {
+            current = current.Save([grant]);
+            CollectionAssert.AreEqual(new[] { grant }, await Start());
+        }
+        current.Save([]);
+        CollectionAssert.AreEqual(Array.Empty<string>(), await Start());
+        Assert.AreEqual(SourcePolicyState.Valid, SourcePermissions.Load(_local).State);
+    }
+
+    [TestMethod]
+    public async Task ASecondEditorCannotRestoreRevokedAccessOrOverwriteUnexpectedContent()
+    {
+        var first = SourcePermissions.Load(_local);
+        var second = SourcePermissions.Load(_local);
+        var granted = first.Save(["codex", "history"]);
+        Assert.ThrowsExactly<IOException>(() => second.Save(["hardware"]));
+        var stale = SourcePermissions.Load(_local);
+        var denied = granted.Save([]);
+        Assert.ThrowsExactly<IOException>(() => stale.Save(["codex"]));
+        CollectionAssert.AreEqual(Array.Empty<string>(), await Start());
+
+        const string future = """{"version":2,"enabled":["hardware"]}""";
+        File.WriteAllText(SettingsPath, future);
+        Assert.ThrowsExactly<IOException>(() => denied.Save(["hardware"]));
+        var invalid = SourcePermissions.Load(_local);
+        Assert.AreEqual(SourcePolicyState.Invalid, invalid.State);
+        Assert.ThrowsExactly<InvalidOperationException>(() => invalid.Save([]));
+        Assert.AreEqual(future, File.ReadAllText(SettingsPath));
+        CollectionAssert.AreEqual(Array.Empty<string>(), await Start());
+    }
+
+    [TestMethod]
+    public async Task AFailedSaveCannotPublishAPartialGrant()
+    {
+        var current = SourcePermissions.Load(_local).Save(["hardware"]);
+        Assert.ThrowsExactly<InvalidDataException>(() => current.Save(["history", "History"]));
+        Assert.ThrowsExactly<InvalidDataException>(() => current.Save(["gaming", "gaming"]));
+        using (File.Open(SettingsPath + ".lock", FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.None))
+            Assert.ThrowsExactly<IOException>(() => current.Save(["history"]));
+        CollectionAssert.AreEqual(new[] { "hardware" }, await Start());
+        Assert.AreEqual(SourcePolicyState.Invalid, SourcePermissions.Load("").State);
+    }
+
     private async Task<string[]> Start()
     {
         using var stop = new CancellationTokenSource();
@@ -127,7 +189,7 @@ public sealed class SourcePermissionTests
                 return pending;
             }), StringComparer.Ordinal)
         };
-        var running = Program.RunSourcesAsync(sources, _local, registry, bus, stop);
+        var running = Program.RunSourcesAsync(sources, SourcePermissions.Load(_local), registry, bus, stop);
         await stop.CancelAsync();
         await running.WaitAsync(TimeSpan.FromSeconds(5));
         Assert.IsTrue(serverStarted, "A denied source must not prevent IPC startup.");

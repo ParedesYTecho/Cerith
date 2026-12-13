@@ -104,7 +104,7 @@ public sealed class NamedPipeMetricTests
             PipeOptions.Asynchronous | PipeOptions.CurrentUserOnly))
         {
             await invalid.ConnectAsync(stop.Token);
-            using var frame = Frame("{\"Version\":2,\"Kind\":\"subscribe\",\"MetricId\":\"x\"}");
+            using var frame = Frame("{\"Version\":1,\"Kind\":\"subscribe\",\"MetricId\":\"x\"}");
             await invalid.WriteAsync(frame.ToArray(), stop.Token);
         }
         await using var readerA = a.ReadSnapshotsAsync(stop.Token).GetAsyncEnumerator();
@@ -532,10 +532,10 @@ public sealed class NamedPipeMetricTests
         await Assert.ThrowsExactlyAsync<InvalidDataException>(() =>
             MetricIpcProtocol.WriteSnapshotAsync(new MemoryStream(), snapshot, mismatched));
         await Assert.ThrowsExactlyAsync<InvalidDataException>(() =>
-            MetricIpcProtocol.ReadAcceptedAsync(Frame("{\"Version\":1,\"Kind\":\"accepted\",\"Descriptor\":{}}")));
-        Assert.IsNull(await MetricIpcProtocol.ReadAcceptedAsync(Frame("{\"Version\":1,\"Kind\":\"accepted\"}")));
+            MetricIpcProtocol.ReadAcceptedAsync(Frame("{\"Version\":2,\"Kind\":\"accepted\",\"Descriptor\":{}}")));
+        Assert.IsNull(await MetricIpcProtocol.ReadAcceptedAsync(Frame("{\"Version\":2,\"Kind\":\"accepted\"}")));
         await Assert.ThrowsExactlyAsync<InvalidDataException>(() => MetricIpcProtocol.ReadSnapshotFrameAsync(Frame(
-            "{\"Version\":1,\"Kind\":\"snapshot\",\"MetricId\":\"metric.described\",\"ValueKind\":2,\"Value\":\"12\",\"ObservedAt\":\"2026-10-07T00:00:00+00:00\",\"State\":0,\"Confidence\":1,\"Descriptor\":{\"Id\":{\"Value\":\"metric.other\"},\"DisplayName\":\"Other\",\"SemanticType\":\"count\",\"Unit\":\"tokens\",\"ValueKind\":2}}")));
+            "{\"Version\":2,\"Kind\":\"snapshot\",\"MetricId\":\"metric.described\",\"ValueKind\":2,\"Value\":\"12\",\"ObservedAt\":\"2026-10-07T00:00:00+00:00\",\"State\":0,\"Confidence\":1,\"Descriptor\":{\"Id\":{\"Value\":\"metric.other\"},\"DisplayName\":\"Other\",\"SemanticType\":\"count\",\"Unit\":\"tokens\",\"ValueKind\":2}}")));
     }
 
     [TestMethod]
@@ -633,8 +633,8 @@ public sealed class NamedPipeMetricTests
         await Assert.ThrowsExactlyAsync<InvalidDataException>(() => MetricIpcProtocol.ReadAcceptedAsync(FrameLength(8)));
         await Assert.ThrowsExactlyAsync<InvalidDataException>(() => MetricIpcProtocol.ReadAcceptedAsync(new MemoryStream([0x00, 0x01])));
         await Assert.ThrowsExactlyAsync<InvalidDataException>(() => MetricIpcProtocol.ReadAcceptedAsync(Frame("garbage")));
-        await Assert.ThrowsExactlyAsync<InvalidDataException>(() => MetricIpcProtocol.ReadAcceptedAsync(Frame("{\"Version\":2,\"Kind\":\"accepted\"}")));
-        await Assert.ThrowsExactlyAsync<InvalidDataException>(() => MetricIpcProtocol.ReadAcceptedAsync(Frame("{\"Version\":1,\"Kind\":\"snapshot\"}")));
+        await Assert.ThrowsExactlyAsync<InvalidDataException>(() => MetricIpcProtocol.ReadAcceptedAsync(Frame("{\"Version\":1,\"Kind\":\"accepted\"}")));
+        await Assert.ThrowsExactlyAsync<InvalidDataException>(() => MetricIpcProtocol.ReadAcceptedAsync(Frame("{\"Version\":2,\"Kind\":\"snapshot\"}")));
     }
 
     [TestMethod]
@@ -686,7 +686,7 @@ public sealed class NamedPipeMetricTests
             PipeOptions.Asynchronous | PipeOptions.CurrentUserOnly))
         {
             await invalid.ConnectAsync(stop.Token);
-            using var frame = Frame("{\"Version\":2,\"Kind\":\"subscribe\",\"MetricId\":\"x\"}");
+            using var frame = Frame("{\"Version\":1,\"Kind\":\"subscribe\",\"MetricId\":\"x\"}");
             await invalid.WriteAsync(frame.ToArray(), stop.Token);
         }
         await using (var valid = new NamedPipeMetricClient(name))
