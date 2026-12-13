@@ -4,7 +4,10 @@ param([string]$Output = (Join-Path $PSScriptRoot "../../artifacts/publish-test-$
 $ErrorActionPreference = 'Stop'
 $root = Join-Path $PSScriptRoot '../..'
 $publish = Join-Path $root 'publish.ps1'
-$fixture = New-Item -ItemType Directory -Path $Output
+. (Join-Path $PSScriptRoot '../candidate-path.ps1')
+$target = Get-CandidateDirectory $Output -New -AllowMissingParents
+if ($target.Attributes -ne -1) { throw 'Expected a new test directory.' }
+$fixture = New-Item -ItemType Directory -Path $target.FullName
 $package = Join-Path $fixture.FullName 'publish'
 $licences = @('LICENSE', 'LICENSE-EXCEPTION.md', 'THIRD-PARTY-NOTICES.md')
 $notices = @('SHA256SUMS', 'HidSharp-2.6.4.txt', 'MPL-2.0.txt', 'PawnIO.Modules-0.2.2.txt')

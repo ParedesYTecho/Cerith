@@ -3,8 +3,9 @@
 param([string]$Output = (Join-Path $PSScriptRoot "../../artifacts/candidate-test-$([guid]::NewGuid().ToString('N'))"))
 $ErrorActionPreference = 'Stop'
 $pack = Join-Path $PSScriptRoot '../pack-candidate.ps1'
-& (Join-Path $PSScriptRoot 'test_publish.ps1') -Output $Output
-$fixture = (Get-Item -LiteralPath $Output).FullName
+$testPublish = Join-Path $PSScriptRoot 'test_publish.ps1'
+& $testPublish -Output $Output
+$fixture = [IO.Path]::GetFullPath($Output, $PWD.ProviderPath)
 $candidate = Join-Path $fixture 'candidate'
 $second = Join-Path $fixture 'second'
 $old = Join-Path $fixture 'previous-slot'
@@ -42,17 +43,27 @@ Assert-Copy $old
 
 # Fail before resolving a share or traversing a junction, including an output grandparent.
 $localOnly = 'Expected a local directory without links.'
+$alias = Join-Path $fixture 'alias'
+$null = New-Item -ItemType Junction -Path $alias -Target $old
 & {
     function Get-Item { throw 'Unexpected path lookup.' }
     function Test-Path { throw 'Unexpected path lookup.' }
+    $nested = Join-Path $fixture 'unused\parent\qa'
+    function New-Item([string]$ItemType, [string]$Path) {
+        if ($Path -ceq $nested) { throw 'Safe path reached creation.' }
+        throw 'Unexpected path creation.'
+    }
     $unc = '\\host.invalid\share\publish'
+    Assert-Rejected { & $testPublish -Output $nested } 'Safe path reached creation.'
+    Assert-Rejected { & $testPublish -Output $unc } $localOnly
+    Assert-Rejected { & $testPublish -Output "$alias\notices\missing\qa" } $localOnly
+    Assert-Rejected { & $testPublish -Output $alias } 'Expected a new test directory.'
     Assert-Rejected { & $pack -Source $unc } $localOnly
     Assert-Rejected { & $pack -Source $old -Output $unc } $localOnly
     function Get-PSDrive { [pscustomobject]@{ Root = $unc } }
+    Assert-Rejected { & $testPublish -Output $nested } $localOnly
     Assert-Rejected { & $pack -Source $old } $localOnly
 }
-$alias = Join-Path $fixture 'alias'
-$null = New-Item -ItemType Junction -Path $alias -Target $old
 Assert-Rejected { & $pack -Source "$alias\notices" } $localOnly
 Assert-Rejected { & $pack -Source $old -Output "$alias\notices\candidate" } $localOnly
 

@@ -8,29 +8,10 @@ $ErrorActionPreference = 'Stop'
 $root = Join-Path $PSScriptRoot '..'
 $revision = git -C $root rev-parse --verify HEAD
 if ($LASTEXITCODE -or $revision -cnotmatch '^[a-f0-9]{40}$') { throw 'Expected a Git checkout.' }
-$reparse = [IO.FileAttributes]::ReparsePoint
-function Get-LocalDirectory([string]$Path, [switch]$New) {
-    $failure = 'Expected a local directory without links.'
-    if ($Path -match '^[\\/]{2}') { throw $failure }
-    $full = [IO.Path]::GetFullPath($Path, $PWD.ProviderPath)
-    $drive = [IO.Path]::GetPathRoot($full)
-    if ($drive -notmatch '^[a-z]:\\$' -or $full.Substring(2).Contains(':') -or
-        [IO.DriveInfo]::new($drive).DriveType -notin 'Fixed', 'Removable' -or
-        (Get-PSDrive -Name $drive[0]).Root -ne $drive) { throw $failure }
-
-    # Walk from the volume down; looking up a child first can already traverse a junction.
-    $entry = [IO.DirectoryInfo]::new($full)
-    $cursor = if ($New) { $entry.Parent } else { $entry }
-    $parents = [Collections.Generic.Stack[IO.DirectoryInfo]]::new()
-    while ($cursor) { $parents.Push($cursor); $cursor = $cursor.Parent }
-    foreach ($part in $parents) {
-        if (-not $part.Exists -or $part.Attributes -band $reparse) { throw $failure }
-    }
-    return $entry
-}
-$directory = Get-LocalDirectory $Source
+. (Join-Path $PSScriptRoot 'candidate-path.ps1')
+$directory = Get-CandidateDirectory $Source
 if ($PSBoundParameters.ContainsKey('Output')) {
-    $target = Get-LocalDirectory $Output -New
+    $target = Get-CandidateDirectory $Output -New
     $destination = $target.FullName
     if ($target.Attributes -ne -1 -or
         $destination.StartsWith($directory.FullName.TrimEnd('\') + '\', [StringComparison]::OrdinalIgnoreCase)) {
@@ -66,7 +47,7 @@ $product = $null
 foreach ($prefix in '', 'notices/') {
     $path = Join-Path $directory.FullName $prefix
     foreach ($item in Get-ChildItem -LiteralPath $path -Force) {
-        if ($item.Attributes -band $reparse -or $item.LinkType) { throw 'Unexpected link in publish.' }
+        if ($item.Attributes -band [IO.FileAttributes]::ReparsePoint -or $item.LinkType) { throw 'Unexpected link in publish.' }
         $name = $prefix + $item.Name
         if ($name -ceq 'notices' -and $item.PSIsContainer) { continue }
         if ($item.PSIsContainer -or -not $expected.ContainsKey($name)) { throw 'Unexpected file in publish.' }
