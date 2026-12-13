@@ -9,6 +9,8 @@ using Cerith.Core;
 using Cerith.Core.History;
 using Microsoft.UI.Windowing;
 using Microsoft.UI.Xaml;
+using Microsoft.UI.Xaml.Automation;
+using Microsoft.UI.Xaml.Automation.Peers;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Input;
 using Microsoft.UI.Xaml.Media;
@@ -29,7 +31,7 @@ public sealed partial class HistoryWindow : Window
     private HistorySessionHeader[] _games = [];
     private HistorySessionHeader? _selectedGame;
     private bool _closed;
-    private string _summary = "";
+    private string? _unit;
 
     internal HistoryWindow(AppWindow owner)
     {
@@ -59,6 +61,7 @@ public sealed partial class HistoryWindow : Window
         Metric.SelectionChanged += OnSelection;
         Span.SelectionChanged += OnSelection;
         Session.SelectionChanged += OnSelection;
+        PointIndex.ValueChanged += (_, _) => ShowPoint();
     }
 
     private void OnRootChanged(XamlRoot sender, XamlRootChangedEventArgs args) => SetMinimum();
@@ -84,7 +87,7 @@ public sealed partial class HistoryWindow : Window
     }
 
     private sealed record ReportData(string[] Names, string? Selected, HistorySeries? Series, HistorySessionHeader[] Games,
-        HistorySessionSeries? Detail, bool RollingP1);
+        HistorySessionSeries? Detail, bool RollingP1, string? Unit);
 
     private static string GameLabel(HistorySessionHeader game) =>
         $"#{game.Id}  {game.Label}    ·    {game.Start.ToLocalTime():d MMM HH:mm:ss zzz}" +
@@ -107,7 +110,7 @@ public sealed partial class HistoryWindow : Window
         var games = store.ReadRecentSessions(from, to, 5).ToArray();
         var index = Array.IndexOf(names, selected);
         if (selected is null) index = Math.Max(0, catalog.ToList().FindIndex(m => m.MetricId.Value == "cpu.total.usage"));
-        if (index < 0 || index >= catalog.Count) return new(names, null, null, games, null, false);
+        if (index < 0 || index >= catalog.Count) return new(names, null, null, games, null, false, null);
 
         var metric = catalog[index];
         var detail = game is null ? null : store.ReadSessionSeries(game, metric, from, to);
@@ -118,7 +121,8 @@ public sealed partial class HistoryWindow : Window
             else games = [.. games.Take(4), detail.Session];
         }
         var series = game is null ? store.ReadSeries(metric.MetricId, from, to, metric.SeriesId) : detail?.Series;
-        return new(names, names[index], series, games, detail, metric.MetricId.Value == "game.fps.display.p01");
+        return new(names, names[index], series, games, detail, metric.MetricId.Value == "game.fps.display.p01",
+            metric.IsLegacy ? null : metric.Unit);
     }
 
     private async void Reload()
@@ -187,13 +191,17 @@ public sealed partial class HistoryWindow : Window
             }
             Explanation.Visibility = data.RollingP1 ? Visibility.Visible : Visibility.Collapsed;
             Heading.Text = data.Selected;
+            _unit = data.Unit;
+            PointIndex.Maximum = series.Points.Count;
+            PointIndex.Value = PointIndex.Maximum;
+            PointIndex.IsEnabled = series.Points.Count > 1;
             var chart = _chart = new HistoryChart(series);
-            Average.Text = Format(chart.Mean);
-            Minimum.Text = Format(chart.Minimum);
-            Maximum.Text = Format(chart.Maximum);
+            Average.Text = HistoryChart.Format(chart.Mean);
+            Minimum.Text = HistoryChart.Format(chart.Minimum);
+            Maximum.Text = HistoryChart.Format(chart.Maximum);
             High.Text = chart.Minimum == chart.Maximum ? "" : Maximum.Text;
             Low.Text = chart.Minimum == chart.Maximum ? "" : Minimum.Text;
-            Middle.Text = Format(chart.Minimum / 2 + chart.Maximum / 2);
+            Middle.Text = HistoryChart.Format(chart.Minimum / 2 + chart.Maximum / 2);
             var pattern = _duration.TotalHours >= 24 ? "d MMM HH:mm" : _duration.TotalMinutes < 5 ? "HH:mm:ss" : "HH:mm";
             StartTime.Text = _from.ToLocalTime().ToString(pattern);
             MidTime.Text = (_from + _duration / 2).ToLocalTime().ToString(pattern);
@@ -205,7 +213,7 @@ public sealed partial class HistoryWindow : Window
                 _ => "Hourly means with range"
             };
             var gaps = chart.Segments.Count - 1;
-            Caption.Text = _summary = $"{chart.Count:N0} {(chart.Count == 1 ? "sample" : "samples")}    ·    {resolution}    ·    Local time" +
+            Caption.Text = $"{chart.Count:N0} {(chart.Count == 1 ? "sample" : "samples")}    ·    {resolution}    ·    Local time" +
                 (gaps == 0 ? "" : gaps == 1 ? "    ·    1 gap" : $"    ·    {gaps:N0} gaps");
             Message.Visibility = Visibility.Collapsed;
             Report.Visibility = Visibility.Visible;
@@ -229,14 +237,11 @@ public sealed partial class HistoryWindow : Window
         }
     }
 
-    private static string Format(double value) => value.ToString(
-        Math.Abs(value) >= 1_000_000 || Math.Abs(value) is > 0 and < 0.01 ? "G6" : "N2");
-
     private double X(HistorySeriesPoint point) => 2 + (Plot.ActualWidth - 4) * ((point.At - _from) / _duration);
 
     private void OnWindowSizeChanged(object sender, SizeChangedEventArgs args)
     {
-        if (Chart is not null) Chart.Height = Math.Clamp(args.NewSize.Height - 465, 110, 340);
+        if (Chart is not null) Chart.Height = Math.Clamp(args.NewSize.Height - 505, 110, 340);
     }
 
     private void OnPlotSizeChanged(object sender, SizeChangedEventArgs args) => Draw();
@@ -244,8 +249,6 @@ public sealed partial class HistoryWindow : Window
     private void Draw()
     {
         if (_chart is not { } chart || Plot.ActualWidth < 5 || Plot.ActualHeight < 5) return;
-        Marker.Visibility = Visibility.Collapsed;
-        Caption.Text = _summary;
         var height = Plot.ActualHeight;
         double Y(double value) => chart.Maximum == chart.Minimum ? height / 2 :
             2 + (height - 4) * ((chart.Maximum - value) / (chart.Maximum - chart.Minimum));
@@ -284,27 +287,29 @@ public sealed partial class HistoryWindow : Window
         }
         Trace.Data = trace;
         Envelope.Data = envelope;
+        ShowPoint();
     }
 
     private void OnInspect(object sender, PointerRoutedEventArgs args)
     {
         if (_chart is not { } chart || Plot.ActualWidth < 5) return;
         var x = args.GetCurrentPoint(Plot).Position.X;
-        var point = chart.Series.Points[chart.Nearest(_from + _duration * (x / Plot.ActualWidth))];
-        if (Math.Abs(X(point) - x) > 10)
-        {
-            OnLeave(sender, args);
-            return;
-        }
-        Marker.Margin = new Thickness(X(point), 0, 0, 0);
-        Marker.Visibility = Visibility.Visible;
-        Caption.Text = $"{point.At.ToLocalTime():d MMM HH:mm:ss}    ·    {Format(point.Average)}" +
-            (point.Count > 1 ? $"    ·    {Format(point.Min)} – {Format(point.Max)}    ·    {point.Count:N0} samples" : "");
+        var fraction = Math.Clamp((x - 2) / (Plot.ActualWidth - 4), 0, 1);
+        var index = chart.Nearest(_from + _duration * fraction);
+        if (Math.Abs(X(chart.Series.Points[index]) - x) <= 10) PointIndex.Value = index + 1;
     }
 
-    private void OnLeave(object sender, PointerRoutedEventArgs args)
+    private void ShowPoint()
     {
-        Marker.Visibility = Visibility.Collapsed;
-        Caption.Text = _summary;
+        if (_chart is not { } chart || Plot.ActualWidth < 5) return;
+        var index = (int)PointIndex.Value - 1;
+        Marker.Margin = new Thickness(X(chart.Series.Points[index]), 0, 0, 0);
+        Marker.Visibility = Visibility.Visible;
+        var text = chart.DescribePoint(index, _unit, TimeZoneInfo.Local);
+        if (PointReadout.Text == text) return;
+        PointReadout.Text = text;
+        AutomationProperties.SetItemStatus(PointIndex, text);
+        if (PointIndex.FocusState == FocusState.Keyboard && AutomationPeer.ListenerExists(AutomationEvents.LiveRegionChanged))
+            FrameworkElementAutomationPeer.CreatePeerForElement(PointReadout)?.RaiseAutomationEvent(AutomationEvents.LiveRegionChanged);
     }
 }

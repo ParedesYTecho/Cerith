@@ -2,6 +2,7 @@
 
 using System;
 using System.Collections.Generic;
+using System.Globalization;
 using System.Linq;
 using Cerith.Core.History;
 
@@ -9,6 +10,7 @@ namespace Cerith.WidgetHost;
 
 internal sealed class HistoryChart
 {
+    private readonly TimeSpan _threshold;
     internal HistorySeries Series { get; }
     internal long Count { get; }
     internal double Minimum { get; }
@@ -25,7 +27,7 @@ internal sealed class HistoryChart
         Maximum = points.Max(p => p.Max);
         Mean = points.Sum(p => p.Average * (p.Count / (double)Count));
 
-        var threshold = series.Resolution switch
+        _threshold = series.Resolution switch
         {
             HistoryResolution.Hour => TimeSpan.FromHours(1),
             HistoryResolution.Minute => TimeSpan.FromMinutes(1),
@@ -35,12 +37,31 @@ internal sealed class HistoryChart
         var first = 0;
         for (var i = 1; i < points.Count; i++)
         {
-            if (!points[i].BreakBefore && points[i].At - points[i - 1].At <= threshold) continue;
+            if (!AfterGap(i)) continue;
             segments.Add(first..i);
             first = i;
         }
         segments.Add(first..points.Count);
         Segments = segments;
+    }
+
+    private bool AfterGap(int index) => index > 0 && (Series.Points[index].BreakBefore ||
+        Series.Points[index].At - Series.Points[index - 1].At > _threshold);
+
+    internal static string Format(double value) => value.ToString(
+        Math.Abs(value) >= 1_000_000 || Math.Abs(value) is > 0 and < 0.01 ? "G6" : "N2");
+
+    internal string DescribePoint(int index, string? unit, TimeZoneInfo zone)
+    {
+        var point = Series.Points[index];
+        var time = TimeZoneInfo.ConvertTime(point.At, zone).ToString("yyyy-MM-dd HH:mm:ss.fff 'UTC'zzz", CultureInfo.InvariantCulture);
+        var label = $"{index + 1}/{Series.Points.Count}  ·  {time}" + (AfterGap(index) ? "  ·  after gap" : "");
+        var suffix = string.IsNullOrEmpty(unit) ? "(unit unknown)" : unit;
+        if (Series.Resolution == HistoryResolution.Raw) return $"{label}  ·  {Format(point.Average)} {suffix}";
+
+        var bucket = Series.Resolution == HistoryResolution.Minute ? "minute" : "hour";
+        return $"{label}  ·  {bucket} bucket  ·  mean {Format(point.Average)} {suffix}" +
+            $"  ·  min {Format(point.Min)}  ·  max {Format(point.Max)}  ·  {point.Count:N0} {(point.Count == 1 ? "sample" : "samples")}";
     }
 
     internal int Nearest(DateTimeOffset time)
