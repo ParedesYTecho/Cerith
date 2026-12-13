@@ -3,7 +3,6 @@
 using System;
 using System.ComponentModel;
 using System.Diagnostics;
-using System.Runtime.InteropServices;
 using System.Threading;
 using System.Threading.Tasks;
 using Cerith.Core;
@@ -20,6 +19,7 @@ internal sealed class PresentMonTelemetryProvider : IDisposable
     private readonly Func<TimeSpan> _clock;
     private readonly GameTargetSelector _selector = new();
     private int? _processId;
+    private long _createdAt;
     private bool _probation;
     private SafeProcessHandle? _identity;
     private readonly Func<Process, IPresentMonCapture> _openCapture;
@@ -104,11 +104,12 @@ internal sealed class PresentMonTelemetryProvider : IDisposable
     private void SelectTarget(GameTarget target)
     {
         _probation = target.Probation;
-        if (target.ProcessId == _processId) return;
+        if (target.ProcessId == _processId && target.CreatedAt == _createdAt) return;
 
         CloseCapture();
         ReleaseProcess();
         _processId = target.ProcessId;
+        _createdAt = target.CreatedAt;
         _targetStopped = false;
         _targetIdentityFailed = false;
         _retryAt = default;
@@ -174,19 +175,21 @@ internal sealed class PresentMonTelemetryProvider : IDisposable
     private bool TryOpenTargetProcess()
     {
         Process? process = null;
+        SafeProcessHandle? identity = null;
         try
         {
             process = _getProcessById(_processId!.Value);
-            // Anti-cheat protected games refuse full access. A limited handle is enough: while it is held,
-            // Windows cannot give the PID to another process.
-            var identity = OpenProcess(SynchronizeAndQueryLimited, false, process.Id);
-            if (identity.IsInvalid)
+            // Revalidate the selected lifetime on the handle we keep across capture retries.
+            identity = GameProcess.OpenTarget(process.Id);
+            if (identity.IsInvalid || (_readForeground is not null &&
+                (process.Id != _processId || _createdAt <= 0 || GameProcess.CreatedAt(identity) != _createdAt)))
             {
-                var error = Marshal.GetLastPInvokeError();
-                identity.Dispose();
-                throw new Win32Exception(error);
+                _targetIdentityFailed = true;
+                RecordTargetFailure("target_identity_failed");
+                return false;
             }
             _identity = identity;
+            identity = null;
             _targetProcess = process;
             process = null;
             return true;
@@ -208,7 +211,7 @@ internal sealed class PresentMonTelemetryProvider : IDisposable
             RecordTargetFailure("target_identity_failed");
             return false;
         }
-        finally { process?.Dispose(); }
+        finally { identity?.Dispose(); process?.Dispose(); }
     }
 
     private bool CheckTarget()
@@ -388,9 +391,4 @@ internal sealed class PresentMonTelemetryProvider : IDisposable
         CloseCapture();
         ReleaseProcess();
     }
-
-    private const uint SynchronizeAndQueryLimited = 0x00100000 | 0x1000;
-
-    [DllImport("kernel32.dll", SetLastError = true)]
-    private static extern SafeProcessHandle OpenProcess(uint access, bool inheritHandle, int processId);
 }
