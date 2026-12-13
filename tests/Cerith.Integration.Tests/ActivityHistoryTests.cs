@@ -98,13 +98,14 @@ public sealed class ActivityHistoryTests
 
         using var store = HistoryStore.OpenReader(FileName);
         var to = Start.AddMilliseconds(4);
-        var result = store.ReadRecentOpenCodeEvents(Start, to, 2);
+        var result = store.ReadRecentOpenCodeEvents(Start, to, 2, out var more);
+        Assert.IsFalse(more);
         CollectionAssert.AreEqual(new[] { Start.AddMilliseconds(1), Start }, result.Select(e => e.At).ToArray());
-        var fractional = store.ReadRecentOpenCodeEvents(Start.AddTicks(1), Start.AddMilliseconds(1).AddTicks(1), 2);
+        var fractional = store.ReadRecentOpenCodeEvents(Start.AddTicks(1), Start.AddMilliseconds(1).AddTicks(1), 2, out _);
         Assert.AreEqual(1, fractional.Count);
         Assert.AreEqual(Other, fractional[0].Model);
-        Assert.ThrowsExactly<ArgumentOutOfRangeException>(() => store.ReadRecentOpenCodeEvents(Start, to, -1));
-        Assert.ThrowsExactly<ArgumentOutOfRangeException>(() => store.ReadRecentOpenCodeEvents(Start, to, 130));
+        Assert.ThrowsExactly<ArgumentOutOfRangeException>(() => store.ReadRecentOpenCodeEvents(Start, to, -1, out _));
+        Assert.ThrowsExactly<ArgumentOutOfRangeException>(() => store.ReadRecentOpenCodeEvents(Start, to, 129, out _));
     }
 
     [TestMethod]
@@ -119,6 +120,28 @@ public sealed class ActivityHistoryTests
         StringAssert.Contains(plan[0], "source=?");
         StringAssert.Contains(plan[0], "at>?");
         StringAssert.Contains(plan[0], "at<?");
+    }
+
+    [TestMethod]
+    public void SqliteNeverReturnsHistoricalAliasesToManagedCode()
+    {
+        using var db = new SqliteHandle(FileName, false, 500);
+        Insert(db, 0, "private-canary", "team-canary");
+        Insert(db, 1, Model + "\0private", "OPENAI");
+        using var query = db.Prepare(HistoryStore.RecentOpenCodeSql);
+        var index = 1;
+        foreach (var label in OpenCodeActivityFields.Models.Concat(OpenCodeActivityFields.Providers))
+            query.Bind(index++, label);
+        query.Bind(index++, "opencode");
+        query.Bind(index++, Start.ToUnixTimeMilliseconds());
+        query.Bind(index++, Start.AddMinutes(1).ToUnixTimeMilliseconds());
+        query.Bind(index, 2L);
+        for (var i = 0; i < 2; i++)
+        {
+            Assert.IsTrue(query.Step());
+            Assert.IsTrue(query.IsNull(1));
+            Assert.IsTrue(query.IsNull(2));
+        }
     }
 
     [TestMethod]
@@ -164,6 +187,11 @@ public sealed class ActivityHistoryTests
         var bounded = ActivityHistory.Read(FileName, Start, Start.AddMilliseconds(128), null);
         CollectionAssert.Contains(bounded.Models, "gemini-3.5-flash");
         Assert.IsFalse(bounded.Summary.Contains("128", StringComparison.Ordinal));
+        using (var db = new SqliteHandle(FileName, false, 500))
+            db.Execute("UPDATE ai_event SET input=-1 WHERE at=(SELECT min(at) FROM ai_event)");
+        // The extra row indicates truncation only. Its data must not prevent reading the newest 128.
+        Assert.AreEqual(8, View().Rows.Length);
+        StringAssert.Contains(View().Summary, "128");
     }
 
     [TestMethod]

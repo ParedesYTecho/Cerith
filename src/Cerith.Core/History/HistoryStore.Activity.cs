@@ -3,6 +3,7 @@
 using System;
 using System.Collections.Generic;
 using System.IO;
+using System.Linq;
 
 namespace Cerith.Core.History;
 
@@ -21,30 +22,37 @@ public sealed partial class HistoryStore
     private readonly Dictionary<string, MetricSnapshot> _latestActivity = new(StringComparer.Ordinal);
 
     // Keep source first so SQLite can walk the (source, at) primary key backwards without sorting.
-    // Older databases can contain private aliases. Bound the text before decoding, then reapply today's allowlist.
-    internal const string RecentOpenCodeSql =
-        "SELECT at, CASE WHEN typeof(model)='text' AND length(CAST(model AS BLOB))<=128 THEN model END, " +
-        "CASE WHEN typeof(provider)='text' AND length(CAST(provider AS BLOB))<=128 THEN provider END, " +
+    // Older private aliases must not even cross the SQLite boundary. Only generate placeholders, never SQL values.
+    internal static readonly string RecentOpenCodeSql =
+        $"SELECT at, CASE WHEN model COLLATE BINARY IN ({Slots(OpenCodeActivityFields.Models.Length)}) THEN model END, " +
+        $"CASE WHEN provider COLLATE BINARY IN ({Slots(OpenCodeActivityFields.Providers.Length)}) THEN provider END, " +
         "input, output, reasoning, cache_read, cache_write FROM ai_event " +
-        "WHERE source=?1 AND at>=?2 AND at<?3 ORDER BY at DESC LIMIT ?4";
+        "WHERE source=? AND at>=? AND at<? ORDER BY at DESC LIMIT ?";
+
+    private static string Slots(int count) => string.Join(',', Enumerable.Repeat("?", count));
 
     /// <summary>Saved OpenCode observations in [from, to), latest first. Not a complete activity ledger.</summary>
-    public IReadOnlyList<HistoryAiEvent> ReadRecentOpenCodeEvents(DateTimeOffset from, DateTimeOffset to, int limit)
+    public IReadOnlyList<HistoryAiEvent> ReadRecentOpenCodeEvents(
+        DateTimeOffset from, DateTimeOffset to, int limit, out bool hasMore)
     {
-        if (limit is < 1 or > 129) throw new ArgumentOutOfRangeException(nameof(limit));
+        if (limit is < 1 or > 128) throw new ArgumentOutOfRangeException(nameof(limit));
         using var query = _db.Prepare(RecentOpenCodeSql);
-        query.Bind(1, OpenCodeSource);
-        query.Bind(2, CeilingMilliseconds(from));
-        query.Bind(3, CeilingMilliseconds(to));
-        query.Bind(4, (long)limit);
+        var index = 1;
+        foreach (var model in OpenCodeActivityFields.Models) query.Bind(index++, model);
+        foreach (var provider in OpenCodeActivityFields.Providers) query.Bind(index++, provider);
+        query.Bind(index++, OpenCodeSource);
+        query.Bind(index++, CeilingMilliseconds(from));
+        query.Bind(index++, CeilingMilliseconds(to));
+        query.Bind(index, limit + 1L);
         var events = new List<HistoryAiEvent>();
-        while (query.Step())
+        while (events.Count < limit && query.Step())
         {
             if (!query.IsInteger(0)) throw new InvalidDataException("Invalid activity timestamp.");
             events.Add(new HistoryAiEvent(DateTimeOffset.FromUnixTimeMilliseconds(query.Int64(0)), OpenCodeSource,
                 OpenCodeActivityFields.PublicModel(query.Text(1)), OpenCodeActivityFields.PublicProvider(query.Text(2)),
                 Count(3), Count(4), Count(5), Count(6), Count(7)));
         }
+        hasMore = events.Count == limit && query.Step();
         return events;
 
         static long CeilingMilliseconds(DateTimeOffset at) =>

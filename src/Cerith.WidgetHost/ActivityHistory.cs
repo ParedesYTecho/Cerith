@@ -2,7 +2,6 @@
 
 using System;
 using System.Collections.Generic;
-using System.Linq;
 using Cerith.Core;
 using Cerith.Core.History;
 
@@ -28,10 +27,10 @@ internal sealed record ActivityHistory(string[] Models, string Selected, string 
         }
 
         using var store = HistoryStore.OpenReader(path);
-        var recent = store.ReadRecentOpenCodeEvents(from, to, SearchLimit + 1);
+        var recent = store.ReadRecentOpenCodeEvents(from, to, SearchLimit, out var hasMore);
         var rows = new List<Row>();
         var matches = 0;
-        foreach (var item in recent.Take(SearchLimit))
+        foreach (var item in recent)
         {
             if (item.Model != OpenCodeActivityFields.Redacted) models.Add(item.Model);
             if (selected != AllModels && item.Model != selected) continue;
@@ -48,7 +47,7 @@ internal sealed record ActivityHistory(string[] Models, string Selected, string 
             : matches == 0 ? "No matches for this model in the observations checked."
             : matches > DisplayLimit ? $"Showing the latest {DisplayLimit} matches."
             : matches == 1 ? "One saved observation." : $"{matches} saved observations, newest first.";
-        if (recent.Count > SearchLimit) summary += $" Only the latest {SearchLimit} observations in range were checked.";
+        if (hasMore) summary += $" Only the latest {SearchLimit} observations in range were checked.";
         return new([AllModels, .. models], selected, summary, [.. rows]);
     }
 }
