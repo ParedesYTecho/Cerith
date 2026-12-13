@@ -25,6 +25,8 @@ internal sealed record ArkAgentPlanIdentity(
     string? ProjectName,
     string? Profile = null)
 {
+    public override string ToString() => nameof(ArkAgentPlanIdentity);
+
     public bool CanCompareTo(ArkAgentPlanIdentity current) =>
         AccountId is not null && current.AccountId is not null &&
         (UserId is null) == (current.UserId is null) &&
@@ -51,6 +53,8 @@ internal sealed record ArkAgentPlanReading(
 {
     internal const int MetricsPerPeriod = 4;
     internal static readonly string[] Periods = ["5h", "daily", "weekly", "monthly"];
+
+    public override string ToString() => nameof(ArkAgentPlanReading);
 
     public static ArkAgentPlanReading Failure(string code) =>
         new(null, Enumerable.Repeat(ArkAgentPlanPoint.Error(code), Periods.Length * MetricsPerPeriod).ToArray());
