@@ -448,7 +448,7 @@ public sealed partial class MainWindow : Window
 
     private void ShowSelection(SourcePermissions policy)
     {
-        bool empty = !policy.Enabled.Any(id => id != "history");
+        bool empty = !policy.Enabled.Any(SourceSelector.CountsAsSource);
         SourceIntro.Visibility = empty ? Visibility.Visible : Visibility.Collapsed;
         DetailsButton.IsEnabled = CompactButton.IsEnabled = !empty;
         if (empty && _details) ToggleDetails();

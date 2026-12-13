@@ -113,9 +113,12 @@ public sealed partial class SourceSelector : UserControl
         Scroll.Focus(FocusState.Programmatic);
     }
 
+    // Recording and the retired RPC grant remain valid choices on disk, not reading sources.
+    internal static bool CountsAsSource(string id) => id is not ("history" or "antigravity");
+
     private void DescribeDraft()
     {
-        var count = _boxes.Count(pair => pair.Value.IsChecked == true && pair.Key is not ("history" or "antigravity"));
+        var count = _boxes.Count(pair => pair.Value.IsChecked == true && CountsAsSource(pair.Key));
         var recording = _boxes["history"].IsChecked == true ? "History on" : "No recording";
         Summary.Text = $"Draft: {count} · {recording}";
     }

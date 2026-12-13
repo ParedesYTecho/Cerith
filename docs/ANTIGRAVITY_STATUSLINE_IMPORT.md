@@ -22,8 +22,9 @@ Use `.remaining_count` instead for a count, or `.reset` for a reported
 timestamp. An unreported field is not a zero balance.
 
 An existing retired Antigravity permission can be unchecked and saved.
-It is not offered as a new choice, counted in the draft or silently
-converted into a callback or import grant.
+It is not offered as a new choice or silently converted into a callback
+or import grant. With only this retired permission and optional history,
+the draft shows zero sources and the overview invites you to choose one.
 
 Selector previews: [light, 440 × 460](assets/antigravity-guide-light-default.png)
 and [dark, 360 × 296](assets/antigravity-guide-dark-small.png). Scroll inside
