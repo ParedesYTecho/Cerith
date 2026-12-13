@@ -50,6 +50,22 @@ public sealed class HistoryChartTests
     }
 
     [TestMethod]
+    public void PreviewMatchesMillisecondStoreBoundsForPartialBuckets()
+    {
+        var cut = new DateTimeOffset(2026, 10, 25, 12, 1, 2, 123, TimeSpan.Zero);
+        var from = cut.AddTicks(4567);
+        var to = from.AddHours(6);
+        var first = new HistoryChart(new(HistoryResolution.Minute, [new(cut, 1, 3, 2, 5)]));
+        var preview = first.PreviewCsv(from, to);
+        Assert.IsNotNull(preview);
+        StringAssert.Contains(preview.Value.Csv, "2026-10-25T12:01:02.123Z,minute");
+        Assert.IsNull(first.PreviewCsv(from.AddMilliseconds(1), to));
+
+        var atEnd = new HistoryChart(new(HistoryResolution.Raw, [new(cut.AddHours(6), 7, 7, 7)]));
+        Assert.IsNull(atEnd.PreviewCsv(from, to));
+    }
+
+    [TestMethod]
     public void UserNumberFormatsCannotInjectFormulaCellsIntoThePreview()
     {
         var original = CultureInfo.CurrentCulture;

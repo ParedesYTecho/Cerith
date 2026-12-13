@@ -68,6 +68,9 @@ internal sealed class HistoryChart
     // These are the plotted doubles, not an export of the original Int64 or Decimal values.
     internal (int Shown, string Csv)? PreviewCsv(DateTimeOffset from, DateTimeOffset to)
     {
+        // HistoryStore clips the first bucket and the exclusive end to Unix milliseconds.
+        from = DateTimeOffset.FromUnixTimeMilliseconds(from.ToUnixTimeMilliseconds());
+        to = DateTimeOffset.FromUnixTimeMilliseconds(to.ToUnixTimeMilliseconds());
         var level = Series.Resolution switch
         {
             HistoryResolution.Raw => "raw",
