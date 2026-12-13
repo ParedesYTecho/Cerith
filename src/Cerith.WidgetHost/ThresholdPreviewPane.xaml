@@ -22,9 +22,21 @@
                 <ComboBox x:Name="QuietEnd" Grid.Column="1" Header="Until" HorizontalAlignment="Stretch" MinWidth="0"
                           AutomationProperties.Name="Quiet hours end, local time" />
             </Grid>
-            <TextBlock x:Name="Rule" Style="{StaticResource CerithCaptionTextStyle}" FontSize="12" />
-            <TextBlock Text="Preview only. Closing resets it. No alerts."
+            <Grid ColumnSpacing="8">
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="*" />
+                    <ColumnDefinition Width="*" />
+                </Grid.ColumnDefinitions>
+                <Button x:Name="SavePreset" Content="Save preset" HorizontalAlignment="Stretch"
+                        AutomationProperties.Name="Save preview preset for this metric" />
+                <Button x:Name="ForgetPreset" Grid.Column="1" Content="Forget" HorizontalAlignment="Stretch"
+                        AutomationProperties.Name="Forget the preset for this metric and reset the preview" />
+            </Grid>
+            <TextBlock x:Name="PresetInfo" Style="{StaticResource CerithCaptionTextStyle}" FontSize="12"
+                       AutomationProperties.LiveSetting="Polite" />
+            <TextBlock Text="Preview only. No alerts. Closing stops evaluation."
                        Style="{StaticResource CerithCaptionTextStyle}" FontSize="12" />
+            <TextBlock x:Name="Rule" Style="{StaticResource CerithCaptionTextStyle}" FontSize="12" />
         </StackPanel>
     </ScrollViewer>
 </UserControl>

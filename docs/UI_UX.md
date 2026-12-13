@@ -387,7 +387,14 @@ A second launch of the app shows the running window instead of opening another.
 Open **Composition details** and select **Preview threshold** on a Text row with a
 `percentage` descriptor, unit `%` and Double values. The slider sets a high threshold
 from 5% to 100%. Editing a control or closing the flyout resets the preview. It uses
-only new updates from that row's existing subscription. No setting, alert or command is saved or sent.
+only new updates from that row's existing subscription. It never sends an alert or runs a command.
+
+**Save preset** remembers just the threshold and optional quiet hours for this
+exact metric, including other Text rows with the same ID. Reopen the preview to
+use them. Closing discards unsaved edits and all evaluation state. **Forget**
+removes that metric's preset and resets the open preview to 80% with quiet hours
+off. Neither action enables collection or runs a rule in the background. If a
+preset cannot be read, the live preview still works without saving.
 
 **Quiet hours** are off by default. Choose two different local times in half-hour
 steps (initially 22:00 to 07:00). The start is included and the end excluded;
@@ -410,7 +417,10 @@ The timer can clear evidence but never complete a hold. Slow sources cannot
 establish a hold. The preview compares the source label, not physical identity
 across reconnects.
 
-Synthetic WinUI views of quiet hours: [dark](assets/threshold-quiet-dark.png)
+Synthetic WinUI views scrolled to the preset controls:
+[dark](assets/threshold-preset-dark.png) and [light](assets/threshold-preset-light.png).
+The isolated hidden pane used temporary storage, not a live profile.
+Before the preset controls: [dark](assets/threshold-quiet-dark.png)
 and [light](assets/threshold-quiet-light.png). The hidden test host rendered the
 same scrollable pane at 440 × 332 and 320 × 260. Scroll down for rule details.
 The stills show the selected checkbox fill, not a check mark. Earlier
