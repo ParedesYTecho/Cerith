@@ -37,8 +37,9 @@ def reject_nonfinite(_):
 
 
 def utc_key(text):
-    # Preserve protobuf nanoseconds; datetime alone would round distinct intervals together.
-    match = re.fullmatch(r"([0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2})(?:\.([0-9]{1,9}))?Z", text)
+    # Keep protobuf nanoseconds and reject ISO 24:00, which RFC 3339 disallows.
+    match = re.fullmatch(r"([0-9]{4}-[0-9]{2}-[0-9]{2}T(?:[01][0-9]|2[0-3]):[0-5][0-9]:[0-5][0-9])"
+                         r"(?:\.([0-9]{1,9}))?Z", text)
     if not match:
         raise ValueError
     return datetime.datetime.fromisoformat(match[1]), (match[2] or "").ljust(9, "0")

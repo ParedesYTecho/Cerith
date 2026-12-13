@@ -108,7 +108,8 @@ class CloudQuotaExportTests(unittest.TestCase):
                 self.run_export({"timeSeries": [series(value=invalid)]}, 2)
 
     def test_rejects_missing_ambiguous_and_overlapping_intervals(self):
-        for end in (START, "2026-12-01", "2026-12-01T10:01:00", "2026-02-31T12:00:00Z"):
+        for end in (START, "2026-12-01", "2026-12-01T10:01:00", "2026-02-31T12:00:00Z",
+                    "2026-12-01T24:00:00Z", "2026-12-01T24:00:00.000000001Z"):
             record = series()
             record["points"][0]["interval"]["endTime"] = end
             self.run_export({"timeSeries": [record]}, 2)
