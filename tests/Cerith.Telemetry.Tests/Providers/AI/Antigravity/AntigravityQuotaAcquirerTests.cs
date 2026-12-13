@@ -285,6 +285,62 @@ public sealed class AntigravityQuotaAcquirerTests
             .Points.All(point => point.ErrorCode == "schema_invalid"));
     }
 
+    [TestMethod]
+    [DataRow(0, 1)]
+    [DataRow(1, 3)]
+    [DataRow(2, 3)]
+    public async Task DuplicateOwnershipOrQuotaFieldsCannotPublishLastValue(int ambiguousResponse, int requests)
+    {
+        const string ambiguousStatus = """
+            {"userStatus":{"email":"synthetic-B@example.invalid","email":"synthetic-A@example.invalid"}}
+            """;
+        const string ambiguousSummary = """
+            {"response":{"groups":[{"buckets":[
+              {"bucketId":"gemini-5h","remainingFraction":0,"remaining\u0046raction":1}
+            ]}]}}
+            """;
+        using var handler = new Handler(Json(ambiguousResponse == 0 ? ambiguousStatus : Status),
+            Json(ambiguousResponse == 1 ? ambiguousSummary : Summary), Json(ambiguousResponse == 2 ? ambiguousStatus : Status));
+        using var client = new HttpClient(handler);
+        using var acquirer = Acquirer(client);
+
+        var result = await acquirer.AcquireOnceAsync();
+
+        Assert.IsNull(result.Reading);
+        Assert.AreEqual("schema_invalid", result.ErrorCode);
+        Assert.AreEqual(MetricState.Error, result.FailureState);
+        Assert.AreEqual(requests, handler.Requests.Count);
+    }
+
+    [TestMethod]
+    [DataRow("23:45:00Z")]
+    [DataRow("02/03/2030 23:45:00+00:00")]
+    [DataRow("2030-01-01T04:05:06")]
+    [DataRow("2030-01-01T04:05:06.010")]
+    [DataRow("2030-01-01T04:05+00:00")]
+    public void ResetCannotRelyOnLocalDateOrCulture(string reset)
+    {
+        var reading = Parse(Summary.Replace("2030-01-01T00:00:00Z", reset, StringComparison.Ordinal),
+            DateTimeOffset.UnixEpoch);
+        Assert.AreEqual("invalid_reset", reading.Points[4].ErrorCode);
+        Assert.IsNull(reading.Points[4].Value);
+    }
+
+    [TestMethod]
+    public void AmbiguousDisabledFlagInvalidatesOnlyTheAffectedBucket()
+    {
+        var reading = Parse("""
+            {"response":{"groups":[{"buckets":[
+              {"bucketId":"gemini-weekly","disabled":"false","remainingFraction":1,"resetTime":"2030-01-01T00:00:00Z"},
+              {"bucketId":"gemini-5h","remainingFraction":0.5,"resetTime":"2030-01-01T00:00:00.1234567Z"}
+            ]}]}}
+            """, DateTimeOffset.UnixEpoch);
+        Assert.AreEqual("invalid_bucket_state", reading.Points[2].ErrorCode);
+        Assert.AreEqual("invalid_bucket_state", reading.Points[6].ErrorCode);
+        Assert.AreEqual(50d, reading.Points[3].Value!.Value.AsDouble());
+        Assert.AreEqual(1234567L, reading.Points[7].Value!.Value.AsDateTimeOffset().Ticks % TimeSpan.TicksPerSecond);
+    }
+
     private static AntigravityQuotaReading Parse(string json, DateTimeOffset now) =>
         AntigravityQuotaParser.Parse(Encoding.UTF8.GetBytes(json), now);
     private static AntigravityQuotaAcquirer Acquirer(HttpClient client) =>

@@ -1,7 +1,6 @@
 #nullable enable
 
 using System;
-using System.Globalization;
 using System.Linq;
 using System.Text.Json;
 using Cerith.Core;
@@ -56,7 +55,10 @@ internal static class AntigravityQuotaParser
         JsonDocument document;
         try
         {
-            document = JsonDocument.Parse(payload, new JsonDocumentOptions { MaxDepth = MaxJsonDepth });
+            document = JsonDocument.Parse(payload, new JsonDocumentOptions
+            {
+                MaxDepth = MaxJsonDepth, AllowDuplicateProperties = false
+            });
         }
         catch (JsonException)
         {
@@ -132,6 +134,14 @@ internal static class AntigravityQuotaParser
     {
         var remainingIndex = bucketIndex;
         var resetIndex = bucketIndex + BucketIds.Length;
+        if (bucket.TryGetProperty("disabled", out var disabled) && disabled.ValueKind != JsonValueKind.False)
+        {
+            points[remainingIndex] = points[resetIndex] = disabled.ValueKind == JsonValueKind.True
+                ? AntigravityQuotaPoint.Unavailable("bucket_disabled")
+                : AntigravityQuotaPoint.Error("invalid_bucket_state");
+            return;
+        }
+
         points[remainingIndex] = ReadRemaining(bucket);
         points[resetIndex] = ReadReset(bucket);
 
@@ -158,25 +168,13 @@ internal static class AntigravityQuotaParser
         if (!bucket.TryGetProperty("resetTime", out var reset) || reset.ValueKind == JsonValueKind.Null)
             return AntigravityQuotaPoint.Unavailable();
 
-        if (reset.ValueKind != JsonValueKind.String || !TryParseResetString(reset.GetString(), out var instant))
-        {
+        // TryGetDateTimeOffset also accepts missing seconds and a missing zone (local time).
+        if (reset.ValueKind != JsonValueKind.String || !reset.TryGetDateTimeOffset(out var instant) ||
+            reset.GetString() is not { Length: >= 20 } text || text[10] != 'T' || text[16] != ':' ||
+            (text[^1] != 'Z' && (text[^6] is not ('+' or '-') || text[^3] != ':')))
             return AntigravityQuotaPoint.Error("invalid_reset");
-        }
 
         return AntigravityQuotaPoint.Fresh(MetricValue.From(instant));
-    }
-
-    private static bool TryParseResetString(string? text, out DateTimeOffset instant)
-    {
-        instant = default;
-        if (string.IsNullOrWhiteSpace(text))
-            return false;
-
-        var hasExplicitZone = text.EndsWith("Z", StringComparison.OrdinalIgnoreCase) ||
-            System.Text.RegularExpressions.Regex.IsMatch(text, @"[+-]\d{2}:\d{2}$",
-                System.Text.RegularExpressions.RegexOptions.CultureInvariant);
-        return hasExplicitZone && DateTimeOffset.TryParse(text, CultureInfo.InvariantCulture,
-            DateTimeStyles.RoundtripKind, out instant);
     }
 
     private static void SetBucketError(AntigravityQuotaPoint[] points, int bucketIndex, string code)
