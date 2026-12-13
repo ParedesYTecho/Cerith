@@ -40,7 +40,16 @@ evidence quarantines the entire key, including past and future copies; do not pi
 A fork rewriting lineage is ambiguous. Never store or log raw IDs, paths, model aliases,
 prompts, tool output, messages or whole records. Keep private tags out of IPC and diagnostics.
 
-Before implementation: establish explicit activity consent separate from quota, version and
+The [test-only reducer](../tests/Cerith.Telemetry.Tests/CodexActivityReplayCandidate.cs)
+evaluates one synthetic batch for this version. Its only output is a pair of decisions per
+input position: at ingestion and after all conflicts. It does not expose tags or token totals.
+The [tests](../tests/Cerith.Telemetry.Tests/CodexActivityReplayTests.cs) use positive integer
+tags and nonnegative Unix milliseconds through year 9999. The 1,024-row and 256-key caps
+are test limits, not provider limits. Ignored rows count toward the row cap; quarantined
+keys still occupy slots. Overflow discards the entire result. Independent runs do not
+deduplicate across batches. Neither the reducer nor the fixture ships with the service.
+
+Before production implementation: establish explicit activity consent separate from quota, version and
 source qualification, bounded streaming projection, partial-line recovery and replay across
 [plain and compressed rollouts](https://github.com/openai/codex/blob/50c90d2e9294930c2a5ee77eb106498f1e2a096e/codex-rs/rollout/src/compression.rs#L62-L92).
 Test key loss, retention, unknown account boundaries, copied roots and fork conflicts. The
