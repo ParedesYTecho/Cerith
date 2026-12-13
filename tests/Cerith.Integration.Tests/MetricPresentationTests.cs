@@ -175,6 +175,22 @@ public sealed class MetricPresentationTests
     }
 
     [TestMethod]
+    public void NativeComplementHidesSubtractionNoiseWithoutLosingTinyRemainders()
+    {
+        var row = QuotaPreset.Added([], ["codex"])[0].Composition.Rows[0];
+        var id = new MetricId(row.Id);
+        var descriptor = new MetricDescriptor(id, "Remaining", "quota_remaining", MetricValueKind.Double, unit: "%");
+        string Read(double amount) => MetricPresentation.Create(new(id, row.Format), descriptor,
+            new(id, MetricValue.From(amount), DateTimeOffset.UnixEpoch, MetricState.Fresh, MetricConfidence.Measured,
+                "Codex.Usage.ReadOnly.v1")).ValueText;
+
+        Assert.AreEqual("0.001 %", Read(100d - 99.999d));
+        Assert.AreEqual("1E-06 %", Read(100d - 99.999999d));
+        foreach (var amount in new[] { double.Epsilon, 1e-100, Math.BitDecrement(100d) })
+            Assert.AreEqual(amount, double.Parse(Read(amount)[..^2], System.Globalization.CultureInfo.InvariantCulture));
+    }
+
+    [TestMethod]
     public void OnlyQuotaPercentagesOverridePrecisionAtTheBoundary()
     {
         var id = new MetricId("ai.example.meter");

@@ -147,7 +147,11 @@ internal static class MetricPresentation
             rounded is 0 or 100)
         {
             if (value.Kind == MetricValueKind.Double && value.AsDouble() != rounded)
-                text = value.AsDouble().ToString("R", CultureInfo.InvariantCulture);
+            {
+                // Significant digits keep a tiny remainder without the subtraction tail of 100 - used.
+                // Near 100 they could round up again, so keep round-trip precision there.
+                text = value.AsDouble().ToString(!imported && rounded == 0 ? "G6" : "R", CultureInfo.InvariantCulture);
+            }
             if (value.Kind == MetricValueKind.Decimal && value.AsDecimal() != rounded)
                 text = value.AsDecimal().ToString(CultureInfo.InvariantCulture);
         }
