@@ -9,6 +9,7 @@ using System.Runtime.InteropServices;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
+using Microsoft.Win32;
 
 namespace Cerith.TelemetryService;
 
@@ -39,11 +40,16 @@ internal sealed class CodexQuotaAuthReader
     internal const int MaxFileBytes = 1024 * 1024;
     private readonly string? _codexHome;
     private readonly Func<byte[]> _loadIdentityKey;
+    private readonly Func<string[]> _readPolicyNames;
 
     public CodexQuotaAuthReader(string? codexHome = null, Func<byte[]>? loadIdentityKey = null)
+        : this(codexHome, loadIdentityKey, ReadWindowsPolicyNames) { }
+
+    internal CodexQuotaAuthReader(string? codexHome, Func<byte[]>? loadIdentityKey, Func<string[]> readPolicyNames)
     {
         _codexHome = codexHome;
         _loadIdentityKey = loadIdentityKey ?? LoadOrCreateProtectedIdentityKey;
+        _readPolicyNames = readPolicyNames ?? throw new ArgumentNullException(nameof(readPolicyNames));
     }
 
     public CodexAuthRead Read()
@@ -54,7 +60,8 @@ internal sealed class CodexQuotaAuthReader
 
         try
         {
-            if (HasManagedRouting(home) || HasNonstandardRouting(home))
+            if (Array.Exists(_readPolicyNames(), name => name.Equals("RequirementsPath", StringComparison.OrdinalIgnoreCase)) ||
+                HasManagedRouting(home) || HasNonstandardRouting(home))
                 return CodexAuthRead.Unsupported("route_unsupported");
         }
         catch (InvalidDataException) { return CodexAuthRead.Error("config_invalid"); }
@@ -114,6 +121,14 @@ internal sealed class CodexQuotaAuthReader
         return Path.GetFullPath(home);
     }
 
+    private static string[] ReadWindowsPolicyNames()
+    {
+        // A machine policy may redirect requirements away from ProgramData. Never follow its path.
+        using var machine = RegistryKey.OpenBaseKey(RegistryHive.LocalMachine, RegistryView.Registry64);
+        using var policy = machine.OpenSubKey(@"SOFTWARE\Policies\OpenAI\Codex", writable: false);
+        return policy?.GetValueNames() ?? [];
+    }
+
     private static bool HasManagedRouting(string home)
     {
         var programData = Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData);
@@ -165,6 +180,9 @@ internal sealed class CodexQuotaAuthReader
                 continue;
             }
             if (keys.Exists(IsRoutingKey)) return true;
+            // An inline features table can hide a non-Bearer runtime authentication mode.
+            if (root && keys.Count == 1 && keys[0] == "features" && value.StartsWith('{') &&
+                (value.Contains("runtime_agent_instances", StringComparison.OrdinalIgnoreCase) || value.Contains('\\'))) return true;
             brokerSettings |= keys.Exists(IsBrokerKey) ||
                 (value.StartsWith('{') && (inPolicyTable || IsPolicyTable(keys[0])));
             var key = keys[^1];
@@ -194,6 +212,7 @@ internal sealed class CodexQuotaAuthReader
         key.Equals("openai_base_url", StringComparison.OrdinalIgnoreCase) ||
         key.Equals("chatgpt_base_url", StringComparison.OrdinalIgnoreCase) ||
         key.Equals("usage_url", StringComparison.OrdinalIgnoreCase) ||
+        key.Equals("runtime_agent_instances", StringComparison.OrdinalIgnoreCase) ||
         key.Equals("forced_login_method", StringComparison.OrdinalIgnoreCase) ||
         key.Equals("allowed_chatgpt_workspaces", StringComparison.OrdinalIgnoreCase) ||
         key.Equals("model_provider", StringComparison.OrdinalIgnoreCase) ||

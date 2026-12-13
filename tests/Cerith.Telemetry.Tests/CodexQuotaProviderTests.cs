@@ -372,6 +372,7 @@ public sealed class CodexQuotaProviderTests
 
     [TestMethod]
     [DataRow("")]
+    [DataRow("features = { shell_tool = true }")]
     [DataRow("openai_base_url = \"https://route.invalid\"\n")]
     [DataRow("model = 'example'\nopenai_base_url = 'http://127.0.0.1:8080/v1' # inference\n[windows]\nsandbox = 'elevated'")]
     public async Task SendsOnlyTheFixedReadOnlyRequestAndPublishesWindowsAndPermission(string config)
@@ -1550,6 +1551,11 @@ public sealed class CodexQuotaProviderTests
     [DataRow("[permissions]\ndemo = {network = {credential_broker = true}}")]
     [DataRow("[features]\nnetwork_proxy = {credentials = {}}")]
     [DataRow("features.credential_masking = true")]
+    [DataRow("[features.runtime_agent_instances]\nenabled = true\nmode = 'assertion_only'")]
+    [DataRow("features.runtime_agent_instances.enabled = true")]
+    [DataRow("[features]\n\"runtime_agent_instances\" = true")]
+    [DataRow("features.\"runtime_agent_\\u0069nstances\" = {enabled = true}")]
+    [DataRow("features = { runtime_agent_instances = { enabled = true, mode = 'assertion_only' } }")]
     public async Task ModelEndpointDoesNotOverrideAnUnsupportedRoute(string blocked)
     {
         using var harness = new Harness();
@@ -1560,6 +1566,19 @@ public sealed class CodexQuotaProviderTests
         var snapshot = await ReadOneAsync(harness, Ids[0]);
         Assert.AreEqual(MetricState.Error, snapshot.State);
         Assert.AreEqual("route_unsupported", snapshot.ErrorCode);
+    }
+
+    [TestMethod]
+    [DataRow(false, "route_unsupported")]
+    [DataRow(true, "config_unavailable")]
+    public async Task WindowsRequirementsOverrideOrUnreadablePolicyBlocksAccountLookup(bool failure, string code)
+    {
+        using var harness = new Harness(() => failure ? throw new UnauthorizedAccessException("policy-canary") : ["requirementspath"]);
+        File.WriteAllText(Path.Combine(harness.Home, "config.toml"), "openai_base_url = 'https://inference.invalid'");
+        File.WriteAllText(Path.Combine(harness.Home, "auth.json"), "{}");
+        var points = await ReadAllAfterPublishAsync(harness);
+        Assert.AreEqual(0, harness.Handler.Requests.Length);
+        Assert.IsTrue(points.All(s => s.State == MetricState.Error && s.Value is null && s.ErrorCode == code));
     }
 
     [TestMethod, DoNotParallelize]
@@ -1587,7 +1606,9 @@ public sealed class CodexQuotaProviderTests
     }
 
     [TestMethod]
-    public async Task AccountRouteChangeDuringModelOverrideDiscardsPendingResponseAndCache()
+    [DataRow("chatgpt_base_url = 'https://other.invalid'")]
+    [DataRow("[features.runtime_agent_instances]\nenabled = true\nmode = 'assertion_only'")]
+    public async Task AccountRouteChangeDuringModelOverrideDiscardsPendingResponseAndCache(string changedPolicy)
     {
         using var harness = new Harness();
         var path = Path.Combine(harness.Home, "config.toml");
@@ -1598,7 +1619,7 @@ public sealed class CodexQuotaProviderTests
         harness.Time.Advance(CodexQuotaProvider.PollInterval);
         harness.Handler.Enqueue((_, _) =>
         {
-            File.WriteAllText(path, model + "chatgpt_base_url = 'https://other.invalid'");
+            File.WriteAllText(path, model + changedPolicy);
             return Task.FromResult(JsonResponse(harness.Fixture));
         });
         var points = await ReadAllAfterPublishAsync(harness);
@@ -1620,6 +1641,9 @@ public sealed class CodexQuotaProviderTests
             "usage_url = 'https://route.invalid'",
             "features.network_proxy = true\nopenai_base_url = 'https://inference.invalid'",
             "forced_login_method = 'api'",
+            "[features.runtime_agent_instances]\nenabled = true\nmode = 'assertion_only'",
+            "features = { runtime_agent_instances = true }",
+            "features = { \"runtime_agent_\\u0069nstances\" = true }",
             "[plugins.example]\nopenai_base_url = 'https://route.invalid'",
             "openai_base_url. = 'https://route.invalid'",
             "\"openai_base_url\" = 'https://route.invalid'",
@@ -1742,7 +1766,7 @@ public sealed class CodexQuotaProviderTests
         public CodexQuotaProvider Provider { get; }
         public MetricSnapshot[] ReadSnapshots { get; set; } = [];
 
-        public Harness()
+        public Harness(Func<string[]>? readPolicyNames = null)
         {
             Directory.CreateDirectory(Home);
             WriteAuth("synthetic-access-A", "synthetic-account-primary", "synthetic-subject-A", "synthetic-user-A");
@@ -1751,7 +1775,7 @@ public sealed class CodexQuotaProviderTests
                 var key = new byte[32];
                 Array.Fill(key, (byte)0x53);
                 return key;
-            });
+            }, readPolicyNames ?? (static () => []));
             Client = new HttpClient(Handler) { Timeout = Timeout.InfiniteTimeSpan };
             Provider = new CodexQuotaProvider(Registry, Bus, AuthReader, Client, Time, static _ => 0);
         }
