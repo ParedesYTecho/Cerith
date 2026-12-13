@@ -195,6 +195,28 @@ public sealed class CopilotQuotaAcquirerTests
     }
 
     [TestMethod]
+    public void EveryGitHubCliChildDisablesPromptsTelemetryAndUpdateNotifiers()
+    {
+        var inherited = new Dictionary<string, string?>
+        {
+            ["GH_PROMPT_DISABLED"] = "",
+            ["GH_TELEMETRY"] = "log",
+            ["GH_NO_UPDATE_NOTIFIER"] = "",
+            ["GH_NO_EXTENSION_UPDATE_NOTIFIER"] = ""
+        };
+
+        foreach (var request in Enum.GetValues<CopilotGhRequest>())
+        {
+            var child = CopilotQuotaAcquirer.CreateStartInfo(request, inherited).Environment;
+
+            Assert.AreEqual("false", child["GH_TELEMETRY"], request.ToString());
+            Assert.AreEqual("1", child["GH_NO_UPDATE_NOTIFIER"], request.ToString());
+            Assert.AreEqual("1", child["GH_NO_EXTENSION_UPDATE_NOTIFIER"], request.ToString());
+            Assert.AreEqual("1", child["GH_PROMPT_DISABLED"], request.ToString());
+        }
+    }
+
+    [TestMethod]
     public async Task ProcessOutputLimitTerminatesOversizedChildOutput()
     {
         var startInfo = CreatePowerShellStartInfo("[Console]::Out.Write('x' * 65536)");

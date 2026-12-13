@@ -347,16 +347,20 @@ Buckets are selected by source type, unit, and documented number where the famil
 
 ## CER-M3-004 — GitHub Copilot quota
 
+The [entitlement URL used by VS Code](https://github.com/microsoft/vscode/blob/b282b1ac7d9ade659e4789603d808dba7598f7d8/product.json#L142) is an internal GitHub endpoint, not a public REST contract. Cerith sets [GitHub CLI environment flags](https://cli.github.com/manual/gh_help_environment) on each child process to disable prompts, CLI telemetry and CLI/extension update notices. It does not change the user's CLI configuration.
+
 The accepted provider reuses the official GitHub CLI owner for bounded read-only authentication-status, user-identity, and Copilot quota requests, and accepts the github.com account route only. It checks that the authenticated identity is unchanged around acquisition. A bounded live check used the built production provider constructor and `PollOnceAsync` with the existing official CLI credential owner, without synthetic transport/parser substitutions, and compared available remaining-percent fields against the same account's official included-usage UI; those percentages agreed. This is `LIVE_VERIFIED` for those comparable observations only. The live source omitted per-bucket reset instants, which remain valueless `Unavailable`; a general UI billing reset is not assigned to individual buckets. Credential class/lifetime and automatic renewal remain UNKNOWN, and this evidence does not validate every bucket, entitlement, billing mode, or plan.
+
+On 2026-12-13, a separate production poll with GitHub CLI 2.95.0 and those flags supplied by the harness verified a stable account and a fresh, directly reported percentage. `LIVE_VERIFIED` here covers the provider, `MetricBus` and an in-memory `MetricIpcProtocol` round trip. All 13 descriptors arrived without errors or stale samples. The codec preserved the values and states without transmitting the history scope. This check did not validate a running pipe, widget, persisted history, workspace membership or the legacy Free fallback. Child flag overrides are tested separately with synthetic environments.
 
 | MetricId | Kind / unit / semantic type | Source meaning |
 | --- | --- | --- |
-| `ai.github_copilot.billing.token_based` | boolean / none / billing_mode | Direct `token_based_billing` indicator. |
-| `ai.github_copilot.quota.chat.percent_remaining` | double / % / quota_percent_remaining | Direct chat `percent_remaining`; no amount is inferred. |
+| `ai.github_copilot.billing.token_based` | boolean / none / billing_mode | Direct, optional account `token_based_billing` indicator. |
+| `ai.github_copilot.quota.chat.percent_remaining` | double / % / quota_percent_remaining | Direct chat `percent_remaining` or the explicit Free counter ratio below. |
 | `ai.github_copilot.quota.chat.reset_at` | DateTimeOffset / timestamp | Direct chat `quota_reset_at`. |
 | `ai.github_copilot.quota.chat.unlimited` | boolean / none / quota_unlimited | Direct chat `unlimited` flag. |
 | `ai.github_copilot.quota.chat.has_quota` | boolean / none / quota_source_flag | Raw chat `has_quota`; not an admission decision. |
-| `ai.github_copilot.quota.completions.percent_remaining` | double / % / quota_percent_remaining | Direct completions `percent_remaining`; no amount is inferred. |
+| `ai.github_copilot.quota.completions.percent_remaining` | double / % / quota_percent_remaining | Direct completions `percent_remaining` or the explicit Free counter ratio below. |
 | `ai.github_copilot.quota.completions.reset_at` | DateTimeOffset / timestamp | Direct completions `quota_reset_at`. |
 | `ai.github_copilot.quota.completions.unlimited` | boolean / none / quota_unlimited | Direct completions `unlimited` flag. |
 | `ai.github_copilot.quota.completions.has_quota` | boolean / none / quota_source_flag | Raw completions `has_quota`; not an admission decision. |
@@ -365,6 +369,8 @@ The accepted provider reuses the official GitHub CLI owner for bounded read-only
 | `ai.github_copilot.quota.premium_interactions.unlimited` | boolean / none / quota_unlimited | Direct premium-interactions `unlimited` flag. |
 | `ai.github_copilot.quota.premium_interactions.has_quota` | boolean / none / quota_source_flag | Raw premium-interactions `has_quota`; not an admission decision. |
 
+The [legacy Free counter path](COPILOT_FREE_QUOTA.md) is fixture-verified only. If a chat or completions snapshot is absent, the matching remaining and monthly counts can supply a calculated percentage with `Estimated` confidence and a distinct history scope. A missing account billing flag is unavailable, not false; it does not hide current quotas.
+
 `token_based_billing`, `quota_remaining`, and `credits_used` retain separate source meanings. Entitlement and legacy premium-request fields also remain distinct; amount fields are parser-only until their units and semantics are verified. `has_quota` is not authoritative under token-based billing. No credential-renewal class or silent future renewal is claimed.
 
 For all three buckets, the percentage is unavailable on an explicitly unlimited or zero entitlement. Neither has a finite positive denominator. A missing entitlement alone does not invalidate a directly reported percentage. This follows the first-party VS Code handling of [uncapped seats](https://github.com/microsoft/vscode/blob/b282b1ac7d9ade659e4789603d808dba7598f7d8/src/vs/workbench/services/chat/common/chatEntitlementService.ts#L878-L897) and [unallocated categories](https://github.com/microsoft/vscode/blob/b282b1ac7d9ade659e4789603d808dba7598f7d8/src/vs/workbench/services/chat/common/chatEntitlementService.ts#L1000-L1026). The reset, unlimited flag and raw has-quota flag remain independent. A new snapshot replaces the previous percentage, including after a budget change on the same account.
@@ -372,6 +378,8 @@ For all three buckets, the percentage is unavailable on an explicitly unlimited 
 A [shared organization pool](https://docs.github.com/en/copilot/concepts/billing-and-usage/organizations-and-enterprises/budgets) is not an individual seat balance. The [Copilot SDK](https://github.com/github/copilot-sdk/blob/7c74ceaef6dfd3fcd8936f03d24540c6aeef7cfe/java/sdk/src/generated/java/com/microsoft/copilot/generated/rpc/CopilotUserResponseQuotaSnapshotsPremiumInteractions.java#L23-L47) distinguishes included percentage, additional use and permission to incur overages. A zero remaining percentage can coexist with enabled overages. The signed-in account alone does not establish trial eligibility, a trial end, a model-specific allowance or a spending limit. Do not infer these from the plan name, credit activity or reset date.
 
 ## CER-M3-004 — OpenCode Go quota
+
+See [automatic refresh and transport evidence](OPENCODE_GO_REFRESH.md). A response spanning a clock discontinuity cannot repopulate invalidated quota windows; server throttling and credential rejections still apply.
 
 The provider makes bounded bearer GET requests only to `https://opencode.ai/inference/go/v1/usage`, the [official Go usage API](https://github.com/anomalyco/opencode/blob/7aceb4b1c581962b247f9696f409ca2eb7726dd8/services/site/src/docs/content/console/go.mdx) checked 2026-12-13. It does not follow redirects or try the earlier `/zen` path. A non-empty `OPENCODE_AUTH_CONTENT` is the selected source; otherwise the reader uses `XDG_DATA_HOME/opencode/auth.json` or its built-in user-profile store. An invalid selected source, including a document with duplicate JSON properties, fails closed without selecting the last key or falling back to an older store. Only the API-key auth type is supported. A source or key change clears incompatible cache and cancels in-flight acquisition and pending publication. Setup and live-account validation remain pending; no MFA was encountered.
 

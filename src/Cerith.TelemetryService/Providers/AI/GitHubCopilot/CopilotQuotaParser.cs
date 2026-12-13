@@ -38,28 +38,35 @@ internal static class CopilotQuotaParser
             if (expectedAccountId.HasValue && accountId != expectedAccountId.Value)
                 throw new CopilotQuotaParseException("identity_mismatch");
 
-            var tokenBasedBilling = ReadRequiredBoolean(root, "token_based_billing");
+            bool? tokenBasedBilling = root.TryGetProperty("token_based_billing", out _)
+                ? ReadRequiredBoolean(root, "token_based_billing") : null;
             var accountKey = HashAccountId(accountId);
             var buckets = new Dictionary<string, CopilotQuotaBucket>(StringComparer.Ordinal);
-
-            if (!root.TryGetProperty("quota_snapshots", out var rawBuckets) || rawBuckets.ValueKind == JsonValueKind.Null)
-                return new CopilotQuotaReading(accountKey, tokenBasedBilling, buckets);
-
-            if (rawBuckets.ValueKind != JsonValueKind.Object)
-                throw InvalidResponse();
-            EnsureUniqueProperties(rawBuckets);
-
-            foreach (var property in rawBuckets.EnumerateObject())
+            // Bucket flags can contradict an account flag but cannot establish it.
+            var observedBilling = tokenBasedBilling;
+            if (root.TryGetProperty("quota_snapshots", out var rawBuckets) && rawBuckets.ValueKind != JsonValueKind.Null)
             {
-                if (buckets.Count == MaxBuckets || !SupportedBuckets.Contains(property.Name) ||
-                    buckets.ContainsKey(property.Name) || property.Value.ValueKind != JsonValueKind.Object)
-                    throw new CopilotQuotaParseException("unsupported_bucket");
-                EnsureUniqueProperties(property.Value);
+                if (rawBuckets.ValueKind != JsonValueKind.Object) throw InvalidResponse();
+                EnsureUniqueProperties(rawBuckets);
+                foreach (var property in rawBuckets.EnumerateObject())
+                {
+                    if (buckets.Count == MaxBuckets || !SupportedBuckets.Contains(property.Name) ||
+                        property.Value.ValueKind != JsonValueKind.Object)
+                        throw new CopilotQuotaParseException("unsupported_bucket");
+                    EnsureUniqueProperties(property.Value);
+                    if (property.Value.TryGetProperty("token_based_billing", out _))
+                    {
+                        var flag = ReadRequiredBoolean(property.Value, "token_based_billing");
+                        if (observedBilling.HasValue && observedBilling.Value != flag) throw InvalidResponse();
+                        observedBilling = flag;
+                    }
 
-                buckets.Add(property.Name, ParseBucket(property.Value, tokenBasedBilling));
+                    buckets.Add(property.Name, ParseBucket(property.Value));
+                }
             }
 
-            return new CopilotQuotaReading(accountKey, tokenBasedBilling, buckets);
+            return new CopilotQuotaReading(accountKey, tokenBasedBilling, buckets,
+                observedBilling == true ? null : ReadFreePercentages(root, buckets));
         }
         catch (CopilotQuotaParseException)
         {
@@ -103,14 +110,37 @@ internal static class CopilotQuotaParser
         }
     }
 
-    private static CopilotQuotaBucket ParseBucket(JsonElement raw, bool tokenBasedBilling)
+    private static IReadOnlyDictionary<string, double>? ReadFreePercentages(JsonElement root,
+        IReadOnlyDictionary<string, CopilotQuotaBucket> snapshots)
+    {
+        // VS Code's legacy Free SKU reports remaining counts, not consumed tokens. Never
+        // synthesize a replacement for a modern snapshot, even an empty or uncapped seat.
+        if (!root.TryGetProperty("access_type_sku", out var sku) || sku.ValueKind != JsonValueKind.String ||
+            !sku.ValueEquals("free_limited_copilot"u8) ||
+            !root.TryGetProperty("limited_user_quotas", out var remaining) || remaining.ValueKind != JsonValueKind.Object ||
+            !root.TryGetProperty("monthly_quotas", out var monthly) || monthly.ValueKind != JsonValueKind.Object)
+            return null;
+
+        EnsureUniqueProperties(remaining);
+        EnsureUniqueProperties(monthly);
+        var percentages = new Dictionary<string, double>(StringComparer.Ordinal);
+        foreach (var name in new[] { "chat", "completions" })
+        {
+            if (snapshots.ContainsKey(name) ||
+                !monthly.TryGetProperty(name, out var total) || total.ValueKind != JsonValueKind.Number ||
+                !total.TryGetInt32(out var limit) || limit <= 0 ||
+                !remaining.TryGetProperty(name, out var count) || count.ValueKind != JsonValueKind.Number ||
+                !count.TryGetInt32(out var left) || left < 0 || left > limit)
+                continue;
+            percentages.Add(name, 100d * left / limit);
+        }
+        return percentages;
+    }
+
+    private static CopilotQuotaBucket ParseBucket(JsonElement raw)
     {
         var unlimited = ReadRequiredBoolean(raw, "unlimited");
         var hasQuota = ReadOptionalBoolean(raw, "has_quota");
-        if (raw.TryGetProperty("token_based_billing", out var bucketBilling) &&
-            (bucketBilling.ValueKind is not JsonValueKind.True and not JsonValueKind.False ||
-             bucketBilling.GetBoolean() != tokenBasedBilling))
-            throw InvalidResponse();
 
         var entitlement = ReadOptionalFiniteNumber(raw, "entitlement");
         var creditsUsed = ReadOptionalNonNegativeNumber(raw, "credits_used");
@@ -225,8 +255,9 @@ internal static class CopilotQuotaParser
 
 internal sealed record CopilotQuotaReading(
     string StableAccountKey,
-    bool TokenBasedBilling,
-    IReadOnlyDictionary<string, CopilotQuotaBucket> Buckets)
+    bool? TokenBasedBilling,
+    IReadOnlyDictionary<string, CopilotQuotaBucket> Buckets,
+    IReadOnlyDictionary<string, double>? FreePercentages = null)
 {
     public override string ToString() => nameof(CopilotQuotaReading);
 }
