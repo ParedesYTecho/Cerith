@@ -359,7 +359,8 @@ All components bind by exact `MetricId` and share one subscription per id.
 - **Configure metrics** — a dialog to add, remove, reorder and edit components (kind, `MetricId`, number format, range). Save validates and persists before replacing live subscriptions; Cancel changes nothing. Corrupt or unsupported stored layouts are preserved and never overwritten.
 
 - **Tray icon** — left click shows or hides the window; right click offers Show/Hide, History, Compact/Expand, Start with Windows (a per-user Run entry, off by default) and Quit. Closing the window still exits the app; it stops the service unless Start with Windows is on.
-- **PresentMon hint** — when the PresentMon service is not installed, composition details start with one line linking to its official download.
+- **Sources** — open from the widget footer, even when the layout cannot be edited or no source is enabled. The native selector starts with every source off, keeps history separate and explains local reads and network access. Expand a compact widget first. Save requests a service restart in this session; until confirmed, earlier collection may continue. See [source controls](SECURITY_PRIVACY.md#choose-sources-in-the-widget). Native selector with synthetic settings at 96 DPI: [dark, default](assets/sources-dark-default.png) and [light, minimum](assets/sources-light-minimum.png). These captures do not exercise service restart.
+- **PresentMon hint** — when gaming is enabled and the PresentMon service is not installed, composition details start with one line linking to its official download.
 
 The normal window's position and size and the compact flag are saved to `window.json` beside the layout database when the app closes and restored on start if they still fit a connected display. A minimized, maximized or `--secondary-display` session does not overwrite them.
 

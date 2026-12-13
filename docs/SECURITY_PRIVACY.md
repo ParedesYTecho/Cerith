@@ -5,9 +5,58 @@
 Launching WidgetHost can start the local TelemetryService in the signed-in user's session. Hiding the widget leaves collection active. Quitting normally asks the service to stop unless Start with Windows is enabled. A service can remain after a UI crash.
 
 - Hardware readings, game metrics and the selected application label can reach local IPC and history. Treat the game label as personal activity. Full-screen detection can select a non-game.
-- Registered AI providers start with the service. When supported clients and authorization are available, some use authenticated network requests to the original provider. Others query local applications, command-line tools or a local database. Review [quota acquisition](PROVIDERS_AI_QUOTAS.md) and [activity fields](AI_TELEMETRY.md) before running. A Cerith cloud account is unnecessary.
+- Only explicitly enabled AI providers start with the service. When supported clients and authorization are available, some use authenticated network requests to the original provider. Others query local applications, command-line tools or a local database. Review [quota acquisition](PROVIDERS_AI_QUOTAS.md) and [activity fields](AI_TELEMETRY.md) before running. A Cerith cloud account is unnecessary.
 - History lives in `%LOCALAPPDATA%\Cerith\history.db`. Raw readings, aggregates, gaming sessions and observed AI events have different [retention rules](ARCHITECTURE.md#history-store). The recorder stores selected metadata including model and provider identifiers and token counts. Even compact aliases can identify a user. The database, WAL, backups and exports need the same care as other private user files. Cerith does not add database encryption.
-- Quitting does not delete history. Source-by-source controls, retention settings and in-app erasure are [open release work](ROADMAP.md). A local pipe restricted to the current user does not isolate other processes running as that user. Concurrent Windows sign-in isolation needs testing.
+- Quitting does not delete history. In-app retention settings and erasure are [open release work](ROADMAP.md). A local pipe restricted to the current user does not isolate other processes running as that user. Concurrent Windows sign-in isolation needs testing.
+
+## Choose sources in the widget
+
+**First run and upgrades:** no grants means **no collection**, including hardware. A
+signed-in client, old history, a configured metric, startup registration or `--pid` is not
+consent. Stop previous builds across all sessions before upgrading. Use a matched pair.
+
+Open **Sources** next to History. Review the local and network disclosures and select
+individual readers. **Record local history** is a separate choice. Cancel or Escape
+discards the draft. **Save and restart** saves the entire list and asks this session's
+service to restart if needed. Confirmation means the matching service loaded those
+permissions, not that any reading succeeded. Until confirmed, earlier collection can
+continue, including requests already in flight. If another login or older version owns
+the service, stop it there, then restart Cerith. Merely reopening the widget does not
+revoke a grant. No Windows setting is required.
+
+The shared file is `%LOCALAPPDATA%\Cerith\sources.json` (UTF-8). For example, to collect live hardware and the Codex allowance and **not** record either:
+
+```json
+{"version":1,"enabled":["hardware","codex"]}
+```
+
+Set `"enabled":[]` to allow nothing. The service reads the list once at startup, before
+constructing collectors. Cerith serializes editors via a sibling lock, checks the original
+document and publishes a complete file in the same directory. It cannot synchronize with
+arbitrary external editors. Stop both processes before editing manually.
+
+| Exact name | What it permits |
+| --- | --- |
+| `hardware` | Local hardware discovery and sensor readings. |
+| `gaming` | PresentMon and selected application activity, including foreground detection unless a PID is specified. |
+| `codex`, `cursor`, `zcode`, `opencode-go`, `command-code` | Each name independently permits the corresponding client's local authorization lookup and authenticated quota requests. |
+| `antigravity` | Local process discovery and authenticated requests to the running client. |
+| `ark-coding-plan`, `ark-agent-plan`, `github-copilot`, `kiro`, `qoder-cn` | Each independently permits its CLI integration, which may contact the provider. |
+| `opencode-activity` | Local activity database reads, independent of OpenCode Go quota access. |
+| `history` | Open or upgrade the history writer and record **all** enabled sources; never turns on another source. |
+
+Disabling recording does not delete data or prevent manually viewing existing history.
+There is not yet a per-source recording filter. Do not enable `history` if any active
+source should remain live-only. For easier recovery, stop both processes and back up the
+database and sidecars before enabling recording after an upgrade.
+
+The file is limited to 4096 bytes. Names are case-sensitive. Unknown fields or names,
+duplicates, malformed content and unsupported versions invalidate the entire file.
+Missing, unreadable or invalid settings leave every source disabled **at startup**;
+the local pipe remains available. The selector does not overwrite unknown or damaged
+settings. Back up the file and repair it before trying again. Reparse points for the
+Cerith folder or file are unsupported. These controls are preferences, not a security
+boundary against other processes running as this user.
 
 ## Secrets
 
@@ -65,7 +114,7 @@ Use:
 
 Future Test / Diagnostic Session capture is explicit, bounded and user-initiated.
 
-By default it stays local and may record all Cerith-observable metric samples for the selected session plus the sanitized diagnostics needed to interpret them. It must not expand “capture everything” into unrestricted collection of:
+By default it stays local and may record all Cerith-observable metric samples for the selected session plus the sanitized diagnostics needed to interpret them. It must not expand "capture everything" into unrestricted collection of:
 
 - credentials or secrets;
 - cookies or authorization material;

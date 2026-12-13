@@ -73,7 +73,7 @@ internal sealed class ServiceSupervisor(string servicePath)
             _started = Process.Start(new ProcessStartInfo(servicePath)
             {
                 // Older binaries must reject the launch before opening the shared store.
-                ArgumentList = { MetricIpcProtocol.LaunchArgument },
+                ArgumentList = { MetricIpcProtocol.LaunchArgument, MetricIpcProtocol.ConsentArgument },
                 UseShellExecute = false,
                 CreateNoWindow = true,
                 WorkingDirectory = Path.GetDirectoryName(servicePath)!

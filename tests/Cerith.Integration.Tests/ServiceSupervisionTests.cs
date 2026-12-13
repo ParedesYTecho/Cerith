@@ -126,6 +126,32 @@ public sealed class ServiceSupervisionTests
     }
 
     [TestMethod]
+    public void ServiceConfirmationRequiresMatchingGrantsSessionAndVersion()
+    {
+        var directory = Directory.CreateTempSubdirectory("cerith-service-policy-");
+        try
+        {
+            var account = Guid.NewGuid().ToString("N");
+            var names = new InstanceNames(account, 2, 2);
+            var original = SourcePermissions.Load(directory.FullName).Save(["hardware", "codex"]);
+            var reordered = original.Save(["codex", "hardware"]);
+            var revoked = reordered.Save(["hardware"]);
+            var marker = names.Policy(original);
+            using (var running = SingleInstance.TryAcquire(marker, () => { }))
+            {
+                Assert.IsNotNull(running);
+                Assert.IsTrue(SingleInstance.IsRunning(names.Policy(reordered)));
+                Assert.IsFalse(SingleInstance.IsRunning(names.Policy(revoked)));
+                Assert.IsFalse(SingleInstance.IsRunning(new InstanceNames(account, 2, 1).Policy(original)));
+                Assert.IsFalse(SingleInstance.IsRunning(new InstanceNames(account, 1, 2).Policy(original)));
+                Assert.IsFalse(SingleInstance.IsRunning(new InstanceNames(account + "b", 2, 2).Policy(original)));
+            }
+            Assert.IsFalse(SingleInstance.IsRunning(marker));
+        }
+        finally { directory.Delete(recursive: true); }
+    }
+
+    [TestMethod]
     public void SecondInstanceIsRefusedUntilTheFirstEnds()
     {
         var name = $@"Local\Cerith.Test.{Guid.NewGuid():N}";
