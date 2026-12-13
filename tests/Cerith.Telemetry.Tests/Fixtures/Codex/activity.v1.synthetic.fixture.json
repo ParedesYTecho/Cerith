@@ -1,0 +1,29 @@
+{
+  "contract": "cerith.codex.activity-projection.v1",
+  "release": "rust-v0.177.4",
+  "revision": "50c90d2e9294930c2a5ee77eb106498f1e2a096e",
+  "synthetic": true,
+  "columns": ["case", "kind", "origin", "turn", "response", "written_ms", "counts", "expected"],
+  "counts": ["input_tokens", "output_tokens", "total_tokens"],
+  "sequence": [
+    ["first", "token_usage_record", 1, 1, 1, 1000, [8, 2, 10], "candidate"],
+    ["same-ms", "token_usage_record", 1, 1, 2, 1000, [8, 2, 10], "candidate"],
+    ["copied-root", "token_usage_record", 1, 1, 1, 1000, [8, 2, 10], "duplicate"],
+    ["rotated-replay", "token_usage_record", 1, 1, 1, 2000, [8, 2, 10], "duplicate"],
+    ["fork-inherited", "token_usage_record", 1, 1, 2, 3000, [8, 2, 10], "duplicate"],
+    ["fork-new", "token_usage_record", 2, 2, 3, 3000, [7, 0, 7], "candidate"],
+    ["compaction-copy", "compacted", 2, 2, 3, 4000, [7, 0, 7], "ignore"],
+    ["limit-refresh", "token_count", 2, 2, null, 4100, [23, 4, 27], "ignore"],
+    ["incomplete-with-usage", "token_usage_record", 2, 3, 4, 4200, [9, 1, 10], "candidate"],
+    ["missing-id", "token_usage_record", 2, 3, null, 4300, [9, 1, 10], "reject"],
+    ["missing-count", "token_usage_record", 2, 3, 5, 4400, [9, null, 10], "reject"],
+    ["negative-count", "token_usage_record", 2, 3, 6, 4500, [9, -1, 8], "reject"],
+    ["conflicting-usage", "token_usage_record", 1, 1, 2, 4600, [8, 3, 11], "quarantine"],
+    ["ambiguous-origin", "token_usage_record", 3, 4, 3, 4700, [7, 0, 7], "quarantine"],
+    ["repeat-conflict", "token_usage_record", 1, 1, 2, 1000, [8, 2, 10], "quarantine"]
+  ],
+  "surviving_candidates": [1, 4],
+  "proven_account": false,
+  "proven_success": false,
+  "publishable": false
+}
