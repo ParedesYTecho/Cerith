@@ -82,13 +82,107 @@ public sealed class GameDetectionTests
     }
 
     [TestMethod]
+    public void BackgroundFramesCannotCompleteProbationAndAProvenGameSurvivesAltTab()
+    {
+        var selector = Probing();
+        Step(selector, Game, true, true, Seconds(3));
+        Step(selector, Game, true, true, Seconds(4));
+        foreach (var t in new[] { 5, 6, 7, 8 })
+            Assert.IsTrue(Step(selector, Desktop, true, true, Seconds(t)).Probation);
+
+        Assert.IsTrue(Step(selector, Game, true, true, Seconds(9)).Probation);
+        Assert.IsTrue(Step(selector, Game, true, true, Seconds(11)).Probation);
+        var confirmed = Step(selector, Game, true, true, Seconds(12));
+        Assert.AreEqual(new GameTarget(Game.ProcessId, false, Game.CreatedAt), confirmed);
+        Assert.AreEqual(confirmed, Step(selector, Desktop, true, true, Seconds(13)));
+    }
+
+    [TestMethod]
+    public void ANewWindowOrThreadForTheSameProcessNeedsItsOwnFrameProof()
+    {
+        foreach (var changed in new[] { Game with { Window = Game.Window with { Handle = 35 } },
+            Game with { Window = Game.Window with { ThreadId = 36 } } })
+        {
+            var selector = Probing();
+            Step(selector, Game, true, true, Seconds(3));
+            Step(selector, Game, true, true, Seconds(5));
+            Assert.IsTrue(Step(selector, changed, true, true, Seconds(6)).Probation);
+            Assert.IsTrue(Step(selector, changed, true, true, Seconds(8)).Probation);
+            Assert.AreEqual(new GameTarget(Game.ProcessId, false, Game.CreatedAt),
+                Step(selector, changed, true, true, Seconds(9)));
+        }
+    }
+
+    [TestMethod]
+    public void AChangeDuringTheQualifyingPollRevokesAllPriorFrameEvidence()
+    {
+        foreach (var after in new ForegroundSample?[] { null, OtherGame, Game with { CreatedAt = 102 },
+            Game with { Window = Game.Window with { ProcessId = 999 } },
+            Game with { Window = Game.Window with { Handle = 35 } },
+            Game with { Window = Game.Window with { ThreadId = 36 } },
+            Game with { Window = Game.Window with { CoversMonitor = false } } })
+        {
+            var selector = Probing();
+            Step(selector, Game, true, true, Seconds(3));
+            Step(selector, Game, true, true, Seconds(5));
+            selector.Next(Game, true, Seconds(6));
+            Assert.IsTrue(selector.Observe(Game, after, Seconds(6)).Probation);
+            Assert.IsTrue(Step(selector, Game, true, true, Seconds(7)).Probation);
+            Assert.IsTrue(Step(selector, Game, true, true, Seconds(9)).Probation);
+            Assert.AreEqual(new GameTarget(Game.ProcessId, false, Game.CreatedAt),
+                Step(selector, Game, true, true, Seconds(10)));
+        }
+    }
+
+    [TestMethod]
+    [DataRow(false)]
+    [DataRow(true)]
+    public async Task OnlyFreshProbationFramesRecheckTheForegroundAfterPolling(bool loseFocusDuringPoll)
+    {
+        using var bus = new MetricBus(1);
+        var game = CurrentGame();
+        ForegroundSample? foreground = game;
+        var reads = 0;
+        var tick = 0;
+        var confirmation = loseFocusDuringPoll ? 17 : 10;
+        using var provider = new PresentMonTelemetryProvider(new MetricRegistry(), bus, null,
+            _ => new Capture(() =>
+            {
+                if (loseFocusDuringPoll && tick == 10) foreground = null;
+                return true;
+            }), _ => "SomeGame",
+            readForeground: () => { reads++; return foreground; }, clock: () => Seconds(tick * 0.5));
+
+        // The last tick is a switch to the desktop after confirmation: the session must continue.
+        for (; tick <= confirmation + 1; tick++)
+        {
+            foreground = tick > confirmation ? null : game;
+            var result = await PublishAsync(provider, bus);
+            if (tick < confirmation)
+            {
+                Assert.IsNull(result.Application.Value);
+                Assert.IsNull(result.Fps.Value);
+            }
+            else
+            {
+                Assert.AreEqual("SomeGame", result.Application.Value!.Value.AsString());
+                Assert.AreEqual(60d, result.Fps.Value!.Value.AsDouble());
+            }
+        }
+        const int firstProbationTick = 4;
+        Assert.AreEqual(tick + (confirmation - firstProbationTick + 1), reads);
+    }
+
+    [TestMethod]
     public void WindowChangesDoNotDropAProvenGameButProcessReplacementRestartsDwell()
     {
         var selector = Probing();
         Step(selector, Game, true, true, Seconds(3));
         Step(selector, Game, true, true, Seconds(5));
+        var confirmed = Step(selector, Game, true, true, Seconds(6));
+        Assert.AreEqual(new GameTarget(100, false, Game.CreatedAt), confirmed);
         var reparented = Game with { Window = Game.Window with { Handle = 31 } };
-        Assert.AreEqual(new GameTarget(100, false, Game.CreatedAt), Step(selector, reparented, true, true, Seconds(6)));
+        Assert.AreEqual(confirmed, Step(selector, reparented, true, true, Seconds(6.5)));
         var replacement = reparented with { CreatedAt = 102 };
         Assert.IsNull(selector.Next(replacement, true, Seconds(7)).ProcessId);
         Assert.AreEqual(new GameTarget(100, true, 102), selector.Next(replacement, true, Seconds(9)));
@@ -128,7 +222,7 @@ public sealed class GameDetectionTests
         Step(selector, Game, true, true, Seconds(14));
         Step(selector, Game, true, true, Seconds(16));
         Assert.IsTrue(selector.Next(Game, true, Seconds(16.5)).Probation);
-        Assert.IsNull(selector.Observe(true, Seconds(17)).ProcessId);
+        Assert.IsNull(selector.Observe(Game, Game, Seconds(17)).ProcessId);
     }
 
     [TestMethod]
@@ -139,15 +233,19 @@ public sealed class GameDetectionTests
     {
         using var bus = new MetricBus(1);
         var clock = TimeSpan.Zero;
+        var reads = 0;
+        var game = CurrentGame();
         using var provider = new PresentMonTelemetryProvider(new MetricRegistry(), bus, null,
             _ => new Capture(() => fresh || clock < Seconds(second)), _ => "SomeGame",
-            readForeground: () => CurrentGame(),
+            readForeground: () => { reads++; return game; },
             clock: () => clock);
 
         foreach (var time in new[] { 0, 2, 2.5, (double)second })
         {
             clock = Seconds(time);
+            var before = reads;
             var result = await PublishAsync(provider, bus);
+            if (time == second && !fresh) Assert.AreEqual(before + 1, reads);
             Assert.IsNull(result.Application.Value);
             Assert.IsNull(result.Fps.Value);
         }
@@ -291,7 +389,7 @@ public sealed class GameDetectionTests
     private static GameTarget Step(GameTargetSelector selector, ForegroundSample sample, bool alive, bool fresh, TimeSpan at)
     {
         selector.Next(sample, alive, at);
-        return selector.Observe(fresh, at);
+        return selector.Observe(sample, fresh ? sample : null, at);
     }
 
     private static GameTargetSelector Probing()
