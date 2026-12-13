@@ -73,8 +73,11 @@ internal static class KiroQuotaParser
         JsonElement identityObject = root;
         if (TryGetAlias(root, "userInfo", "user_info", out var userInfo, out var duplicate))
         {
+            // Never ignore part of a series identity split between the root and userInfo.
             if (duplicate || userInfo.ValueKind != JsonValueKind.Object ||
-                TryGetAlias(root, "userId", "user_id", out _, out _)) return null;
+                TryGetAlias(root, "userId", "user_id", out _, out _) ||
+                TryGetAlias(root, "accountId", "account_id", out _, out _) ||
+                TryGetAlias(root, "profileArn", "profile_arn", out _, out _)) return null;
             identityObject = userInfo;
         }
 

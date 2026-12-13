@@ -560,6 +560,10 @@ public sealed class KiroQuotaProviderTests
     [DataRow("identity_unavailable", "profile-and-email-only")]
     [DataRow("identity_unavailable", "conflicting-levels")]
     [DataRow("identity_unavailable", "ambiguous-alias")]
+    [DataRow("identity_unavailable", "split-account")]
+    [DataRow("identity_unavailable", "split-profile")]
+    [DataRow("identity_unavailable", "conflicting-account")]
+    [DataRow("identity_unavailable", "conflicting-profile")]
     public async Task InvalidResponseEvictsTheOwnerCacheBeforeTimeoutAndRecovery(string reason, string scenario)
     {
         using var bus = new MetricBus(8);
@@ -574,6 +578,12 @@ public sealed class KiroQuotaProviderTests
             "profile-and-email-only" => Ready(valid.Replace("\"userId\"", "\"email\"")),
             "conflicting-levels" => Ready(valid.Replace("\"userInfo\"", "\"user_id\":\"synthetic-user-b\",\"userInfo\"")),
             "ambiguous-alias" => Ready(valid.Replace("\"userId\"", "\"user_id\":\"synthetic-user-b\",\"userId\"")),
+            "split-account" => Ready("""{"userInfo":{"userId":"synthetic-user-a"},"accountId":"synthetic-account-b"}"""),
+            "split-profile" => Ready("""{"user_info":{"user_id":"synthetic-user-a"},"profile_arn":"synthetic-profile-b"}"""),
+            "conflicting-account" => Ready(valid.Replace("\"userInfo\"",
+                "\"account_id\":\"synthetic-account-b\",\"userInfo\"")),
+            "conflicting-profile" => Ready(valid.Replace("\"userInfo\"",
+                "\"profileArn\":\"synthetic-profile-b\",\"userInfo\"")),
             "protocol" => KiroAcquisition.Error("protocol_invalid"),
             _ => throw new ArgumentOutOfRangeException(nameof(scenario))
         };
