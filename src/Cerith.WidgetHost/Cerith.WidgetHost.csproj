@@ -16,7 +16,9 @@
   <!-- Publishing an unpackaged WinUI app otherwise leaves out the .pri and .xbf files it loads at start. -->
   <Target Name="CopyXamlResourcesToPublish" AfterTargets="Publish">
     <ItemGroup>
-      <XamlResource Include="$(OutDir)*.xbf;$(OutDir)$(AssemblyName).pri" />
+      <XamlResource Include="@(ApplicationDefinition->'$(OutDir)%(Filename).xbf')" />
+      <XamlResource Include="@(Page->'$(OutDir)%(Filename).xbf')" />
+      <XamlResource Include="$(OutDir)$(AssemblyName).pri" />
     </ItemGroup>
     <Copy SourceFiles="@(XamlResource)" DestinationFolder="$(PublishDir)" />
   </Target>

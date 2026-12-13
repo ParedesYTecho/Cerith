@@ -75,7 +75,9 @@ dotnet test Cerith.sln -c Release --no-build
 ./publish/Cerith.WidgetHost.exe
 ```
 
-Publish into an empty folder to avoid stale dependencies. If `publish` already contains files, use a fresh path with `./publish.ps1 -Output ./tmp/new-build` and launch `Cerith.WidgetHost.exe` there.
+Use a path that does not exist yet, for example `./publish.ps1 -Output ./tmp/new-build`. The script rebuilds both projects without shipping local debug paths or symbols, then renames a sibling staging directory into place. It never replaces an existing destination, even an empty one. An interrupted `cerith-*.tmp` directory is not a runnable build.
+
+To check the package without launching it, run `pwsh -NoProfile -File ./tools/tests/test_publish.ps1` on Windows. The test keeps its output in `artifacts` for inspection.
 
 The app starts TelemetryService with all collection off unless you have opted in. Open [Sources](docs/SECURITY_PRIVACY.md#choose-sources-in-the-widget) beside History to allow individual readings and optional recording. Start with Windows is optional. Configure the widget with exact [metric IDs](docs/METRICS.md). Open History from the widget or tray.
 
