@@ -13,6 +13,6 @@ Cerith has public source. Apply this checklist to a specific binary candidate be
 
 - [ ] Rebuild from a clean checkout. Release build clean, tests pass, independent reviews complete, CI green at the release head. Confirm Protect Main rules remain in force.
 - [ ] Inspect tracked assets, history and release contents. Run redacted secret and dependency vulnerability scans. Check private reporting and response contacts. Confirm repository alert, secret scanning and push protection choices with the owner.
-- [ ] Reconcile the published folder against [third-party notices](THIRD-PARTY-NOTICES.md), full license texts, copyright lines, source obligations, file exceptions and [Windows linking permission](LICENSE-EXCEPTION.md). Clear the name and artwork.
+- [ ] Reconcile the published folder against [third-party notices](THIRD-PARTY-NOTICES.md), the [candidate resource provenance](docs/RESOURCE_PROVENANCE.md), full license texts, copyright lines, source obligations, file exceptions and [Windows linking permission](LICENSE-EXCEPTION.md). Clear the name and artwork.
 - [ ] Test installation, startup, upgrade, power loss during migration, rollback and uninstall with retained and removed data. Verify recovery from a backup before downgrading an incompatible schema.
 - [ ] Document artifact provenance, checksums, signing, update verification, revocation and support channels. Verify release permissions. Obtain explicit owner authorization before signing or publishing.
