@@ -4,6 +4,43 @@
 
 Cerith is [GPL-3.0-or-later with a Windows linking permission](../LICENSE-EXCEPTION.md). That permission does not replace third-party terms. Use the [component inventory](../THIRD-PARTY-NOTICES.md) for attribution and pinned sources.
 
+## Local candidate and copy check
+
+On Windows, start in a clean, trusted Git checkout with the [build prerequisites](../README.md#build-from-source).
+Use a new output directory under the ignored `artifacts` folder:
+
+```powershell
+pwsh -NoProfile -File ./tools/tests/test_candidate.ps1 -Output ./artifacts/qa-01
+```
+
+Only `qa-01/candidate` contains the unsigned ZIP, the payload's SHA-256 manifest and a
+`SHA256SUMS` for both. The surrounding test directory includes deliberately broken copies:
+never run or distribute those. A failed run is not a candidate. Nothing is installed,
+launched, signed or uploaded. Keep each prior build in its own directory.
+
+The [packager](../tools/pack-candidate.ps1) checks the source revision on both executables
+and the three Cerith assemblies. It rejects mixed versions, missing resources, links,
+unknown files and changed notices. The [binary inventory](../tools/win-x64.sha256) pins the
+36 NuGet DLLs and the PresentMon loader. When dependencies change, repeat the archive
+checks below against the actual candidate, review the licences and pin only verified files.
+Do not regenerate the list from an unverified publish.
+
+The test reads back every ZIP entry and compares two repacks, with changed file timestamps,
+using the same payload and compression runtime. It compares an extracted file list and hashes
+against the original manifest and detects a damaged incoming copy while the previous slot
+still verifies. This is a side-by-side copy test, not a clean Windows install, upgrade, schema
+migration, rollback or uninstall. It does not establish reproducibility across source builds,
+SDKs or compressor versions. A revision string is not authentication. Compare the ZIP and
+manifest with hashes from an independent trusted source before using them.
+
+To inspect a trusted, unpacked copy against the matching checkout without packaging it again:
+
+```powershell
+$observed = @(./tools/pack-candidate.ps1 -Source ./artifacts/qa-01/previous-slot)
+$expected = Get-Content -Path ./artifacts/qa-01/candidate/*.sha256
+if (Compare-Object $expected $observed -CaseSensitive) { throw 'Copy differs from candidate.' }
+```
+
 ## DLLs matched to installed NuGet archives
 
 For each local `.nupkg`, check the ID and version in its `.nuspec`, then compare the basename and SHA-256 of each decompressed DLL with the ZIP entries. Each of the 36 matches below counts once. The last column hashes the **whole package file**, not the DLLs. A match identifies the bytes in the build; it does not verify a package signature or prove a source rebuild.
