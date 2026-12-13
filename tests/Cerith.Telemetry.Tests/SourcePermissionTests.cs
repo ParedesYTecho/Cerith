@@ -1,0 +1,125 @@
+#nullable enable
+
+using System;
+using System.Collections.Generic;
+using System.IO;
+using System.Linq;
+using System.Text;
+using System.Text.Json;
+using System.Threading;
+using System.Threading.Tasks;
+using Cerith.Core;
+using Cerith.TelemetryService;
+using Microsoft.VisualStudio.TestTools.UnitTesting;
+
+namespace Cerith.Telemetry.Tests;
+
+[TestClass]
+public sealed class SourcePermissionTests
+{
+    private static readonly string[] Ai =
+    [
+        "codex", "cursor", "antigravity", "ark-coding-plan", "ark-agent-plan", "zcode",
+        "github-copilot", "opencode-go", "kiro", "command-code", "qoder-cn", "opencode-activity"
+    ];
+
+    private string _local = "";
+    private string SettingsPath => Path.Combine(_local, "Cerith", "sources.json");
+
+    [TestInitialize]
+    public void Init() => _local = Directory.CreateTempSubdirectory("cerith-permissions-").FullName;
+
+    [TestCleanup]
+    public void Cleanup() => Directory.Delete(_local, recursive: true);
+
+    [TestMethod]
+    public async Task MissingSettingsDoNotOpenHistoryOrClientsEvenWithAnExplicitPid()
+    {
+        CollectionAssert.AreEqual(new[] { "hardware" }, await Start());
+        Assert.IsFalse(Directory.Exists(Path.Combine(_local, "Cerith")));
+    }
+
+    [TestMethod]
+    public async Task EachGrantStartsOnlyItsOwnSourceAndRevocationAppliesOnRestart()
+    {
+        Directory.CreateDirectory(Path.GetDirectoryName(SettingsPath)!);
+        foreach (var id in Ai.Append("gaming").Append("hardware").Append("history"))
+        {
+            File.WriteAllText(SettingsPath, JsonSerializer.Serialize(new { version = 1, enabled = new[] { id } }));
+            CollectionAssert.AreEqual(new[] { id }, await Start(), id);
+        }
+
+        File.WriteAllText(SettingsPath, """{"version":1,"enabled":[]}""");
+        CollectionAssert.AreEqual(Array.Empty<string>(), await Start());
+    }
+
+    [TestMethod]
+    public async Task RecordingDoesNotImplyGameOrAiCollection()
+    {
+        Directory.CreateDirectory(Path.GetDirectoryName(SettingsPath)!);
+        File.WriteAllText(SettingsPath, """{"version":1,"enabled":["hardware","history"]}""", Encoding.UTF8);
+        CollectionAssert.AreEquivalent(new[] { "hardware", "history" }, await Start());
+    }
+
+    [TestMethod]
+    [DataRow("""{"version":1,"enabled":["codex","unknown"]}""")]
+    [DataRow("""{"version":1,"enabled":["codex","codex"]}""")]
+    [DataRow("""{"version":1,"enabled":[],"enabled":["codex"]}""")]
+    [DataRow("""{"version":1,"enabled":["codex",null]}""")]
+    [DataRow("""{"version":1,"enabled":["history","Gaming"]}""")]
+    [DataRow("""{"version":1,"enabled":["codex"],"extra":true}""")]
+    [DataRow("""{"version":2,"enabled":["codex"]}""")]
+    [DataRow("""{"enabled":["codex"]}""")]
+    [DataRow("""{"version":1,"enabled":["codex"]""")]
+    public async Task RejectsEntireInvalidPolicyAndPreservesHardware(string json)
+    {
+        Directory.CreateDirectory(Path.GetDirectoryName(SettingsPath)!);
+        File.WriteAllText(SettingsPath, json);
+        CollectionAssert.AreEqual(new[] { "hardware" }, await Start());
+        Assert.AreEqual(json, File.ReadAllText(SettingsPath));
+    }
+
+    [TestMethod]
+    public async Task OversizeAndUnreadableFilesCannotGrantConsent()
+    {
+        Directory.CreateDirectory(Path.GetDirectoryName(SettingsPath)!);
+        const string grant = """{"version":1,"enabled":["history","codex"]}""";
+        File.WriteAllText(SettingsPath, grant.PadRight(4097));
+        CollectionAssert.AreEqual(new[] { "hardware" }, await Start());
+        File.WriteAllText(SettingsPath, grant);
+        using var locked = File.Open(SettingsPath, FileMode.Open, FileAccess.ReadWrite, FileShare.None);
+        CollectionAssert.AreEqual(new[] { "hardware" }, await Start());
+    }
+
+    private async Task<string[]> Start()
+    {
+        using var stop = new CancellationTokenSource();
+        using var bus = new MetricBus(1);
+        var registry = new MetricRegistry();
+        var sources = Program.CreateSources(registry, bus, 123, stop);
+        CollectionAssert.AreEquivalent(Ai, sources.Ai.Keys.ToArray());
+        var opened = new List<string>();
+        var pending = Task.Delay(Timeout.InfiniteTimeSpan, stop.Token);
+        var serverStarted = false;
+
+        // Replace every side effect before running the production startup path. The
+        // device probes return no instance, so this test never touches real sensors.
+        sources = sources with
+        {
+            Hardware = () => { opened.Add("hardware"); return null!; },
+            Gaming = () => { opened.Add("gaming"); return null!; },
+            History = () => { opened.Add("history"); throw new UnauthorizedAccessException(); },
+            Server = () => { serverStarted = true; return pending; },
+            Ai = sources.Ai.Keys.ToDictionary(id => id, id => new Func<Task>(() =>
+            {
+                opened.Add(id);
+                return pending;
+            }), StringComparer.Ordinal)
+        };
+        var running = Program.RunSourcesAsync(sources, _local, registry, bus, stop);
+        await stop.CancelAsync();
+        await running.WaitAsync(TimeSpan.FromSeconds(5));
+        Assert.IsTrue(serverStarted, "A denied source must not prevent IPC startup.");
+        return opened.ToArray();
+    }
+}

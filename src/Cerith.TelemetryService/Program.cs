@@ -1,6 +1,7 @@
 #nullable enable
 
 using System;
+using System.Collections.Generic;
 using System.Globalization;
 using System.IO;
 using System.Threading;
@@ -59,99 +60,124 @@ internal static class Program
     {
         using var bus = new MetricBus(1);
         var registry = new MetricRegistry();
-        using var history = OpenHistory(bus, () => HistoryStore.OpenWriter(HistoryStore.DefaultPath, registry));
-        using var provider = new HardwareTelemetryProvider(registry, bus);
-        using var gamingProvider = new PresentMonTelemetryProvider(registry, bus, processId);
-
+        var sources = CreateSources(registry, bus, processId, stop);
+        var local = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
         Console.CancelKeyPress += (_, args) => { args.Cancel = true; stop.Cancel(); };
-        var server = new NamedPipeMetricServer(MetricIpcProtocol.LocalPipeName, bus, registry).RunAsync(stop.Token);
-        if (server.IsCompleted) await server;
-        var discovered = provider.Discovered;
-        Console.WriteLine($"Hardware discovered: cpu={discovered.Cpu} gpu={discovered.Gpu} storage={discovered.Storage} network={discovered.Network}; zero means not discovered, cause unknown.");
-        Console.WriteLine("Hardware diagnostics cannot detect all internal LibreHardwareMonitor failures or independently validate sensor truth.");
-        var first = (await provider.PublishNextAsync(stop.Token)).ToString();
-        Console.WriteLine($"Hardware sample: {first}");
-        var publisher = PublishAsync(provider, first, stop.Token);
-        await gamingProvider.PublishNextAsync(stop.Token);
-        var gamingPublisher = PublishGamingAsync(gamingProvider, stop.Token);
-        var codexQuotaRunner = KeepServiceAliveAfterProviderExitAsync(async () =>
-        {
-            using var codexQuotaProvider = new CodexQuotaProvider(registry, bus);
-            await codexQuotaProvider.RunAsync(stop.Token).ConfigureAwait(false);
-        }, "codex", stop.Token);
-        var cursorQuotaRunner = KeepServiceAliveAfterProviderExitAsync(async () =>
-        {
-            using var cursorQuotaProvider = new CursorQuotaProvider(registry, bus);
-            await cursorQuotaProvider.RunAsync(stop.Token).ConfigureAwait(false);
-        }, "cursor", stop.Token);
-        var antigravityQuotaRunner = KeepServiceAliveAfterProviderExitAsync(async () =>
-        {
-            using var antigravityQuotaProvider = new AntigravityQuotaProvider(registry, bus);
-            await antigravityQuotaProvider.RunAsync(stop.Token).ConfigureAwait(false);
-        }, "antigravity", stop.Token);
-        var arkCodingPlanQuotaRunner = KeepServiceAliveAfterProviderExitAsync(async () =>
-        {
-            using var arkCodingPlanProvider = new ArkCodingPlanQuotaProvider(registry, bus);
-            await arkCodingPlanProvider.RunAsync(stop.Token).ConfigureAwait(false);
-        }, "ark-coding-plan", stop.Token);
-        var arkAgentPlanQuotaRunner = KeepServiceAliveAfterProviderExitAsync(async () =>
-        {
-            using var arkAgentPlanProvider = new ArkAgentPlanProvider(registry, bus);
-            await arkAgentPlanProvider.RunAsync(stop.Token).ConfigureAwait(false);
-        }, "ark-agent-plan", stop.Token);
-        var zcodeQuotaRunner = KeepServiceAliveAfterProviderExitAsync(async () =>
-        {
-            using var zcodeQuotaProvider = new ZCodeQuotaProvider(registry, bus);
-            await zcodeQuotaProvider.RunAsync(stop.Token).ConfigureAwait(false);
-        }, "zcode", stop.Token);
-        var copilotQuotaRunner = KeepServiceAliveAfterProviderExitAsync(async () =>
-        {
-            using var copilotQuotaProvider = new CopilotQuotaProvider(registry, bus);
-            await copilotQuotaProvider.RunAsync(stop.Token).ConfigureAwait(false);
-        }, "github-copilot", stop.Token);
-        var openCodeGoQuotaRunner = KeepServiceAliveAfterProviderExitAsync(async () =>
-        {
-            using var openCodeGoQuotaProvider = new OpenCodeGoQuotaProvider(registry, bus);
-            await openCodeGoQuotaProvider.RunAsync(stop.Token).ConfigureAwait(false);
-        }, "opencode-go", stop.Token);
-        var kiroQuotaRunner = KeepServiceAliveAfterProviderExitAsync(async () =>
-        {
-            using var kiroQuotaProvider = new KiroQuotaProvider(registry, bus);
-            await kiroQuotaProvider.RunAsync(stop.Token).ConfigureAwait(false);
-        }, "kiro", stop.Token);
-        var commandCodeQuotaRunner = KeepServiceAliveAfterProviderExitAsync(async () =>
-        {
-            using var commandCodeQuotaProvider = new CommandCodeQuotaProvider(registry, bus);
-            await commandCodeQuotaProvider.RunAsync(stop.Token).ConfigureAwait(false);
-        }, "command-code", stop.Token);
-        var qoderCnQuotaRunner = KeepServiceAliveAfterProviderExitAsync(async () =>
-        {
-            var qoderCnQuotaProvider = new QoderCnQuotaProvider(registry, bus);
-            await qoderCnQuotaProvider.RunAsync(stop.Token).ConfigureAwait(false);
-        }, "qoder-cn", stop.Token);
-        var openCodeActivityRunner = KeepServiceAliveAfterProviderExitAsync(async () =>
-        {
-            var openCodeActivityProvider = new OpenCodeActivityProvider(registry, bus);
-            await openCodeActivityProvider.RunAsync(stop.Token).ConfigureAwait(false);
-        }, "opencode-activity", stop.Token);
-        var historyRunner = history is null ? Task.Delay(Timeout.InfiniteTimeSpan, stop.Token) :
-            KeepServiceAliveAfterProviderExitAsync(() => history.RunAsync(stop.Token), "history", stop.Token);
-        var lossReporter = KeepServiceAliveAfterProviderExitAsync(
-            () => HistoryRecorder.ReportLossAsync(history, registry, bus, stop.Token), "history-loss", stop.Token);
-        Console.WriteLine("TelemetryService ready: local pipe; hardware metrics publishing; " +
-            (processId.HasValue ? "gaming target selected" : "gaming following full-screen games") +
-            "; Codex file-auth, Cursor desktop-auth, Antigravity local-service, ZCode coding-plan, " +
-            "GitHub Copilot CLI, OpenCode Go, Kiro ACP, Command Code, Qoder CN, Ark Coding Plan, and Ark Agent Plan quota providers active; " +
-            "OpenCode local activity collector polling");
+        await RunSourcesAsync(sources, local, registry, bus, stop);
+    }
 
-        try { await Task.WhenAny(server, publisher, gamingPublisher, codexQuotaRunner, cursorQuotaRunner,
-            antigravityQuotaRunner, arkCodingPlanQuotaRunner, arkAgentPlanQuotaRunner, zcodeQuotaRunner, copilotQuotaRunner, openCodeGoQuotaRunner,
-            kiroQuotaRunner, commandCodeQuotaRunner, qoderCnQuotaRunner, openCodeActivityRunner, historyRunner, lossReporter); }
+    // Nothing here probes an installation or touches a user's data. Even a provider's
+    // constructor can read credentials, start a process or discover hardware.
+    internal static ServiceSources CreateSources(MetricRegistry registry, MetricBus bus,
+        int? processId, CancellationTokenSource stop) => new(
+        () => HistoryStore.OpenWriter(HistoryStore.DefaultPath, registry),
+        () => new HardwareTelemetryProvider(registry, bus),
+        () => new PresentMonTelemetryProvider(registry, bus, processId),
+        () => new NamedPipeMetricServer(MetricIpcProtocol.LocalPipeName, bus, registry).RunAsync(stop.Token),
+        new Dictionary<string, Func<Task>>(StringComparer.Ordinal)
+        {
+            ["codex"] = async () =>
+            {
+                using var codexQuotaProvider = new CodexQuotaProvider(registry, bus);
+                await codexQuotaProvider.RunAsync(stop.Token).ConfigureAwait(false);
+            },
+            ["cursor"] = async () =>
+            {
+                using var cursorQuotaProvider = new CursorQuotaProvider(registry, bus);
+                await cursorQuotaProvider.RunAsync(stop.Token).ConfigureAwait(false);
+            },
+            ["antigravity"] = async () =>
+            {
+                using var antigravityQuotaProvider = new AntigravityQuotaProvider(registry, bus);
+                await antigravityQuotaProvider.RunAsync(stop.Token).ConfigureAwait(false);
+            },
+            ["ark-coding-plan"] = async () =>
+            {
+                using var arkCodingPlanProvider = new ArkCodingPlanQuotaProvider(registry, bus);
+                await arkCodingPlanProvider.RunAsync(stop.Token).ConfigureAwait(false);
+            },
+            ["ark-agent-plan"] = async () =>
+            {
+                using var arkAgentPlanProvider = new ArkAgentPlanProvider(registry, bus);
+                await arkAgentPlanProvider.RunAsync(stop.Token).ConfigureAwait(false);
+            },
+            ["zcode"] = async () =>
+            {
+                using var zcodeQuotaProvider = new ZCodeQuotaProvider(registry, bus);
+                await zcodeQuotaProvider.RunAsync(stop.Token).ConfigureAwait(false);
+            },
+            ["github-copilot"] = async () =>
+            {
+                using var copilotQuotaProvider = new CopilotQuotaProvider(registry, bus);
+                await copilotQuotaProvider.RunAsync(stop.Token).ConfigureAwait(false);
+            },
+            ["opencode-go"] = async () =>
+            {
+                using var openCodeGoQuotaProvider = new OpenCodeGoQuotaProvider(registry, bus);
+                await openCodeGoQuotaProvider.RunAsync(stop.Token).ConfigureAwait(false);
+            },
+            ["kiro"] = async () =>
+            {
+                using var kiroQuotaProvider = new KiroQuotaProvider(registry, bus);
+                await kiroQuotaProvider.RunAsync(stop.Token).ConfigureAwait(false);
+            },
+            ["command-code"] = async () =>
+            {
+                using var commandCodeQuotaProvider = new CommandCodeQuotaProvider(registry, bus);
+                await commandCodeQuotaProvider.RunAsync(stop.Token).ConfigureAwait(false);
+            },
+            ["qoder-cn"] = async () =>
+            {
+                var qoderCnQuotaProvider = new QoderCnQuotaProvider(registry, bus);
+                await qoderCnQuotaProvider.RunAsync(stop.Token).ConfigureAwait(false);
+            },
+            ["opencode-activity"] = async () =>
+            {
+                var openCodeActivityProvider = new OpenCodeActivityProvider(registry, bus);
+                await openCodeActivityProvider.RunAsync(stop.Token).ConfigureAwait(false);
+            },
+        });
+
+    internal static async Task RunSourcesAsync(ServiceSources sources, string localAppData,
+        MetricRegistry registry, MetricBus bus, CancellationTokenSource stop)
+    {
+        var enabled = SourcePermissions.Load(localAppData, sources.Ai);
+        using var history = enabled.Contains("history") ? OpenHistory(bus, sources.History) : null;
+        using var provider = enabled.Contains("hardware") ? sources.Hardware() : null;
+        using var gamingProvider = enabled.Contains("gaming") ? sources.Gaming() : null;
+
+        var server = sources.Server();
+        if (server.IsCompleted) await server;
+        var workers = new List<Task> { server };
+        if (provider is not null)
+        {
+            var discovered = provider.Discovered;
+            Console.WriteLine($"Hardware discovered: cpu={discovered.Cpu} gpu={discovered.Gpu} storage={discovered.Storage} network={discovered.Network}; zero means not discovered, cause unknown.");
+            Console.WriteLine("Hardware diagnostics cannot detect all internal LibreHardwareMonitor failures or independently validate sensor truth.");
+            var first = (await provider.PublishNextAsync(stop.Token)).ToString();
+            Console.WriteLine($"Hardware sample: {first}");
+            workers.Add(PublishAsync(provider, first, stop.Token));
+        }
+        if (gamingProvider is not null)
+        {
+            await gamingProvider.PublishNextAsync(stop.Token);
+            workers.Add(PublishGamingAsync(gamingProvider, stop.Token));
+        }
+        foreach (var (id, start) in sources.Ai)
+            if (enabled.Contains(id))
+                workers.Add(KeepServiceAliveAfterProviderExitAsync(start, id, stop.Token));
+
+        if (history is not null)
+            workers.Add(KeepServiceAliveAfterProviderExitAsync(() => history.RunAsync(stop.Token), "history", stop.Token));
+        if (enabled.Contains("history"))
+            workers.Add(KeepServiceAliveAfterProviderExitAsync(
+                () => HistoryRecorder.ReportLossAsync(history, registry, bus, stop.Token), "history-loss", stop.Token));
+        Console.WriteLine($"TelemetryService ready: local pipe; permissions: [{string.Join(", ", enabled)}].");
+
+        try { await Task.WhenAny(workers); }
         finally { await stop.CancelAsync(); }
 
-        try { await Task.WhenAll(server, publisher, gamingPublisher, codexQuotaRunner, cursorQuotaRunner,
-            antigravityQuotaRunner, arkCodingPlanQuotaRunner, arkAgentPlanQuotaRunner, zcodeQuotaRunner, copilotQuotaRunner, openCodeGoQuotaRunner,
-            kiroQuotaRunner, commandCodeQuotaRunner, qoderCnQuotaRunner, openCodeActivityRunner, historyRunner, lossReporter); }
+        try { await Task.WhenAll(workers); }
         catch (OperationCanceledException) when (stop.IsCancellationRequested) { }
         Console.WriteLine("TelemetryService stopped.");
     }
