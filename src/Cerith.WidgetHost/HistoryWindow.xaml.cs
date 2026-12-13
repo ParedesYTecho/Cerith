@@ -29,6 +29,7 @@ public sealed partial class HistoryWindow : Window
     private bool _reading;
     private bool _pending;
     private bool _updating;
+    private bool _showActivity;
     private HistorySessionHeader[] _games = [];
     private HistorySessionHeader? _selectedGame;
     private bool _closed;
@@ -98,10 +99,15 @@ public sealed partial class HistoryWindow : Window
 
     private void OnActivity(object sender, RoutedEventArgs args)
     {
-        var active = Activity.IsChecked == true;
-        ActivityModel.Visibility = ActivityTitle.Visibility = active ? Visibility.Visible : Visibility.Collapsed;
-        Metric.Visibility = Session.Visibility = active ? Visibility.Collapsed : Visibility.Visible;
+        _showActivity = !_showActivity;
+        var action = _showActivity ? "Charts" : "AI activity";
+        Activity.Content = action;
+        AutomationProperties.SetName(Activity, action);
+        ActivityModel.Visibility = ActivityTitle.Visibility = _showActivity ? Visibility.Visible : Visibility.Collapsed;
+        Metric.Visibility = Session.Visibility = _showActivity ? Visibility.Collapsed : Visibility.Visible;
         Reload();
+        // A CSV preview may have scrolled to the bottom. Keep the same button and show the new view from its filters.
+        HistoryScroll.ChangeView(null, 0, null, true);
     }
 
     private void OnSelection(object sender, SelectionChangedEventArgs args)
@@ -183,7 +189,7 @@ public sealed partial class HistoryWindow : Window
         _from = to - _duration;
         try
         {
-            if (Activity.IsChecked == true)
+            if (_showActivity)
             {
                 var model = ActivityModel.SelectedItem as string;
                 var activity = await Task.Run(() => ActivityHistory.Read(HistoryStore.DefaultPath, _from, to, model));

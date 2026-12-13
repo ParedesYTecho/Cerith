@@ -53,10 +53,10 @@
                     <TextBlock x:Name="ActivityTitle" Visibility="Collapsed" Text="OpenCode · Saved observations"
                                Style="{StaticResource CerithLabelTextStyle}" FontSize="17" FontWeight="SemiBold"
                                VerticalAlignment="Center" />
-                    <ToggleButton x:Name="Activity" Grid.Column="1" Content="AI activity" Click="OnActivity"
-                                  AutomationProperties.Name="AI activity"
-                                  AutomationProperties.HelpText="Show saved OpenCode observations instead of a chart."
-                                  ToolTipService.ToolTip="Switch between charts and saved OpenCode observations" />
+                    <Button x:Name="Activity" Grid.Column="1" Content="AI activity" Click="OnActivity" MinWidth="92"
+                            AutomationProperties.Name="AI activity"
+                            AutomationProperties.HelpText="Switch between charts and saved OpenCode observations."
+                            ToolTipService.ToolTip="Switch between charts and saved OpenCode observations" />
                 </Grid>
                 <TextBlock x:Name="Interval" Style="{StaticResource Note}" Margin="0,8,0,0"
                            TextWrapping="Wrap" AutomationProperties.LiveSetting="Polite" />
