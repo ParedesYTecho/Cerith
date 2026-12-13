@@ -246,7 +246,15 @@ internal sealed class HardwareTelemetryProvider : IDisposable
             }
         }
 
-        var physical = _readMemory();
+        cancellationToken.ThrowIfCancellationRequested();
+        (ulong TotalPhysical, ulong AvailablePhysical)? physical;
+        try { physical = _readMemory(); }
+        catch (Exception)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            physical = null;
+        }
+        cancellationToken.ThrowIfCancellationRequested();
         var memory = physical.GetValueOrDefault();
         var memoryError = physical is null ? "memory_read_failed" : null;
         var memoryAt = _clock.GetUtcNow();
