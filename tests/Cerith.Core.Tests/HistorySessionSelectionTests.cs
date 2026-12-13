@@ -125,6 +125,19 @@ public sealed class HistorySessionSelectionTests
     }
 
     [TestMethod]
+    public void ClockRollbackBeforeHandoffCannotReassignRetainedFramesToTheNewTarget()
+    {
+        using var store = HistoryStore.OpenWriter(PathName);
+        store.Append([App("one", 1), Frame(60, 1), App("one", 8), Frame(70, 8),
+            App("two", 3), Frame(90, 3), Stop(9)]);
+        var metric = store.ReadCatalog(numericOnly: true).Single();
+        var games = store.ReadRecentSessions(T0, T0.AddMinutes(1), 5);
+        Assert.AreEqual("two", games[0].Label);
+        Assert.IsNull(store.ReadSessionSeries(games[0], metric, T0, T0.AddMinutes(1)));
+        Assert.AreEqual(60d, store.ReadSessionSeries(games[1], metric, T0, T0.AddMinutes(1))!.Series.Points.Single().Average);
+    }
+
+    [TestMethod]
     public void PrunedDetailUsesWholeRetainedMinutesWithinTheRequestedOffsetsOnly()
     {
         using var store = HistoryStore.OpenWriter(PathName);

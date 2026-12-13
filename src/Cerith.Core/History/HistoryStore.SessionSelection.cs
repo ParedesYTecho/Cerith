@@ -76,11 +76,18 @@ public sealed partial class HistoryStore
 
             // Samples have time stamps, not session foreign keys. A wall-clock correction can make two
             // recorded intervals overlap; don't attribute another session's readings to this selection.
-            using var overlap = _db.Prepare("SELECT 1 FROM (" + SessionHeaders +
-                ") WHERE id<>?1 AND start<?2 AND boundary>?3 LIMIT 1");
+            using var overlap = _db.Prepare($"""
+                SELECT 1 FROM ({SessionHeaders}) WHERE id<>?1 AND start<?2 AND boundary>?3
+                UNION ALL SELECT 1 FROM sample s JOIN metric m ON m.id=s.metric
+                  WHERE m.name=?4 AND s.at>=?3 AND s.at<?2 AND (s.state<>?5 OR s.txt IS NOT ?6)
+                LIMIT 1
+                """);
             overlap.Bind(1, current.Id);
             overlap.Bind(2, end);
             overlap.Bind(3, start);
+            overlap.Bind(4, SessionMetric.Value);
+            overlap.Bind(5, (long)MetricState.Fresh);
+            overlap.Bind(6, current.Label);
             if (overlap.Step()) return null;
 
             var first = DateTimeOffset.FromUnixTimeMilliseconds(start);

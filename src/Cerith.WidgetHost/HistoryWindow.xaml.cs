@@ -151,18 +151,20 @@ public sealed partial class HistoryWindow : Window
                 if (Metric.ItemsSource is not string[] names || !names.SequenceEqual(data.Names))
                     Metric.ItemsSource = data.Names;
                 Metric.SelectedItem = data.Selected;
+                ToolTipService.SetToolTip(Metric, data.Selected);
                 _games = data.Games;
                 string[] choices = ["Entire time range", .. _games.Select(GameLabel)];
                 if (Session.ItemsSource is not string[] previous || !previous.SequenceEqual(choices))
                     Session.ItemsSource = choices;
                 Session.SelectedIndex = game is null ? 0 : data.Detail is null ? -1 :
                     1 + Array.FindIndex(_games, item => item.Id == data.Detail.Session.Id);
+                ToolTipService.SetToolTip(Session, Session.SelectedItem);
             }
             finally { _updating = false; }
 
             if (game is not null && data.Selected is not null && data.Detail is null)
             {
-                Message.Text = "Session unavailable, outside this range or overlapping another record. Choose a session or the entire range.";
+                Message.Text = "Session unavailable, outside this range or in conflict with other records. Choose a session or the entire range.";
                 return;
             }
             if (data.Detail is { } detail)
@@ -171,7 +173,8 @@ public sealed partial class HistoryWindow : Window
                 _from = detail.From;
                 to = detail.ToExclusive;
                 _duration = to - _from;
-                Interval.Text = $"Session window: {_from.ToLocalTime():d MMM HH:mm:ss.fff zzz} to {to.ToLocalTime():d MMM HH:mm:ss.fff zzz} (exclusive)." +
+                Interval.Text = $"Session window: {_from.ToLocalTime():d MMM HH:mm:ss.fff zzz} to {to.ToLocalTime():d MMM HH:mm:ss.fff zzz} (exclusive). " +
+                    "Time filter only: missing markers cannot confirm which game was running." +
                     (detail.Session.IsOpen ? " Open record, not proof the game is still running." : "");
             }
             else Interval.Text = _games.Length == 0 ? "No gaming sessions recorded in this range." :
@@ -201,8 +204,9 @@ public sealed partial class HistoryWindow : Window
                 HistoryResolution.Minute => "Minute means with range",
                 _ => "Hourly means with range"
             };
-            Caption.Text = _summary = $"{chart.Count:N0} samples    ·    {resolution}    ·    Local time" +
-                (chart.Segments.Count > 1 ? $"    ·    {chart.Segments.Count - 1} gaps" : "");
+            var gaps = chart.Segments.Count - 1;
+            Caption.Text = _summary = $"{chart.Count:N0} {(chart.Count == 1 ? "sample" : "samples")}    ·    {resolution}    ·    Local time" +
+                (gaps == 0 ? "" : gaps == 1 ? "    ·    1 gap" : $"    ·    {gaps:N0} gaps");
             Message.Visibility = Visibility.Collapsed;
             Report.Visibility = Visibility.Visible;
             Draw();
@@ -211,7 +215,7 @@ public sealed partial class HistoryWindow : Window
             or UnauthorizedAccessException or ArgumentException or OverflowException or FormatException)
         {
             if (!_closed) Message.Text = error is FileNotFoundException
-                ? "No history file yet. Start the telemetry service and refresh."
+                ? "No history file yet. To record, choose sources and enable local history in Sources."
                 : "History could not be read. Check the service and refresh.";
         }
         finally
