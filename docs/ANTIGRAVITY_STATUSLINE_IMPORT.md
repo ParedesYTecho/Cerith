@@ -6,6 +6,37 @@ The frame can also include email, project and transcript paths, a conversation
 title, model, estimated cost and context usage. None of those identifies a
 verified subscription balance. **Never save, log or forward a raw frame.**
 
+## Passive callback boundary
+
+The native callback filter is separate from the import. Its proposed grant
+is `antigravity-callback`; neither an import nor a retired RPC grant opts in.
+The filter alone does **not** register a command or change client settings.
+
+[Google documents](https://antigravity.google/docs/cli/statusline/) an interactive
+CLI command on state changes, not a desktop feed. It needs both an explicit
+Cerith grant and a one-time CLI configuration by the user. An existing custom
+status line must not be overwritten. `stack_with_default` preserves the built-in
+line, not a previous custom command. No callbacks are expected from Desktop
+alone, headless print mode or ACP. No client credentials, history files or
+live quota endpoint are necessary.
+
+The caller must bound and validate stdin, reject duplicate JSON properties
+and discard the original frame. For active frames declaring CLI 1.5.29+, the
+[filter](../src/Cerith.TelemetryService/Providers/AI/AntigravityStatusLine/AntigravityStatusLineRelay.cs)
+keeps only the four known quota buckets and explicit fractions or integer
+counts and reset times. It drops relative countdowns, account, session,
+version and model data. State changes unrelated to a bucket must not advance
+its timestamp. Capture time means local receipt, not a backend observation.
+Values stay **Stale / Unknown**. No AI Credits or proof of account ownership.
+
+[T3 Code](https://github.com/pingdotgg/t3code/blob/2674f6dcaae247f1fc3be39fca85e259c94e72d4/apps/server/src/provider/antigravityUsageLimits.ts#L63-L190)
+uses a version-gated usage command with group fractions.
+[TokenTracker](https://github.com/xiufengsun/TokenTracker/blob/82a96be90a0f7f3693485b13c881272e036dccfc/src/lib/antigravity-statusline.js#L5-L50)
+maps four fractions, with a two-minute fresh interval and a cache cutoff at
+30 minutes or the earliest reset. Its [CLI fallback](https://github.com/xiufengsun/TokenTracker/blob/82a96be90a0f7f3693485b13c881272e036dccfc/src/lib/antigravity-cli-limits.js#L19-L48)
+probes command support. Cerith's callback filter does not invoke either route
+or fall back to polling.
+
 ## Manual input
 
 For one existing frame in memory, not a path or a logged status line, use
