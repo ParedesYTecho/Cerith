@@ -9,6 +9,7 @@ using System.Threading;
 using System.Threading.Tasks;
 using Cerith.Core;
 using Cerith.Core.History;
+using Cerith.TelemetryService.Providers.AI;
 using Cerith.TelemetryService.Providers.AI.Antigravity;
 using Cerith.TelemetryService.Providers.AI.ArkAgentPlan;
 using Cerith.TelemetryService.Providers.AI.CommandCode;
@@ -90,7 +91,7 @@ internal static class Program
     // Nothing here probes an installation or touches a user's data. Even a provider's
     // constructor can read credentials, start a process or discover hardware.
     internal static ServiceSources CreateSources(MetricRegistry registry, MetricBus bus,
-        int? processId, CancellationTokenSource stop, string? importRoot = null) => new(
+        int? processId, CancellationTokenSource stop, string? importRoot = null, string? roamingRoot = null) => new(
         () => HistoryStore.OpenWriter(HistoryStore.DefaultPath, registry),
         () => new HardwareTelemetryProvider(registry, bus),
         () => new PresentMonTelemetryProvider(registry, bus, processId),
@@ -101,6 +102,12 @@ internal static class Program
         {
             ["antigravity-callback"] = () => StatusLineRelay.Antigravity.RunAsync(registry, bus,
                 Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), stop.Token),
+            [ClaudeDesktopUsage.Grant] = () => new ClaudeDesktopUsageReader(
+                importRoot ?? Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData,
+                    Environment.SpecialFolderOption.DoNotVerify),
+                // An injected test root must never fall back to a real roaming profile.
+                roamingRoot ?? (importRoot is null ? Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData,
+                    Environment.SpecialFolderOption.DoNotVerify) : "")).RunAsync(registry, bus, stop.Token),
             ["claude-callback"] = () => StatusLineRelay.Claude.RunAsync(registry, bus,
                 Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), stop.Token),
             ["codex"] = async () =>

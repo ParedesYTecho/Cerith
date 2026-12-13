@@ -41,7 +41,7 @@ public sealed partial class SourceSelector : UserControl
             _boxes.Add(id, box);
             var group = id switch
             {
-                "hardware" or "gaming" or "opencode-activity" or "history" => LocalChoices,
+                "hardware" or "gaming" or "opencode-activity" or "history" or ClaudeDesktopUsage.Grant => LocalChoices,
                 _ when ManualQuota.IsCallbackGrant(id) => LocalChoices,
                 _ when ManualQuota.IsGrant(id) => ImportChoices,
                 _ => AccountChoices
@@ -75,7 +75,7 @@ public sealed partial class SourceSelector : UserControl
     private void DescribeDraft()
     {
         var count = _boxes.Count(pair => pair.Value.IsChecked == true && pair.Key != "history");
-        var recording = _boxes["history"].IsChecked == true ? "Record all" : "No recording";
+        var recording = _boxes["history"].IsChecked == true ? "History on" : "No recording";
         Summary.Text = $"Draft: {count} · {recording}";
     }
 
@@ -96,7 +96,8 @@ public sealed partial class SourceSelector : UserControl
         "hardware" => ("Hardware", "Read sensors, memory, disks and network counters."),
         "gaming" => ("Gaming", "PresentMon can identify non-game foreground apps."),
         "opencode-activity" => ("OpenCode activity", "Read local model, provider, time and token counts."),
-        "history" => ("Record local history", "Open or upgrade the database. Keep all selected readings. Turning this off keeps past data."),
+        "history" => ("Record local history", "Open or upgrade the database. Save eligible readings. Turning this off keeps past data."),
+        ClaudeDesktopUsage.Grant => ("Claude Desktop cache", "Read recent 5h and 7d limits automatically. Account unverified. No network or history."),
         "antigravity-cli" => ("Antigravity CLI import", "Read a local snapshot only. No CLI, account or network access."),
         "claude-callback" => ("Claude Code status line", "5h and 7d updates from a local callback. Separate setup, no account access. Leave off if your status line is in use."),
         "claude-statusline" => ("Claude status line import", "Read a local snapshot only. No hook or account access."),

@@ -29,7 +29,7 @@ public sealed class SourcePermissions
         "hardware", "gaming", "opencode-activity", "history",
         "codex", "cursor", "antigravity", "ark-coding-plan", "ark-agent-plan",
         "zcode", "github-copilot", "opencode-go", "kiro", "command-code", "qoder-cn",
-        "claude-callback", "antigravity-callback", "antigravity-cli", "claude-statusline", "muse-import", "kimi-snapshot",
+        ClaudeDesktopUsage.Grant, "claude-callback", "antigravity-callback", "antigravity-cli", "claude-statusline", "muse-import", "kimi-snapshot",
         "antigravity-statusline", "claude-usage-report", "deepseek-balance-import"
     ];
 
