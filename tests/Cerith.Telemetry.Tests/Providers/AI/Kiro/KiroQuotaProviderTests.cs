@@ -394,23 +394,12 @@ public sealed class KiroQuotaProviderTests
     [TestMethod]
     public async Task AcpChildReceivesOnlyAnEmptyAgentScanDirectoryAndCleansItAfterExit()
     {
-        const string script = """
-            $dir = $env:KIRO_AGENT_CONFIG_DIR
-            if (!$dir -or $dir -eq 'synthetic-inherited') { exit 21 }
-            if (![IO.Directory]::Exists($dir) -or [IO.Directory]::GetFileSystemEntries($dir).Length) { exit 22 }
-            $null = [Console]::In.ReadLine()
-            [Console]::WriteLine('{"jsonrpc":"2.0","id":1,"result":{"agentCapabilities":{"_meta":{"kiro":{"extensionMethods":["_kiro/account/getUsage"]}}}}}')
-            $null = [Console]::In.ReadLine()
-            [Console]::WriteLine('{"jsonrpc":"2.0","id":2,"result":{"synthetic":true}}')
-            """;
-        var startInfo = CreatePowerShellStartInfo(script);
-        startInfo.Environment["KIRO_AGENT_CONFIG_DIR"] = "synthetic-inherited";
+        var (acquisition, directory) = await ReadAgentDirectoryFixtureAsync(
+            """{"jsonrpc":"2.0","id":2,"result":{"synthetic":true}}""", leaveMarker: false);
 
-        var acquisition = await KiroAcpUsageClient.ReadAsync(TimeProvider.System, CancellationToken.None,
-            startInfo, TimeSpan.FromSeconds(10));
-
-        Assert.AreEqual(KiroAcquisitionStatus.Ready, acquisition.Status);
-        Assert.IsFalse(Directory.Exists(startInfo.Environment["KIRO_AGENT_CONFIG_DIR"]));
+        Assert.AreEqual(KiroAcquisitionStatus.Ready, acquisition.Status, acquisition.ErrorCode);
+        Assert.AreEqual("""{"synthetic":true}""", Encoding.UTF8.GetString(acquisition.Payload!));
+        Assert.IsFalse(Directory.Exists(directory));
     }
 
     [TestMethod]
@@ -418,34 +407,24 @@ public sealed class KiroQuotaProviderTests
     [DataRow("""{"jsonrpc":"2.0","id":2,"id":2,"result":{}}""", "protocol_invalid")]
     public async Task NonemptyAgentDirectoryDoesNotMaskAcpResult(string response, string expectedCode)
     {
-        const string script = """
-            $dir = $env:KIRO_AGENT_CONFIG_DIR
-            if (!$dir -or ![IO.Path]::GetFileName($dir).StartsWith('CerithKiro-')) { exit 21 }
-            [IO.File]::WriteAllText([IO.Path]::Combine($dir, 'synthetic.marker'), 'canary')
-            $null = [Console]::In.ReadLine()
-            [Console]::WriteLine('{"jsonrpc":"2.0","id":1,"result":{"agentCapabilities":{"_meta":{"kiro":{"extensionMethods":["_kiro/account/getUsage"]}}}}}')
-            $null = [Console]::In.ReadLine()
-            [Console]::WriteLine($env:SYNTHETIC_ACP_RESPONSE)
-            """;
-        var startInfo = CreatePowerShellStartInfo(script);
-        startInfo.Environment["KIRO_AGENT_CONFIG_DIR"] = null;
-        startInfo.Environment["SYNTHETIC_ACP_RESPONSE"] = response;
-        var acquisition = await KiroAcpUsageClient.ReadAsync(TimeProvider.System, CancellationToken.None,
-            startInfo, TimeSpan.FromSeconds(10));
-        var directory = startInfo.Environment["KIRO_AGENT_CONFIG_DIR"]!;
-        StringAssert.StartsWith(directory, Path.Combine(Path.GetTempPath(), "CerithKiro-"));
+        var (acquisition, directory) = await ReadAgentDirectoryFixtureAsync(response, leaveMarker: true);
         var marker = Path.Combine(directory, "synthetic.marker");
         try
         {
-            Assert.AreEqual("canary", File.ReadAllText(marker));
             Assert.AreEqual(expectedCode, acquisition.ErrorCode);
             Assert.AreEqual(expectedCode == "protocol_invalid" ? KiroAcquisitionStatus.Error :
                 KiroAcquisitionStatus.RetrySuppressed, acquisition.Status);
+            Assert.IsTrue(File.Exists(marker), "The synthetic ACP child marker must survive client cleanup.");
+            Assert.AreEqual("canary" + Environment.NewLine, File.ReadAllText(marker));
         }
         finally
         {
-            File.Delete(marker);
-            Directory.Delete(directory, recursive: false);
+            // A child that never reached the marker leaves an empty directory for the client to remove.
+            if (Directory.Exists(directory))
+            {
+                File.Delete(marker);
+                Directory.Delete(directory, recursive: false);
+            }
         }
     }
 
@@ -1413,6 +1392,46 @@ public sealed class KiroQuotaProviderTests
         Assert.AreEqual(MetricState.Error, point.State);
         Assert.IsNull(point.Value);
         Assert.AreEqual(errorCode, point.ErrorCode);
+    }
+
+    private static async Task<(KiroAcquisition Acquisition, string Directory)> ReadAgentDirectoryFixtureAsync(
+        string response, bool leaveMarker)
+    {
+        // Use the same lightweight child as the protocol fixtures, not a cold PowerShell host.
+        const string script = """
+            @echo off
+            if not defined KIRO_AGENT_CONFIG_DIR exit /b 21
+            for %%D in ("%KIRO_AGENT_CONFIG_DIR%") do set "leaf=%%~nxD"
+            if not "%leaf:~0,11%"=="CerithKiro-" exit /b 22
+            if /i not "%KIRO_AGENT_CONFIG_DIR%"=="%TEMP%%leaf%" exit /b 23
+            if not exist "%KIRO_AGENT_CONFIG_DIR%\." exit /b 24
+            for /f "eol=| delims=" %%F in ('dir /a /b "%KIRO_AGENT_CONFIG_DIR%" 2^>nul') do exit /b 25
+            if defined SYNTHETIC_MARKER echo canary>"%KIRO_AGENT_CONFIG_DIR%\synthetic.marker"
+            set /p "initialize="
+            if not defined initialize exit /b 26
+            echo {"jsonrpc":"2.0","id":1,"result":{"agentCapabilities":{"_meta":{"kiro":{"extensionMethods":["_kiro/account/getUsage"]}}}}}
+            set /p "usage="
+            if not defined usage exit /b 27
+            echo %SYNTHETIC_ACP_RESPONSE%
+            """;
+        var (startInfo, scriptPath) = CreateCommandStartInfo(script);
+        try
+        {
+            startInfo.Environment["KIRO_AGENT_CONFIG_DIR"] = leaveMarker ? null : "synthetic-inherited";
+            startInfo.Environment["SYNTHETIC_MARKER"] = leaveMarker ? "1" : null;
+            startInfo.Environment["SYNTHETIC_ACP_RESPONSE"] = response;
+            var acquisition = await KiroAcpUsageClient.ReadAsync(TimeProvider.System, CancellationToken.None,
+                startInfo, KiroAcpUsageClient.RequestTimeout);
+            var directory = startInfo.Environment["KIRO_AGENT_CONFIG_DIR"];
+            Assert.IsNotNull(directory, acquisition.ErrorCode);
+            StringAssert.StartsWith(directory, Path.Combine(Path.GetTempPath(), "CerithKiro-"));
+            Assert.AreEqual(Path.Combine(Path.GetTempPath(), Path.GetFileName(directory)), directory);
+            return (acquisition, directory);
+        }
+        finally
+        {
+            File.Delete(scriptPath);
+        }
     }
 
     private static ProcessStartInfo CreatePowerShellStartInfo(string script)
