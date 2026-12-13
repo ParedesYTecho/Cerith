@@ -288,3 +288,7 @@ Group routine Dependabot updates for the pair and check version alignment during
 ## D-038 - Separate writer ownership from desktop control
 
 SQLite serializes transactions but a second collector can recover a session that is still live. Hold a per-store handle from before recovery until disposal, and let only one session supervise a collector for the account. Sharing live metrics and stop signals across desktops would misattribute foreground activity. Keep those endpoints local to a matching session and protocol instead. See [processes and compatibility](../docs/ARCHITECTURE.md#processes-d-033). Revisit the single-collector policy if simultaneous recording on several desktops becomes a requirement.
+
+## D-039 - Record observation boundaries without tracking hardware or accounts
+
+A MetricId is a live binding, not a durable series identity. Version 5 separates each name by source, unit, opaque scope and reported quota duration; kind stays fixed inside one series. Preserve pre-v5 keys as unknown, never backfill them from current devices. Physical indices can be reused and private authentication identities cannot be history identifiers. Prefer splitting at rediscovery or loss of owner continuity over joining unrelated readings. A random epoch contains no owner data. Revisit continuity only with a verified device contract and a privacy review. See [history storage](../docs/ARCHITECTURE.md#history-store).

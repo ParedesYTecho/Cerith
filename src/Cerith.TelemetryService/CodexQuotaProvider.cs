@@ -42,6 +42,7 @@ internal sealed class CodexQuotaProvider : IDisposable
     ];
 
     private readonly MetricBus _bus;
+    private MetricScope _scope = new();
     private readonly MetricDescriptor[] _descriptors;
     private readonly CodexQuotaAuthReader _authReader;
     private readonly HttpClient _httpClient;
@@ -385,9 +386,14 @@ internal sealed class CodexQuotaProvider : IDisposable
                     var point = cached is null ? _points[i] : EvaluateCache(cached, timestamp);
                     var observedAt = cached?.ObservedAt ?? _pointObservedAt[i];
                     var hasValue = point.Value.HasValue;
+                    var duration = _cache[i % 2 == 0 ? CodexQuotaParser.PrimaryDuration : CodexQuotaParser.SecondaryDuration];
                     snapshots[i] = new MetricSnapshot(_descriptors[i].Id, point.Value, observedAt, point.State,
                         hasValue ? MetricConfidence.Measured : MetricConfidence.Unknown,
-                        source: "Codex.Usage.ReadOnly.v1", errorCode: point.ErrorCode);
+                        source: "Codex.Usage.ReadOnly.v1", errorCode: point.ErrorCode)
+                    {
+                        Scope = _activeAuth is null ? null : _scope,
+                        WindowDuration = duration?.ObservedAt == observedAt ? duration.Value.AsTimeSpan() : null
+                    };
                 }
             }
             finally { _stateAndPublish.Release(); }
@@ -453,6 +459,7 @@ internal sealed class CodexQuotaProvider : IDisposable
             !StringComparer.Ordinal.Equals(_activeAuth.AccessToken, read.Identity.AccessToken);
         if (newOwner)
         {
+            _scope = new();
             InvalidateOwnerWorkLocked();
             ClearCacheLocked(observedAt);
             ClearToStateLocked(MetricState.Unavailable, null, observedAt);

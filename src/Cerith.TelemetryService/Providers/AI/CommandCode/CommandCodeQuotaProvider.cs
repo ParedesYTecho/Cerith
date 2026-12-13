@@ -42,6 +42,7 @@ public sealed class CommandCodeQuotaProvider : IDisposable
     private const int MaximumResponseHeadersKilobytes = 64;
 
     private readonly MetricBus _bus;
+    private readonly QuotaScope _history = new();
     private readonly MetricDescriptor[] _descriptors;
     private readonly CommandCodeQuotaAuthReader _authReader;
     private readonly HttpClient _httpClient;
@@ -943,7 +944,7 @@ public sealed class CommandCodeQuotaProvider : IDisposable
         {
             var point = _points[index];
             snapshots[index] = new MetricSnapshot(_descriptors[index].Id, point.Value, point.ObservedAt,
-                point.State, point.Confidence, source: Source, errorCode: point.ErrorCode);
+                point.State, point.Confidence, source: Source, errorCode: point.ErrorCode) { Scope = _hasCredentialScope ? _history.ForGeneration(_ownerGeneration) : null };
         }
         return snapshots;
     }

@@ -85,7 +85,7 @@ public sealed partial class MainWindow : Window
         if (_closing) return;
         if (_history is null)
         {
-            _history = new HistoryWindow(id => _subscriptions.FirstOrDefault(s => s.MetricId == id)?.Descriptor, AppWindow);
+            _history = new HistoryWindow(AppWindow);
             _history.Closed += (_, _) => _history = null;
         }
         if (_history.AppWindow.Presenter is OverlappedPresenter { State: OverlappedPresenterState.Minimized } presenter)

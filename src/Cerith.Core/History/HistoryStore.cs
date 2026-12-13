@@ -26,7 +26,7 @@ public readonly record struct HistoryAppendResult(int Written, int Rejected);
 /// </summary>
 public sealed partial class HistoryStore : IDisposable
 {
-    private const int SchemaVersion = 4, ApplicationId = 0x43455248;
+    private const int SchemaVersion = 5, ApplicationId = 0x43455248;
     private const long MinuteMs = 60_000, HourMs = 3_600_000, RollupDelayMs = 5 * MinuteMs;
     private const int MaxTextBytes = 1024;
     private static readonly string LegacyNumericKinds = $"{(int)MetricValueKind.Double},{(int)MetricValueKind.Int64}";
@@ -46,7 +46,7 @@ public sealed partial class HistoryStore : IDisposable
 
     private readonly SqliteHandle _db;
     private readonly SafeFileHandle? _writerLease;
-    private readonly Dictionary<string, (long Id, MetricValueKind Kind)> _metrics = new(StringComparer.Ordinal);
+    private readonly Dictionary<SeriesKey, (long Id, MetricValueKind Kind)> _metrics = new();
     private readonly Dictionary<long, MetricState> _lastState = new();
     private SqliteHandle.Statement? _insert;
 
@@ -59,7 +59,7 @@ public sealed partial class HistoryStore : IDisposable
         _writerLease = writerLease;
     }
 
-    public static HistoryStore OpenWriter(string path)
+    public static HistoryStore OpenWriter(string path, MetricRegistry? registry = null)
     {
         path = Path.GetFullPath(path);
         Directory.CreateDirectory(Path.GetDirectoryName(path)!);
@@ -83,7 +83,7 @@ public sealed partial class HistoryStore : IDisposable
             _ = db.ScalarInt64("PRAGMA journal_mode=WAL");
             db.Execute("PRAGMA synchronous=NORMAL");
             db.Execute("BEGIN IMMEDIATE");
-            db.Execute("CREATE TABLE IF NOT EXISTS metric(id INTEGER PRIMARY KEY, name TEXT NOT NULL UNIQUE, kind INTEGER NOT NULL)");
+            if (existing < SchemaVersion) CreateCatalog(db, hasTables || existing != 0);
             db.Execute("CREATE TABLE IF NOT EXISTS sample(metric INTEGER NOT NULL, at INTEGER NOT NULL, state INTEGER NOT NULL, " +
                        "confidence INTEGER NOT NULL, num, txt TEXT, PRIMARY KEY(metric, at)) WITHOUT ROWID");
             db.Execute("CREATE TABLE IF NOT EXISTS rollup(bucket INTEGER NOT NULL, metric INTEGER NOT NULL, start INTEGER NOT NULL, " +
@@ -95,7 +95,8 @@ public sealed partial class HistoryStore : IDisposable
             db.Execute("CREATE TABLE IF NOT EXISTS ai_event(source TEXT NOT NULL, at INTEGER NOT NULL, model TEXT NOT NULL, provider TEXT NOT NULL, " +
                        "input INTEGER NOT NULL, output INTEGER NOT NULL, reasoning INTEGER NOT NULL, cache_read INTEGER NOT NULL, " +
                        "cache_write INTEGER NOT NULL, PRIMARY KEY(source, at)) WITHOUT ROWID");
-            var store = new HistoryStore(db, lease);
+            if (existing < SchemaVersion && hasTables) CheckCatalogReferences(db);
+            var store = new HistoryStore(db, lease) { _registry = registry };
             store.LoadMetrics();
             if (existing < 4) store.IndexRetainedDecimals();
             db.Execute($"PRAGMA application_id={ApplicationId}");
@@ -151,7 +152,7 @@ public sealed partial class HistoryStore : IDisposable
                 var at = snapshot.ObservedAt.ToUnixTimeMilliseconds();
                 var late = at < minuteUntil && snapshot.State == MetricState.Fresh &&
                     IsNumeric(snapshot.Value?.Kind);
-                if (!TryWrite(snapshot, late, out var changed, out var compressed))
+                if (!TryWrite(snapshot, late, out var metric, out var changed, out var compressed))
                 {
                     rejected++;
                     continue;
@@ -161,12 +162,11 @@ public sealed partial class HistoryStore : IDisposable
                 if (compressed) latest = Math.Max(latest, at);
                 if (!changed) continue;
                 var previous = _sessionId;
-                TrackSession(snapshot);
+                TrackSession(snapshot, metric);
                 latest = previous != _sessionId ? at : Math.Max(latest, at);
                 TrackAiEvent(snapshot);
                 if (late)
                 {
-                    var metric = _metrics[snapshot.MetricId.Value].Id;
                     var value = Number(snapshot.Value!.Value);
                     ExtendBucket(metric, at, MinuteMs, value);
                     if (at < hourUntil) ExtendBucket(metric, at, HourMs, value);
@@ -191,11 +191,11 @@ public sealed partial class HistoryStore : IDisposable
         return new HistoryAppendResult(written, rejected);
     }
 
-    public IReadOnlyList<HistoryPoint> ReadRaw(MetricId id, DateTimeOffset from, DateTimeOffset to, int limit = 100_000)
+    public IReadOnlyList<HistoryPoint> ReadRaw(MetricId id, DateTimeOffset from, DateTimeOffset to, int limit = 100_000, long? seriesId = null)
     {
         ArgumentNullException.ThrowIfNull(id);
         var points = new List<HistoryPoint>();
-        if (!TryLookup(id, out var metric)) return points;
+        if (!TryLookup(id, seriesId, out var metric)) return points;
 
         using var statement = _db.Prepare("SELECT at, state, confidence, num, txt FROM sample WHERE metric=?1 AND at>=?2 AND at<?3 ORDER BY at LIMIT ?4");
         statement.Bind(1, metric.Id);
@@ -213,13 +213,13 @@ public sealed partial class HistoryStore : IDisposable
     }
 
     /// <summary>Rollup buckets of the given width (one minute or one hour) for numeric metrics.</summary>
-    public IReadOnlyList<HistoryBucket> ReadRollup(MetricId id, TimeSpan width, DateTimeOffset from, DateTimeOffset to)
+    public IReadOnlyList<HistoryBucket> ReadRollup(MetricId id, TimeSpan width, DateTimeOffset from, DateTimeOffset to, long? seriesId = null)
     {
         ArgumentNullException.ThrowIfNull(id);
         if (width != TimeSpan.FromMinutes(1) && width != TimeSpan.FromHours(1))
             throw new ArgumentOutOfRangeException(nameof(width), "Rollup width must be one minute or one hour.");
         var buckets = new List<HistoryBucket>();
-        if (!TryLookup(id, out var metric)) return buckets;
+        if (!TryLookup(id, seriesId, out var metric)) return buckets;
 
         using var statement = _db.Prepare("SELECT start, n, min, max, sum FROM rollup WHERE bucket=?1 AND metric=?2 AND start>=?3 AND start<?4 ORDER BY start");
         statement.Bind(1, (long)width.TotalMilliseconds);
@@ -312,23 +312,28 @@ public sealed partial class HistoryStore : IDisposable
         update.StepDone();
     }
 
-    private bool TryWrite(MetricSnapshot snapshot, bool late, out bool changed, out bool compressed)
+    private bool TryWrite(MetricSnapshot snapshot, bool late, out long seriesId, out bool changed, out bool compressed)
     {
+        seriesId = 0;
         changed = compressed = false;
         var hasValue = snapshot.Value.HasValue && snapshot.State is MetricState.Fresh or MetricState.Stale;
-        if (!hasValue && _metrics.TryGetValue(snapshot.MetricId.Value, out var known) &&
-            _lastState.TryGetValue(known.Id, out var last) && last == snapshot.State)
-        {
-            compressed = true;
-            return true;
-        }
-
-        var kind = hasValue ? snapshot.Value!.Value.Kind : MetricValueKind.None;
-        if (!Resolve(snapshot.MetricId.Value, kind, out var metric)) return false;
+        if (hasValue && snapshot.Scope is null && snapshot.MetricId.Value.StartsWith("ai.", StringComparison.Ordinal) &&
+            !snapshot.MetricId.Value.StartsWith(OpenCodePrefix, StringComparison.Ordinal)) return false;
+        if (snapshot.WindowDuration is { Ticks: <= 0 }) return false;
 
         object? number = null;
         string? text = null;
         if (hasValue && !TryEncode(snapshot.Value!.Value, out number, out text)) return false;
+
+        var key = KeyFor(snapshot);
+        var kind = hasValue ? snapshot.Value!.Value.Kind : MetricValueKind.None;
+        if (!Resolve(key, kind, out var metric)) return false;
+        seriesId = metric.Id;
+        if (!hasValue && _lastState.TryGetValue(seriesId, out var last) && last == snapshot.State)
+        {
+            compressed = true;
+            return true;
+        }
 
         if (late && HasPrunedDetail(metric.Id, snapshot.ObservedAt.ToUnixTimeMilliseconds())) return false;
 
@@ -399,56 +404,6 @@ public sealed partial class HistoryStore : IDisposable
             MetricValueKind.DateTimeOffset => MetricValue.From(DateTimeOffset.FromUnixTimeMilliseconds(row.Int64(3))),
             _ => null
         };
-    }
-
-    // A metric's value kind is fixed by its first valued sample; a later different kind is rejected.
-    private bool Resolve(string name, MetricValueKind kind, out (long Id, MetricValueKind Kind) metric)
-    {
-        if (_metrics.TryGetValue(name, out metric))
-        {
-            if (kind == MetricValueKind.None || metric.Kind == kind) return true;
-            if (metric.Kind != MetricValueKind.None) return false;
-            using var update = _db.Prepare("UPDATE metric SET kind=?1 WHERE id=?2");
-            update.Bind(1, (long)kind);
-            update.Bind(2, metric.Id);
-            update.StepDone();
-            metric = (metric.Id, kind);
-            _metrics[name] = metric;
-            return true;
-        }
-
-        using var insert = _db.Prepare("INSERT INTO metric(name, kind) VALUES(?1, ?2)");
-        insert.Bind(1, name);
-        insert.Bind(2, (long)kind);
-        insert.StepDone();
-        metric = (_db.ScalarInt64("SELECT last_insert_rowid()")!.Value, kind);
-        _metrics[name] = metric;
-        return true;
-    }
-
-    private bool TryLookup(MetricId id, out (long Id, MetricValueKind Kind) metric)
-    {
-        if (_metrics.TryGetValue(id.Value, out metric)) return true;
-        using var statement = _db.Prepare("SELECT id, kind FROM metric WHERE name=?1");
-        statement.Bind(1, id.Value);
-        if (!statement.Step()) return false;
-        metric = (statement.Int64(0), (MetricValueKind)statement.Int64(1));
-        return true;
-    }
-
-    private void LoadMetrics()
-    {
-        using var statement = _db.Prepare("SELECT id, name, kind FROM metric");
-        while (statement.Step())
-        {
-            if (!statement.IsInteger(0) || !statement.IsText(1) || !statement.IsInteger(2))
-                throw new InvalidDataException("Invalid metric catalog entry.");
-            var name = statement.Text(1);
-            var kind = statement.Int64(2);
-            if (string.IsNullOrWhiteSpace(name) || name != name.Trim() || kind is < 0 or > int.MaxValue ||
-                !Enum.IsDefined((MetricValueKind)kind) || !_metrics.TryAdd(name, (statement.Int64(0), (MetricValueKind)kind)))
-                throw new InvalidDataException("Invalid metric catalog entry.");
-        }
     }
 
     private static bool TryDecimal(string? text, out decimal value) =>

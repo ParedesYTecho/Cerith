@@ -32,6 +32,7 @@ internal sealed class KiroQuotaProvider : IDisposable
     ];
 
     private readonly MetricBus _bus;
+    private MetricScope _scope = new();
     private readonly MetricDescriptor[] _descriptors;
     private readonly Func<CancellationToken, Task<KiroAcquisition>> _readUsage;
     private readonly Func<CancellationToken, Task<KiroIdentityObservation>> _readIdentity;
@@ -370,6 +371,7 @@ internal sealed class KiroQuotaProvider : IDisposable
                 !CryptographicOperations.FixedTimeEquals(_identityFingerprint, reading.IdentityFingerprint);
             if (identityChanged)
             {
+                _scope = new();
                 if (_identityFingerprint is not null) CryptographicOperations.ZeroMemory(_identityFingerprint);
                 _identityFingerprint = (byte[])reading.IdentityFingerprint.Clone();
                 Array.Clear(_cache);
@@ -596,7 +598,7 @@ internal sealed class KiroQuotaProvider : IDisposable
             var point = ResolvePointLocked(index, timestamp, out var observedAt);
             var confidence = point.Value.HasValue ? MetricConfidence.Measured : MetricConfidence.Unknown;
             snapshots[index] = new MetricSnapshot(_descriptors[index].Id, point.Value, observedAt, point.State,
-                confidence, Source, point.ErrorCode);
+                confidence, Source, point.ErrorCode) { Scope = _identityFingerprint is null ? null : _scope };
         }
         return snapshots;
     }

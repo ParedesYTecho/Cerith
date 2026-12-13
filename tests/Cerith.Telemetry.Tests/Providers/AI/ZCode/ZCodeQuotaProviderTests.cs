@@ -13,6 +13,7 @@ using System.Text.Json;
 using System.Threading;
 using System.Threading.Tasks;
 using Cerith.Core;
+using Cerith.Core.History;
 using Cerith.TelemetryService;
 using Microsoft.VisualStudio.TestTools.UnitTesting;
 
@@ -35,6 +36,39 @@ public sealed class ZCodeQuotaProviderTests
         "ai.zcode.coding_plan.tools.reset_at",
         "ai.zcode.coding_plan.tools.bucket_metadata"
     ];
+
+    [TestMethod]
+    public async Task HistorySeparatesReportedWeeklyBucketNumbersWithoutGuessingTheirUnit()
+    {
+        using var harness = new Harness();
+        using var store = HistoryStore.OpenWriter(Path.Combine(harness.VersionDirectory, "history.db"), harness.Registry);
+        foreach (var number in new[] { "7", "14", "null", "-1", "null", "21", "28" })
+        {
+            var json = harness.Fixture.Replace("\"number\":7,", number == "null" ? "" :
+                $"\"number\":{number},", StringComparison.Ordinal);
+            if (number is "21" or "28")
+                json = json.Replace("""[{"displayName":"Weekly","modelCode":"glm-5"}]""",
+                    JsonSerializer.Serialize(Enumerable.Repeat(new { displayName = "Weekly" }, ZCodeQuotaParser.MaxModelDetails + 1)),
+                    StringComparison.Ordinal);
+            harness.Handler.EnqueueJson(json);
+            await harness.Provider.PollOnceAsync();
+            var snapshots = await ReadAllAsync(harness);
+            Assert.AreEqual(MetricState.Fresh, snapshots[4].State);
+            if (number is "21" or "28") Assert.AreEqual("model_list_too_large", snapshots[6].ErrorCode);
+            Assert.AreEqual(10, store.Append(snapshots).Written);
+            harness.Time.Advance(ZCodeQuotaProvider.PollInterval);
+        }
+        harness.Handler.EnqueueStatus(HttpStatusCode.ServiceUnavailable);
+        await harness.Provider.PollOnceAsync();
+        var stale = await ReadAllAsync(harness);
+        Assert.AreEqual(MetricState.Stale, stale[4].State);
+        store.Append(stale);
+        var all = store.ReadCatalog(numericOnly: true);
+        Assert.AreEqual(1, all.Count(m => m.MetricId.Value == Ids[1]));
+        Assert.AreEqual(7, all.Count(m => m.MetricId.Value == Ids[4]));
+        Assert.AreEqual(1, all.Count(m => m.MetricId.Value == Ids[7]));
+        Assert.IsTrue(all.All(m => m.WindowDuration is null));
+    }
 
     [TestMethod]
     public async Task SelectedFamilyAcquiresCodingPlanAndPreservesWindowModelMetadata()

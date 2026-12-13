@@ -6,7 +6,7 @@ using System.IO;
 
 namespace Cerith.Core.History;
 
-public sealed record HistorySessionStat(MetricId MetricId, long Count, double Min, double Max, double Average);
+public sealed record HistorySessionStat(MetricId MetricId, long Count, double Min, double Max, double Average, long SeriesId);
 
 public sealed record HistorySession(long Id, string Label, DateTimeOffset Start, DateTimeOffset? End, IReadOnlyList<HistorySessionStat> Stats);
 
@@ -44,10 +44,10 @@ public sealed partial class HistoryStore
         foreach (var session in sessions)
         {
             var stats = new List<HistorySessionStat>();
-            using var statement = _db.Prepare("SELECT m.name, s.n, s.min, s.max, s.sum FROM session_stat s JOIN metric m ON m.id=s.metric WHERE s.session=?1 ORDER BY m.name");
+            using var statement = _db.Prepare("SELECT m.name, s.n, s.min, s.max, s.sum, m.id FROM session_stat s JOIN metric m ON m.id=s.metric WHERE s.session=?1 ORDER BY m.name");
             statement.Bind(1, session.Id);
             while (statement.Step())
-                stats.Add(new HistorySessionStat(new MetricId(statement.Text(0)!), statement.Int64(1), statement.Double(2), statement.Double(3), statement.Double(4) / statement.Int64(1)));
+                stats.Add(new HistorySessionStat(new MetricId(statement.Text(0)!), statement.Int64(1), statement.Double(2), statement.Double(3), statement.Double(4) / statement.Int64(1), statement.Int64(5)));
             result.Add(new HistorySession(session.Id, session.Label, DateTimeOffset.FromUnixTimeMilliseconds(session.Start),
                 session.End is null ? null : DateTimeOffset.FromUnixTimeMilliseconds(session.End.Value), stats));
         }
@@ -55,7 +55,7 @@ public sealed partial class HistoryStore
         return result;
     }
 
-    private void TrackSession(MetricSnapshot snapshot)
+    private void TrackSession(MetricSnapshot snapshot, long metric)
     {
         var at = snapshot.ObservedAt.ToUnixTimeMilliseconds();
         if (snapshot.MetricId == SessionMetric)
@@ -69,7 +69,6 @@ public sealed partial class HistoryStore
 
         if (_sessionId is null || snapshot.State != MetricState.Fresh || snapshot.Value is not { } numeric) return;
         if (!IsNumeric(numeric.Kind)) return;
-        var metric = _metrics[snapshot.MetricId.Value].Id;
         if (!_stats.TryGetValue(metric, out var aggregate)) _stats[metric] = aggregate = new Aggregate();
         var number = Number(numeric);
         aggregate.Count++;

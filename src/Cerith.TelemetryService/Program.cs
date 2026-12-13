@@ -59,7 +59,7 @@ internal static class Program
     {
         using var bus = new MetricBus(1);
         var registry = new MetricRegistry();
-        using var history = OpenHistory(bus, () => HistoryStore.OpenWriter(HistoryStore.DefaultPath));
+        using var history = OpenHistory(bus, () => HistoryStore.OpenWriter(HistoryStore.DefaultPath, registry));
         using var provider = new HardwareTelemetryProvider(registry, bus);
         using var gamingProvider = new PresentMonTelemetryProvider(registry, bus, processId);
 

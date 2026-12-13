@@ -43,6 +43,7 @@ internal sealed class CursorQuotaProvider : IDisposable
     ];
 
     private readonly MetricBus _bus;
+    private readonly QuotaScope _history = new();
     private readonly MetricDescriptor[] _descriptors;
     private readonly CursorQuotaAuthReader _authReader;
     private readonly HttpClient _httpClient;
@@ -627,9 +628,14 @@ internal sealed class CursorQuotaProvider : IDisposable
                 {
                     var point = _points[i];
                     var hasValue = point.Value.HasValue;
+                    var duration = i < CursorQuotaParser.PlanPointCount ? CursorQuotaParser.PlanPointCount - 1 : _points.Length - 1;
                     snapshots[i] = new MetricSnapshot(_descriptors[i].Id, point.Value, _observedAt[i], point.State,
                         hasValue ? MetricConfidence.Measured : MetricConfidence.Unknown,
-                        source: Sources[i], errorCode: point.ErrorCode);
+                        source: Sources[i], errorCode: point.ErrorCode)
+                    {
+                        Scope = _activeOwner is null ? null : _history.ForGeneration(_ownerGeneration),
+                        WindowDuration = _observedAt[duration] == _observedAt[i] ? _points[duration].Value?.AsTimeSpan() : null
+                    };
                 }
             }
             finally { _stateAndPublish.Release(); }

@@ -49,6 +49,9 @@ internal sealed class ZCodeQuotaProvider : IDisposable
     ];
 
     private readonly MetricBus _bus;
+    private readonly QuotaScope _history = new();
+    private QuotaScope _weeklyHistory = new();
+    private (long? Number, bool Unverified) _weeklyBucket;
     private readonly MetricDescriptor[] _descriptors;
     private readonly ZCodeQuotaAuthReader _authReader;
     private readonly HttpClient _httpClient;
@@ -389,9 +392,12 @@ internal sealed class ZCodeQuotaProvider : IDisposable
                     var cached = _cache[i];
                     var point = cached is null ? _points[i] : EvaluateCache(cached, timestamp);
                     var observedAt = cached?.ObservedAt ?? _pointObservedAt[i];
+                    var scope = i is >= ZCodeQuotaParser.WeeklyRemaining and <= ZCodeQuotaParser.WeeklyMetadata
+                        ? _weeklyHistory : _history;
                     snapshots[i] = new MetricSnapshot(_descriptors[i].Id, point.Value, observedAt, point.State,
                         point.Value.HasValue ? MetricConfidence.Measured : MetricConfidence.Unknown,
-                        source: "ZCode.CodingPlan.ReadOnly.v1", errorCode: point.ErrorCode);
+                        source: "ZCode.CodingPlan.ReadOnly.v1", errorCode: point.ErrorCode)
+                    { Scope = _activeAuth is null ? null : scope.ForGeneration(_authGeneration) };
                 }
             }
             finally { _stateGate.Release(); }
@@ -537,6 +543,14 @@ internal sealed class ZCodeQuotaProvider : IDisposable
     private void ReplaceFromReadingLocked(ZCodeQuotaReading reading, DateTimeOffset observedAt, long timestamp)
     {
         _activePublishStop?.Cancel();
+        // Unlike the other two buckets, unit 6 admits a variable source number. It is not a verified duration.
+        // Only a replacement reading changes this boundary; cached failures keep their original epoch.
+        var metadata = reading.Points[ZCodeQuotaParser.WeeklyMetadata];
+        var unverified = metadata.State == MetricState.Error && metadata.BucketNumber is null &&
+            (reading.Points[ZCodeQuotaParser.WeeklyRemaining].Value.HasValue || reading.Points[ZCodeQuotaParser.WeeklyReset].Value.HasValue);
+        var bucket = (metadata.BucketNumber, unverified);
+        if (unverified || _weeklyBucket != bucket) _weeklyHistory = new();
+        _weeklyBucket = bucket;
         for (var i = 0; i < _points.Length; i++)
         {
             var point = reading.Points[i];

@@ -40,6 +40,7 @@ internal sealed class OpenCodeGoQuotaProvider : IDisposable
     private readonly object _stateLock = new();
     private readonly object _authReadLock = new();
     private readonly MetricBus _bus;
+    private readonly QuotaScope _history = new();
     private readonly MetricDescriptor[] _descriptors;
     private readonly OpenCodeGoAuthReader _authReader;
     private readonly HttpClient _httpClient;
@@ -630,7 +631,7 @@ internal sealed class OpenCodeGoQuotaProvider : IDisposable
             var point = _points[i];
             result[i] = new MetricSnapshot(_descriptors[i].Id, point.Value, _pointObservedAt[i], point.State,
                 point.Value.HasValue ? MetricConfidence.Measured : MetricConfidence.Unknown,
-                source: "OpenCodeGo.Usage.ReadOnly.v1", errorCode: point.ErrorCode);
+                source: "OpenCodeGo.Usage.ReadOnly.v1", errorCode: point.ErrorCode) { Scope = _activeKeyFingerprint is null ? null : _history.ForGeneration(_authGeneration) };
         }
         return result;
     }
