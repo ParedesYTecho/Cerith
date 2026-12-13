@@ -42,7 +42,7 @@ No standalone `System.IO.FileSystem.AccessControl.dll` or `Mono.Posix.NETStandar
 
 ## Open-source notice files
 
-Keep this file, the `notices` directory and the PresentMon loader notice together. The [SHA-256 list](notices/SHA256SUMS) covers only the three local texts, not binaries or source archives. Verify the files as bytes from the pinned inputs:
+Keep this file, the `notices` directory and the PresentMon loader notice together. The [SHA-256 list](notices/SHA256SUMS) covers only the three local texts, not binaries or source archives. `publish.ps1` checks the staged copies against the pinned list before exposing the build. When updating a dependency, verify the files as bytes from the pinned inputs before changing the list or its hash:
 
 | Local copy | Source and scope |
 | --- | --- |
