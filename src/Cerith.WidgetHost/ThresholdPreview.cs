@@ -13,6 +13,7 @@ internal sealed class ThresholdPreview
     private readonly MetricId _id;
     private readonly int _threshold;
     private string? _source;
+    private TimeSpan? _window;
     private (DateTimeOffset At, TimeSpan Elapsed)? _last, _start;
     private TimeSpan? _matched;
     private bool _active;
@@ -58,11 +59,12 @@ internal sealed class ThresholdPreview
         {
             if (at <= last.At || elapsed < last.Elapsed) return ResetEvidence("Repeated or out-of-order reading.");
             // Apply the same deadline even if dispatch of the UI timer is delayed.
-            if (_source != sample.Source) ResetEvidence();
+            if (_source != sample.Source || _window != sample.WindowDuration) ResetEvidence();
             else Expire(now, elapsed);
         }
 
         _source = sample.Source;
+        _window = sample.WindowDuration;
         _last = (at, elapsed);
         if (_active && percent > _threshold - ClearPoints) return "Matched. Still above the clear level.";
         _active = false;
@@ -91,6 +93,7 @@ internal sealed class ThresholdPreview
         // Loss of evidence breaks the hold, but does not bypass the cooldown.
         _start = _last = null;
         _source = null;
+        _window = null;
         _active = false;
         return reason;
     }

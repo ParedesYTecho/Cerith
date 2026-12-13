@@ -124,6 +124,26 @@ public sealed class ThresholdPreviewTests
     }
 
     [TestMethod]
+    public void ChangingOrLosingTheReportedWindowDoesNotCompleteOrExtendAMatch()
+    {
+        string Sample(int s, int? hours) => _preview.Observe(Percent,
+            new(Percent.Id, MetricValue.From(80d), At(s), MetricState.Fresh, MetricConfidence.Measured)
+            {
+                WindowDuration = hours is { } h ? TimeSpan.FromHours(h) : null
+            }, At(s), TimeSpan.FromSeconds(s));
+
+        Sample(0, 5); Sample(2, 5); Sample(4, 5);
+        Assert.AreEqual("Holding. 0 of 5 s.", Sample(5, 168));
+        Sample(7, 168); Sample(9, 168);
+        Assert.AreEqual("Holding. 0 of 5 s.", Sample(10, null));
+        Sample(12, null); Sample(14, null);
+        Assert.AreEqual("Holding. 0 of 5 s.", Sample(15, 5));
+        Sample(17, 5); Sample(19, 5);
+        Assert.AreEqual("Matched. Hold completed.", Sample(20, 5));
+        Assert.AreEqual("Cooling down. 29 s left.", Sample(21, 168));
+    }
+
+    [TestMethod]
     public void ChecksCompatibilityAndStartsEachNewPreviewEmpty()
     {
         Assert.Throws<ArgumentOutOfRangeException>(() => new ThresholdPreview(Percent.Id, 4));
