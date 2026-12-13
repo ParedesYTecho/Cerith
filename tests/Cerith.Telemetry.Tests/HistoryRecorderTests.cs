@@ -136,7 +136,8 @@ public sealed class HistoryRecorderTests
         var path = Path.Combine(_dir, "history.db");
         using var bus = new MetricBus(1);
         var store = HistoryStore.OpenWriter(path);
-        using var recorder = new HistoryRecorder(bus, store, HistoryRetention.Default, TimeSpan.FromMinutes(10), 16);
+        var clock = new Clock();
+        using var recorder = new HistoryRecorder(bus, store, HistoryRetention.Default, TimeSpan.FromMinutes(10), 16, clock);
         var sql = Sql(store);
         var at = DateTimeOffset.UtcNow.AddMinutes(-5);
         var initial = await ReadCounters(recorder, bus);
@@ -162,7 +163,13 @@ public sealed class HistoryRecorderTests
         }
         finally { sql("PRAGMA query_only=OFF"); }
 
-        await RunMaintenance();
+        clock.Utc = at.AddDays(1);
+        clock.Milliseconds = 59_999;
+        recorder.MaintainIfDue();
+        Assert.IsTrue(Maintenance(await ReadCounters(recorder, bus)).Value!.Value.AsBoolean());
+        clock.Utc = at.AddDays(-1);
+        clock.Milliseconds = 60_000;
+        recorder.MaintainIfDue();
         await bus.PublishAsync(Sample(double.NaN, at.AddSeconds(2)));
         recorder.Flush();
         var recovered = await ReadCounters(recorder, bus);
@@ -176,6 +183,18 @@ public sealed class HistoryRecorderTests
             reader.ReadRaw(Cpu, at, at.AddSeconds(5)).Select(p => p.Value!.Value.AsDouble()).ToArray());
         Assert.IsFalse(reader.ReadMetrics().Any(id => id.Value.StartsWith("cerith.history.", StringComparison.Ordinal)));
 
+        sql("PRAGMA query_only=ON");
+        try
+        {
+            clock.Milliseconds += 3_599_999;
+            recorder.MaintainIfDue();
+            Assert.IsFalse(Maintenance(await ReadCounters(recorder, bus)).Value!.Value.AsBoolean());
+            clock.Milliseconds++;
+            recorder.MaintainIfDue();
+            Assert.IsTrue(Maintenance(await ReadCounters(recorder, bus)).Value!.Value.AsBoolean());
+        }
+        finally { sql("PRAGMA query_only=OFF"); }
+
         static MetricSnapshot Commit(MetricSnapshot[] points) => points.Single(p => p.MetricId.Value == "cerith.history.last_commit");
         static MetricSnapshot Maintenance(MetricSnapshot[] points) => points.Single(p => p.MetricId.Value == "cerith.history.maintenance_failed");
         async Task RunMaintenance()
@@ -185,6 +204,15 @@ public sealed class HistoryRecorderTests
             await stop.CancelAsync();
             await Assert.ThrowsAsync<OperationCanceledException>(() => run);
         }
+    }
+
+    private sealed class Clock : TimeProvider
+    {
+        public long Milliseconds { get; set; }
+        public DateTimeOffset? Utc { get; set; }
+        public override long TimestampFrequency => 1000;
+        public override long GetTimestamp() => Milliseconds;
+        public override DateTimeOffset GetUtcNow() => Utc ?? DateTimeOffset.UtcNow;
     }
 
     private static async Task<MetricSnapshot[]> ReadCounters(HistoryRecorder? recorder, MetricBus bus)

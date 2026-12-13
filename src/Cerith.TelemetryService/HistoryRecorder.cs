@@ -25,6 +25,8 @@ internal sealed class HistoryRecorder : IDisposable
     private const int BatchLimit = 1024;
 
     private readonly HistoryStore _store;
+    private readonly TimeProvider _clock;
+    private long _maintenanceTimestamp;
     private readonly HistoryRetention _retention;
     private readonly TimeSpan _flushInterval;
     private readonly Channel<MetricSnapshot> _queue;
@@ -34,9 +36,11 @@ internal sealed class HistoryRecorder : IDisposable
     private long _lastCommitTicks;
     private volatile int _maintenanceFailed = -1; // No completed attempt yet.
 
-    internal HistoryRecorder(MetricBus bus, HistoryStore store, HistoryRetention retention, TimeSpan flushInterval, int capacity)
+    internal HistoryRecorder(MetricBus bus, HistoryStore store, HistoryRetention retention, TimeSpan flushInterval, int capacity,
+        TimeProvider? clock = null)
     {
         _store = store;
+        _clock = clock ?? TimeProvider.System;
         _retention = retention;
         _flushInterval = flushInterval;
         _queue = Channel.CreateBounded<MetricSnapshot>(new BoundedChannelOptions(capacity)
@@ -91,17 +95,12 @@ internal sealed class HistoryRecorder : IDisposable
 
     internal async Task RunAsync(CancellationToken cancellationToken)
     {
-        var nextMaintenance = DateTimeOffset.UtcNow;
         var reportedDropped = 0L;
         try
         {
             while (true)
             {
-                if (DateTimeOffset.UtcNow >= nextMaintenance)
-                {
-                    var delay = TryMaintain() ? MaintenanceInterval : MaintenanceRetry;
-                    nextMaintenance = DateTimeOffset.UtcNow + delay;
-                }
+                MaintainIfDue();
 
                 await Task.Delay(_flushInterval, cancellationToken).ConfigureAwait(false);
                 Flush();
@@ -136,7 +135,7 @@ internal sealed class HistoryRecorder : IDisposable
             try
             {
                 var result = _store.Append(batch);
-                if (result.Written > 0) Interlocked.Exchange(ref _lastCommitTicks, DateTimeOffset.UtcNow.UtcTicks);
+                if (result.Written > 0) Interlocked.Exchange(ref _lastCommitTicks, _clock.GetUtcNow().UtcTicks);
                 if (result.Rejected > 0) Interlocked.Add(ref _rejected, result.Rejected);
             }
             catch (Exception)
@@ -148,20 +147,23 @@ internal sealed class HistoryRecorder : IDisposable
         }
     }
 
-    private bool TryMaintain()
+    internal void MaintainIfDue()
     {
+        // UTC determines retention, not whether a retry is due after a wall-clock correction.
+        var interval = _maintenanceFailed == 1 ? MaintenanceRetry : MaintenanceInterval;
+        if (_maintenanceFailed >= 0 && _clock.GetElapsedTime(_maintenanceTimestamp) < interval) return;
+
         try
         {
-            _store.Maintain(DateTimeOffset.UtcNow, _retention);
+            _store.Maintain(_clock.GetUtcNow(), _retention);
             _maintenanceFailed = 0;
-            return true;
         }
         catch (Exception)
         {
             _maintenanceFailed = 1;
             Console.Error.WriteLine("History: maintenance failed; will retry.");
-            return false;
         }
+        _maintenanceTimestamp = _clock.GetTimestamp();
     }
 
     public void Dispose()
