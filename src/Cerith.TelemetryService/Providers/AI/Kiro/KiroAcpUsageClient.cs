@@ -305,12 +305,17 @@ internal static class KiroAcpUsageClient
             if (userInvalid || userId is null)
                 return KiroIdentityObservation.Unavailable();
 
-            using var hmac = IncrementalHash.CreateHMAC(HashAlgorithmName.SHA256, identityKey);
-            AppendIdentityPart(hmac, "user", userId);
-            return KiroIdentityObservation.Ready(hmac.GetHashAndReset());
+            return KiroIdentityObservation.Ready(UserFingerprint(userId, identityKey));
         }
         catch (JsonException) { return KiroIdentityObservation.Unavailable(); }
         catch (InvalidOperationException) { return KiroIdentityObservation.Unavailable(); }
+    }
+
+    internal static byte[] UserFingerprint(string userId, ReadOnlySpan<byte> identityKey)
+    {
+        using var hmac = IncrementalHash.CreateHMAC(HashAlgorithmName.SHA256, identityKey);
+        AppendIdentityPart(hmac, "user", userId);
+        return hmac.GetHashAndReset();
     }
 
     private static string? ReadAccountIdentifier(JsonElement account, string camelName, string snakeName,

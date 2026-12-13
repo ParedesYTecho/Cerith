@@ -40,7 +40,7 @@ internal sealed class KiroQuotaProvider : IDisposable
     private readonly TimeSpan _pollInterval;
     private readonly TimeSpan _staleAfter;
     private readonly TimeSpan _maximumCacheAge;
-    private readonly byte[] _identityKey = RandomNumberGenerator.GetBytes(32);
+    private readonly byte[] _identityKey;
     private readonly CancellationTokenSource _shutdown = new();
     private readonly SemaphoreSlim _pollLock = new(1, 1);
     private readonly SemaphoreSlim _publishSignal = new(0, 1);
@@ -69,7 +69,8 @@ internal sealed class KiroQuotaProvider : IDisposable
     internal KiroQuotaProvider(MetricRegistry registry, MetricBus bus,
         Func<CancellationToken, Task<KiroAcquisition>> readUsage, TimeProvider timeProvider,
         Func<CancellationToken, Task<KiroIdentityObservation>>? readIdentity = null,
-        TimeSpan? pollInterval = null, TimeSpan? staleAfter = null, TimeSpan? maximumCacheAge = null)
+        TimeSpan? pollInterval = null, TimeSpan? staleAfter = null, TimeSpan? maximumCacheAge = null,
+        ReadOnlySpan<byte> identityKey = default)
     {
         ArgumentNullException.ThrowIfNull(registry);
         _bus = bus ?? throw new ArgumentNullException(nameof(bus));
@@ -81,6 +82,9 @@ internal sealed class KiroQuotaProvider : IDisposable
         ArgumentOutOfRangeException.ThrowIfLessThanOrEqual(_pollInterval, TimeSpan.Zero);
         ArgumentOutOfRangeException.ThrowIfLessThanOrEqual(_staleAfter, TimeSpan.Zero);
         ArgumentOutOfRangeException.ThrowIfLessThan(_maximumCacheAge, _staleAfter);
+        if (!identityKey.IsEmpty && (identityKey.Length != 32 || readIdentity is null))
+            throw new ArgumentException("Only injected identity readers can supply a 32-byte key.", nameof(identityKey));
+        _identityKey = identityKey.IsEmpty ? RandomNumberGenerator.GetBytes(32) : identityKey.ToArray();
         _readIdentity = readIdentity ?? (cancellationToken => KiroAcpUsageClient.ReadIdentityAsync(
             _timeProvider, _identityKey, cancellationToken));
 
@@ -182,7 +186,7 @@ internal sealed class KiroQuotaProvider : IDisposable
                     if (acquisition.Status == KiroAcquisitionStatus.Ready && payload is not null)
                     {
                         var observedAt = _timeProvider.GetUtcNow();
-                        var parsed = KiroQuotaParser.Parse(payload, _identityKey, observedAt);
+                        var parsed = KiroQuotaParser.Parse(payload, _identityKey, observedAt, ownerBefore);
                         if (parsed.Reading is null)
                             ApplyFailure(MetricState.Error, parsed.ErrorCode ?? "schema_invalid", observedAt);
                         else

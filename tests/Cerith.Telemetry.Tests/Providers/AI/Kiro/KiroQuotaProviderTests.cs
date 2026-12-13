@@ -47,6 +47,27 @@ public sealed class KiroQuotaProviderTests
     }
 
     [TestMethod]
+    public void ParserRequiresAnExplicitMatchingUserAndRetainsAccountAndProfileBoundaries()
+    {
+        var source = CompleteUsage("synthetic-user-a", "synthetic-account-a");
+        var original = Parse(source).Reading;
+        var same = Parse(source.Replace("\"userId\"", "\"user_id\"")).Reading;
+        var account = Parse(CompleteUsage("synthetic-user-a", "synthetic-account-b")).Reading;
+        var profile = Parse(source.Replace("profile/test", "profile/other")).Reading;
+        Assert.IsNotNull(original);
+        Assert.IsNotNull(same);
+        Assert.IsNotNull(account);
+        Assert.IsNotNull(profile);
+        CollectionAssert.AreEqual(original.IdentityFingerprint, same.IdentityFingerprint);
+        CollectionAssert.AreNotEqual(original.IdentityFingerprint, account.IdentityFingerprint);
+        CollectionAssert.AreNotEqual(original.IdentityFingerprint, profile.IdentityFingerprint);
+        Assert.IsNotNull(Parse("""{"user_id":"synthetic-user-a"}""").Reading);
+        Assert.AreEqual("identity_unavailable", Parse("""{"userId":"synthetic-user-A"}""").ErrorCode);
+        Assert.AreEqual("identity_unavailable", KiroQuotaParser.Parse(Encoding.UTF8.GetBytes(source),
+            IdentityKey, ObservedAt, ReadOnlySpan<byte>.Empty).ErrorCode);
+    }
+
+    [TestMethod]
     [DataRow("""{"userInfo":{"userId":"first","userId":"last"}}""")]
     [DataRow("""{"userInfo":{"userId":"test"},"addOnMetadata":{"addOnTotalLimit":1,"addOnTotalLimit":10,"addOnTotalUsage":1}}""")]
     [DataRow("""{"userInfo":{"userId":"\uD800"}}""")]
@@ -510,7 +531,7 @@ public sealed class KiroQuotaProviderTests
         {
             var payload = Interlocked.Increment(ref call) == 1
                 ? CompleteUsage("synthetic-user-a", "synthetic-account-a")
-                : """{"userInfo":{"userId":"synthetic-user-b"},"usageBreakdownList":[]}""";
+                : """{"userInfo":{"userId":"synthetic-user-a","accountId":"synthetic-account-b"},"usageBreakdownList":[]}""";
             return Task.FromResult(Ready(payload));
         });
         await using var readers = SubscribeAll(bus);
@@ -532,19 +553,29 @@ public sealed class KiroQuotaProviderTests
     }
 
     [TestMethod]
-    [DataRow("protocol_invalid")]
-    [DataRow("schema_invalid")]
-    [DataRow("identity_unavailable")]
-    public async Task InvalidResponseEvictsTheOwnerCacheBeforeTimeoutAndRecovery(string reason)
+    [DataRow("protocol_invalid", "protocol")]
+    [DataRow("schema_invalid", "schema")]
+    [DataRow("identity_unavailable", "missing")]
+    [DataRow("identity_unavailable", "other-user")]
+    [DataRow("identity_unavailable", "profile-and-email-only")]
+    [DataRow("identity_unavailable", "conflicting-levels")]
+    [DataRow("identity_unavailable", "ambiguous-alias")]
+    public async Task InvalidResponseEvictsTheOwnerCacheBeforeTimeoutAndRecovery(string reason, string scenario)
     {
         using var bus = new MetricBus(8);
         var time = new MutableTimeProvider(ObservedAt);
-        var valid = CompleteUsage("synthetic-user", "synthetic-account");
-        var invalid = reason switch
+        var valid = CompleteUsage("synthetic-user-a", "synthetic-account-a");
+        // Both whoami observations remain A, including when getUsage reports B.
+        var invalid = scenario switch
         {
-            "schema_invalid" => Ready("""{"userInfo":{"userId":"\uD800"}}"""),
-            "identity_unavailable" => Ready("""{"userInfo":{}}"""),
-            _ => KiroAcquisition.Error("protocol_invalid")
+            "schema" => Ready("""{"userInfo":{"userId":"\uD800"}}"""),
+            "missing" => Ready("""{"userInfo":{}}"""),
+            "other-user" => Ready(CompleteUsage("synthetic-user-b", "synthetic-account-a")),
+            "profile-and-email-only" => Ready(valid.Replace("\"userId\"", "\"email\"")),
+            "conflicting-levels" => Ready(valid.Replace("\"userInfo\"", "\"user_id\":\"synthetic-user-b\",\"userInfo\"")),
+            "ambiguous-alias" => Ready(valid.Replace("\"userId\"", "\"user_id\":\"synthetic-user-b\",\"userId\"")),
+            "protocol" => KiroAcquisition.Error("protocol_invalid"),
+            _ => throw new ArgumentOutOfRangeException(nameof(scenario))
         };
         var readings = new Queue<KiroAcquisition>(
             [Ready(valid), invalid, KiroAcquisition.Error("request_timeout"), Ready(valid)]);
@@ -561,17 +592,22 @@ public sealed class KiroQuotaProviderTests
 
         var first = await PollAsync();
         Assert.IsTrue(first.All(static item => item.State == MetricState.Fresh));
+        var scope = typeof(MetricSnapshot).GetProperty(nameof(MetricSnapshot.Scope))!;
+        var originalScope = scope.GetValue(first[0]);
+        Assert.IsNotNull(originalScope);
         foreach (var code in new[] { reason, "request_timeout" })
         {
             time.Advance(TimeSpan.FromMinutes(1));
             var failed = await PollAsync();
             Assert.IsTrue(failed.All(item => item.State == MetricState.Error && item.ErrorCode == code &&
-                item.Value is null && item.ObservedAt == time.GetUtcNow()));
+                item.Value is null && item.ObservedAt == time.GetUtcNow() && scope.GetValue(item) is null));
         }
 
         time.Advance(TimeSpan.FromMinutes(1));
         var recovered = await PollAsync();
         Assert.IsTrue(recovered.All(item => item.State == MetricState.Fresh && item.ObservedAt == time.GetUtcNow()));
+        Assert.IsNotNull(scope.GetValue(recovered[0]));
+        Assert.AreNotSame(originalScope, scope.GetValue(recovered[0]));
         Assert.AreEqual(87.25m, Decimal(recovered[0]));
     }
 
@@ -1037,6 +1073,7 @@ public sealed class KiroQuotaProviderTests
         var firstStarted = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
         var releaseFirst = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
         var calls = 0;
+        var identityCalls = 0;
         using var provider = CreateProvider(registry, bus, async cancellationToken =>
         {
             if (Interlocked.Increment(ref calls) == 1)
@@ -1048,7 +1085,8 @@ public sealed class KiroQuotaProviderTests
             return Ready(CompleteUsage("synthetic-user-b", "synthetic-account-b")
                 .Replace("\"currentUsageWithPrecision\":\"12.75\"",
                     "\"currentUsageWithPrecision\":\"50.00\""));
-        });
+        }, readIdentity: _ => Task.FromResult(
+            IdentityObservation(Interlocked.Increment(ref identityCalls) <= 2 ? (byte)1 : (byte)2)));
         await using var readers = SubscribeAll(bus);
         readers.Start();
 
@@ -1074,7 +1112,7 @@ public sealed class KiroQuotaProviderTests
         using var provider = CreateProvider(registry, bus, _ => Task.FromResult(
             Interlocked.Increment(ref calls) == 1
                 ? Ready(CompleteUsage("synthetic-user-a", "synthetic-account-a"))
-                : Ready(CompleteUsage("synthetic-user-b", "synthetic-account-b")
+                : Ready(CompleteUsage("synthetic-user-a", "synthetic-account-b")
                     .Replace("\"currentUsageWithPrecision\":\"12.75\"",
                         "\"currentUsageWithPrecision\":\"50.00\""))));
         using var stop = new CancellationTokenSource();
@@ -1236,7 +1274,7 @@ public sealed class KiroQuotaProviderTests
     }
 
     private static KiroParseResult Parse(string json) => KiroQuotaParser.Parse(
-        Encoding.UTF8.GetBytes(json), IdentityKey, ObservedAt);
+        Encoding.UTF8.GetBytes(json), IdentityKey, ObservedAt, IdentityObservation(1).Fingerprint);
 
     private static KiroQuotaProvider CreateProvider(MetricRegistry registry, MetricBus bus,
         Func<CancellationToken, Task<KiroAcquisition>> readUsage, TimeProvider? timeProvider = null,
@@ -1244,7 +1282,7 @@ public sealed class KiroQuotaProviderTests
         TimeSpan? pollInterval = null, TimeSpan? staleAfter = null, TimeSpan? maximumCacheAge = null) =>
         new(registry, bus, readUsage, timeProvider ?? TimeProvider.System,
             readIdentity ?? (_ => Task.FromResult(IdentityObservation(1))),
-            pollInterval, staleAfter, maximumCacheAge);
+            pollInterval, staleAfter, maximumCacheAge, IdentityKey);
 
     private static async Task AssertRunInvalidatesPendingPublicationAsync(string metricId, string usagePayload,
         TimeSpan staleAfter, TimeSpan maximumCacheAge, TimeSpan transitionAfter, int expectedStateVersionDelta,
@@ -1328,7 +1366,12 @@ public sealed class KiroQuotaProviderTests
         KiroAcquisition.Ready(Encoding.UTF8.GetBytes(json));
 
     private static KiroIdentityObservation IdentityObservation(byte value) =>
-        KiroIdentityObservation.Ready(Enumerable.Repeat(value, 32).ToArray());
+        KiroAcpUsageClient.ParseIdentity(Encoding.UTF8.GetBytes(value switch
+        {
+            1 => """{"account":{"userId":"synthetic-user-a"}}""",
+            2 => """{"account":{"user_id":"synthetic-user-b"}}""",
+            _ => throw new ArgumentOutOfRangeException(nameof(value))
+        }), IdentityKey);
 
     private static string CompleteUsage(string userId, string accountId, long resetAt = 1893456000) => $$"""
         {

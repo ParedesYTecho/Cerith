@@ -1126,9 +1126,11 @@ public sealed class CodexQuotaProviderTests
              "subscriptionInfo":{"nextDateReset":1893456000},
              "usageBreakdownList":[{"resourceType":"CREDIT","currentUsageWithPrecision":"12.75","usageLimitWithPrecision":"100"}]}
             """;
+        var kiroKey = new byte[32];
         using var kiroProvider = new KiroQuotaProvider(registry, bus,
             _ => Task.FromResult(KiroAcquisition.Ready(Encoding.UTF8.GetBytes(kiroUsage))), TimeProvider.System,
-            _ => Task.FromResult(KiroIdentityObservation.Ready(new byte[32])));
+            _ => Task.FromResult(KiroAcpUsageClient.ParseIdentity(
+                """{"account":{"userId":"synthetic-user"}}"""u8.ToArray(), kiroKey)), identityKey: kiroKey);
 
         using var commandHandler = new RecordingHandler();
         commandHandler.EnqueueJson("{\"data\":{\"org\":{\"id\":\"synthetic-org\"}}}");
