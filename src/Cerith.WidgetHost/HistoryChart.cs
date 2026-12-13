@@ -64,6 +64,36 @@ internal sealed class HistoryChart
             $"  ·  min {Format(point.Min)}  ·  max {Format(point.Max)}  ·  {point.Count:N0} {(point.Count == 1 ? "sample" : "samples")}";
     }
 
+    // No free text in cells: labels, units, account and application names stay out of the CSV.
+    // These are the plotted doubles, not an export of the original Int64 or Decimal values.
+    internal (int Shown, string Csv)? PreviewCsv(DateTimeOffset from, DateTimeOffset to)
+    {
+        var level = Series.Resolution switch
+        {
+            HistoryResolution.Raw => "raw",
+            HistoryResolution.Minute => "minute",
+            HistoryResolution.Hour => "hour",
+            _ => null
+        };
+        var points = Series.Points;
+        if (level is null || points[0].At < from || points[^1].At >= to) return null;
+        var count = Math.Min(8, points.Count);
+        var lines = new string[count + 1];
+        lines[0] = "schema,at_utc,level,after_gap,samples,value,mean,min,max";
+        for (var i = 0; i < count; i++)
+        {
+            var point = points[i];
+            if (point.At < from || point.At >= to || point.Count < 1 || !double.IsFinite(point.Average) ||
+                !double.IsFinite(point.Min) || !double.IsFinite(point.Max)) return null;
+            var at = point.At.UtcDateTime.ToString("yyyy-MM-dd'T'HH:mm:ss.fff'Z'", CultureInfo.InvariantCulture);
+            var values = Series.Resolution == HistoryResolution.Raw
+                ? FormattableString.Invariant($"{point.Average:R},,,")
+                : FormattableString.Invariant($",{point.Average:R},{point.Min:R},{point.Max:R}");
+            lines[i + 1] = FormattableString.Invariant($"chart.v1,{at},{level},{(AfterGap(i) ? 1 : 0)},{point.Count},{values}");
+        }
+        return (count, string.Join("\r\n", lines));
+    }
+
     internal int Nearest(DateTimeOffset time)
     {
         var points = Series.Points;

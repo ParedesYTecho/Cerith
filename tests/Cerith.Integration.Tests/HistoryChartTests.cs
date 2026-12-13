@@ -1,4 +1,6 @@
 using System;
+using System.Globalization;
+using System.Linq;
 using Cerith.Core.History;
 using Cerith.WidgetHost;
 using Microsoft.VisualStudio.TestTools.UnitTesting;
@@ -8,6 +10,66 @@ namespace Cerith.Integration.Tests;
 [TestClass]
 public sealed class HistoryChartTests
 {
+    [TestMethod]
+    public void PreviewShowsOnlyTheFirstEightPointsInUtcWithInvariantNumbersAndExplicitGaps()
+    {
+        var before = new DateTimeOffset(2026, 10, 25, 2, 30, 0, 123, TimeSpan.FromHours(2));
+        var chart = new HistoryChart(new(HistoryResolution.Raw, Enumerable.Range(0, 10)
+            .Select(i => new HistorySeriesPoint(before.AddHours(i), -1.5, -1.5, -1.5)).ToArray()));
+        var preview = chart.PreviewCsv(before, before.AddHours(10));
+        Assert.IsNotNull(preview);
+        var lines = preview.Value.Csv.Split("\r\n");
+        Assert.AreEqual(8, preview.Value.Shown);
+        Assert.AreEqual(9, lines.Length);
+        Assert.AreEqual("schema,at_utc,level,after_gap,samples,value,mean,min,max", lines[0]);
+        Assert.AreEqual("chart.v1,2026-10-25T00:30:00.123Z,raw,0,1,-1.5,,,", lines[1]);
+        Assert.AreEqual("chart.v1,2026-10-25T01:30:00.123Z,raw,1,1,-1.5,,,", lines[2]);
+        Assert.AreEqual("chart.v1,2026-10-25T07:30:00.123Z,raw,1,1,-1.5,,,", lines[^1]);
+    }
+
+    [TestMethod]
+    public void PreviewDefinesBucketColumnsAndRejectsOutOfRangeOrInvalidData()
+    {
+        var start = DateTimeOffset.UnixEpoch;
+        var end = start.AddMinutes(2);
+        var chart = new HistoryChart(new(HistoryResolution.Minute, [
+            new(start, 1, 4, 2.5, 6), new(start.AddMinutes(1), 1, 1, 1)
+        ]));
+        var preview = chart.PreviewCsv(start, end);
+        Assert.IsNotNull(preview);
+        Assert.AreEqual(2, preview.Value.Shown);
+        StringAssert.Contains(preview.Value.Csv, ",minute,0,6,,2.5,1,4\r\n");
+        StringAssert.EndsWith(preview.Value.Csv, ",minute,0,1,,1,1,1");
+        Assert.IsNull(chart.PreviewCsv(start.AddMilliseconds(1), end));
+        Assert.IsNull(chart.PreviewCsv(start, start.AddMinutes(1)));
+
+        var invalid = new HistoryChart(new(HistoryResolution.Hour, [
+            new(start, 0, double.PositiveInfinity, 1)
+        ]));
+        Assert.IsNull(invalid.PreviewCsv(start, end));
+    }
+
+    [TestMethod]
+    public void UserNumberFormatsCannotInjectFormulaCellsIntoThePreview()
+    {
+        var original = CultureInfo.CurrentCulture;
+        var custom = (CultureInfo)CultureInfo.InvariantCulture.Clone();
+        custom.NumberFormat.NegativeSign = "=SYNTHETIC,";
+        custom.NumberFormat.NumberDecimalSeparator = ",";
+        try
+        {
+            CultureInfo.CurrentCulture = custom;
+            var start = DateTimeOffset.UnixEpoch;
+            var chart = new HistoryChart(new(HistoryResolution.Hour, [
+                new(start, -5, 1, -2.25, 4, BreakBefore: true)
+            ]));
+            var preview = chart.PreviewCsv(start, start.AddHours(1));
+            Assert.IsNotNull(preview);
+            Assert.AreEqual("chart.v1,1970-01-01T00:00:00.000Z,hour,1,4,,-2.25,-5,1", preview.Value.Csv.Split("\r\n")[1]);
+        }
+        finally { CultureInfo.CurrentCulture = original; }
+    }
+
     [TestMethod]
     public void RepeatedLocalTimesKeepTheirDistinctOffsetsAndShowTheGap()
     {

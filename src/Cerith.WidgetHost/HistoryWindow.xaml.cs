@@ -135,6 +135,7 @@ public sealed partial class HistoryWindow : Window
         }
         _reading = true;
         _chart = null;
+        Preview.IsChecked = false;
         Trace.Data = Envelope.Data = null;
         Report.Visibility = Marker.Visibility = Visibility.Collapsed;
         Interval.Text = "";
@@ -213,8 +214,8 @@ public sealed partial class HistoryWindow : Window
                 _ => "Hourly means with range"
             };
             var gaps = chart.Segments.Count - 1;
-            Caption.Text = $"{chart.Count:N0} {(chart.Count == 1 ? "sample" : "samples")}    ·    {resolution}    ·    Local time" +
-                (gaps == 0 ? "" : gaps == 1 ? "    ·    1 gap" : $"    ·    {gaps:N0} gaps");
+            Caption.Text = $"{chart.Count:N0} {(chart.Count == 1 ? "sample" : "samples")}  ·  {resolution}  ·  Local time" +
+                (gaps == 0 ? "" : gaps == 1 ? "  ·  1 gap" : $"  ·  {gaps:N0} gaps");
             Message.Visibility = Visibility.Collapsed;
             Report.Visibility = Visibility.Visible;
             Draw();
@@ -288,6 +289,33 @@ public sealed partial class HistoryWindow : Window
         Trace.Data = trace;
         Envelope.Data = envelope;
         ShowPoint();
+    }
+
+    private void OnPreview(object sender, RoutedEventArgs args)
+    {
+        if (Preview.IsChecked != true || _chart is not { } chart)
+        {
+            PreviewPanel.Visibility = Visibility.Collapsed;
+            PreviewSummary.Text = PreviewData.Text = "";
+            return;
+        }
+        var end = _from + _duration;
+        if (chart.PreviewCsv(_from, end) is { } preview)
+        {
+            PreviewSummary.Text = $"First {preview.Shown} of {chart.Series.Points.Count:N0} chart points ({_unit ?? "unit unknown"}). " +
+                FormattableString.Invariant($"UTC: {_from.UtcDateTime:yyyy-MM-dd HH:mm:ss.fff} to {end.UtcDateTime:yyyy-MM-dd HH:mm:ss.fff} (exclusive). ") +
+                "Chart values can be approximate. No labels or units in the CSV. No file is saved.";
+            PreviewData.Text = preview.Csv;
+        }
+        else
+        {
+            PreviewSummary.Text = "The chart cannot be previewed safely. Refresh or choose another time range.";
+            PreviewData.Text = "";
+        }
+        PreviewPanel.Visibility = Visibility.Visible;
+        HistoryScroll.UpdateLayout();
+        PreviewScroll.ChangeView(0, null, null, true);
+        HistoryScroll.ChangeView(null, HistoryScroll.ScrollableHeight, null, true);
     }
 
     private void OnInspect(object sender, PointerRoutedEventArgs args)

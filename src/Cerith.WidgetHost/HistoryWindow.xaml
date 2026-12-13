@@ -25,7 +25,7 @@
                 <TextBlock Text="History" Style="{StaticResource Note}" VerticalAlignment="Center" />
             </StackPanel>
         </Grid>
-        <ScrollViewer Grid.Row="1" HorizontalScrollBarVisibility="Disabled">
+        <ScrollViewer x:Name="HistoryScroll" Grid.Row="1" HorizontalScrollBarVisibility="Disabled">
             <StackPanel Padding="28,24,28,30" MaxWidth="1320">
                 <Grid ColumnDefinitions="*,Auto,Auto" ColumnSpacing="10">
                     <ComboBox x:Name="Metric" HorizontalAlignment="Stretch" HorizontalContentAlignment="Stretch"
@@ -101,7 +101,21 @@
                         <TextBlock Grid.Column="2" x:Name="PointReadout" VerticalAlignment="Center" TextWrapping="Wrap"
                                    AutomationProperties.LiveSetting="Polite" Style="{StaticResource Note}" />
                     </Grid>
-                    <TextBlock x:Name="Caption" TextWrapping="Wrap" Style="{StaticResource Note}" Margin="0,8,0,0" />
+                    <Grid ColumnDefinitions="*,Auto" ColumnSpacing="10" Margin="0,8,0,0">
+                        <TextBlock x:Name="Caption" TextWrapping="Wrap" VerticalAlignment="Center" Style="{StaticResource Note}" />
+                        <ToggleButton x:Name="Preview" Grid.Column="1" Content="Preview CSV"
+                                      AutomationProperties.HelpText="Inspect up to eight chart points. No file is saved."
+                                      Checked="OnPreview" Unchecked="OnPreview" />
+                    </Grid>
+                    <StackPanel x:Name="PreviewPanel" Margin="0,12,0,0" Spacing="8" Visibility="Collapsed">
+                        <TextBlock x:Name="PreviewSummary" Style="{StaticResource Note}" TextWrapping="Wrap"
+                                   AutomationProperties.LiveSetting="Polite" />
+                        <ScrollViewer x:Name="PreviewScroll" HorizontalScrollBarVisibility="Auto" HorizontalScrollMode="Enabled"
+                                      VerticalScrollBarVisibility="Disabled" IsTabStop="True" AutomationProperties.Name="CSV preview">
+                            <TextBlock x:Name="PreviewData" FontFamily="Consolas" Style="{StaticResource Note}"
+                                       TextWrapping="NoWrap" Margin="0,0,0,12" />
+                        </ScrollViewer>
+                    </StackPanel>
                 </StackPanel>
             </StackPanel>
         </ScrollViewer>
