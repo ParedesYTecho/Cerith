@@ -28,6 +28,7 @@ internal sealed class HardwareTelemetryProvider : IDisposable
     private readonly TimeProvider _clock;
     private readonly Func<CpuTimes?> _readCpu;
     private readonly Func<(ulong TotalPhysical, ulong AvailablePhysical)?> _readMemory;
+    private readonly Func<ulong> _readUptimeMs;
     private readonly Func<NetworkInterface[]> _readInterfaces;
     private readonly NetworkCounters[] _network;
     private CpuTimes? _previousCpu;
@@ -35,17 +36,20 @@ internal sealed class HardwareTelemetryProvider : IDisposable
     private readonly MetricDescriptor[] _memory;
     private readonly MetricDescriptor _total = new(new MetricId("cpu.total.usage"), "CPU Total Usage", "percentage",
         MetricValueKind.Double, unit: "%");
+    private readonly MetricDescriptor _uptime = new(new MetricId("system.uptime.seconds"), "Windows Uptime", "duration",
+        MetricValueKind.Int64, description: "Elapsed time since Windows started, including sleep and hibernation.", unit: "s");
     public (int Cpu, int Gpu, int Storage, int Network) Discovered { get; private set; }
 
     public HardwareTelemetryProvider(MetricRegistry registry, MetricBus bus, Func<IList<IHardware>>? discover = null,
         Func<CpuTimes?>? readCpu = null, Func<NetworkInterface[]>? readInterfaces = null, TimeProvider? clock = null,
-        Func<(ulong TotalPhysical, ulong AvailablePhysical)?>? readMemory = null)
+        Func<(ulong TotalPhysical, ulong AvailablePhysical)?>? readMemory = null, Func<ulong>? readUptimeMs = null)
     {
         ArgumentNullException.ThrowIfNull(registry);
         _bus = bus ?? throw new ArgumentNullException(nameof(bus));
         _clock = clock ?? TimeProvider.System;
         _readCpu = readCpu ?? CpuTimes.Read;
         _readMemory = readMemory ?? ReadMemory;
+        _readUptimeMs = readUptimeMs ?? GetTickCount64;
         _readInterfaces = readInterfaces ?? NetworkInterface.GetAllNetworkInterfaces;
         try
         {
@@ -112,7 +116,7 @@ internal sealed class HardwareTelemetryProvider : IDisposable
                 new(new MetricId("ram.total.bytes"), "RAM Total", "bytes", MetricValueKind.Int64, unit: "B"),
                 new(new MetricId("ram.usage"), "RAM Usage", "percentage", MetricValueKind.Double, unit: "%")
             ];
-            foreach (var descriptor in _sensors.Select(s => s.Descriptor).Concat(_memory)
+            foreach (var descriptor in _sensors.Select(s => s.Descriptor).Concat(_memory).Append(_uptime)
                          .Concat(_network.SelectMany(n => new[] { n.Download, n.Upload, n.Usage })))
                 if (!registry.TryRegister(descriptor))
                     throw new InvalidOperationException($"Metric registration failed: {descriptor.Id}");
@@ -270,6 +274,15 @@ internal sealed class HardwareTelemetryProvider : IDisposable
             : [null, null, null, null];
         for (var index = 0; index < _memory.Length; index++)
             await Publish(_memory[index].Id, memoryValues[index], memoryState, MemorySource, memoryError, memoryAt, diagnostics, cancellationToken);
+
+        cancellationToken.ThrowIfCancellationRequested();
+        MetricValue? uptime;
+        // Divide before converting to Int64 so even the full unsigned counter fits.
+        try { uptime = MetricValue.From((long)(_readUptimeMs() / 1000UL)); }
+        catch (Exception) { uptime = null; }
+        cancellationToken.ThrowIfCancellationRequested();
+        await Publish(_uptime.Id, uptime, uptime.HasValue ? MetricState.Fresh : MetricState.Error,
+            nameof(GetTickCount64), uptime.HasValue ? null : "uptime_read_failed", _clock.GetUtcNow(), diagnostics, cancellationToken);
         return diagnostics;
 
         ValueTask PublishCounter(MetricDescriptor descriptor, double? reading, string source, string? error, DateTimeOffset at) =>
@@ -331,6 +344,10 @@ internal sealed class HardwareTelemetryProvider : IDisposable
     [DllImport("kernel32.dll", SetLastError = true)]
     [return: MarshalAs(UnmanagedType.Bool)]
     private static extern bool GlobalMemoryStatusEx(ref MemoryStatus status);
+
+    // Keep Windows uptime inclusive of sleep; Environment.TickCount64 changes in .NET 11.
+    [DllImport("kernel32.dll", ExactSpelling = true)]
+    private static extern ulong GetTickCount64();
 }
 
 internal sealed class HardwareDiagnosticSummary
