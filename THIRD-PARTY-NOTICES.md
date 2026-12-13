@@ -1,18 +1,97 @@
 # Third-party components
 
-Components that a published Cerith folder contains besides Cerith itself. Each keeps its own licence; the package of each version is the authoritative text.
+This inventory describes the framework-dependent Windows x64 build. It is not a release clearance or a complete notice bundle. Match the candidate files to the exact packages again before distribution. The two dependency manifests alone miss both the PresentMon loader and the native WebView2 Core DLL.
 
-| Component | Licence | Source |
+## Hardware and gaming
+
+The following four NuGet packages declare [MPL-2.0](https://www.mozilla.org/MPL/2.0/). The source links use the repository commits recorded in the package metadata.
+
+| Package | Attribution | Source |
 | --- | --- | --- |
-| LibreHardwareMonitorLib 0.9.6 | MPL-2.0 | https://github.com/LibreHardwareMonitor/LibreHardwareMonitor |
-| BlackSharp.Core 1.0.7, DiskInfoToolkit 1.1.2, RAMSPDToolkit-NDD 1.4.2 (via LibreHardwareMonitorLib) | MPL-2.0 | https://www.nuget.org/packages/BlackSharp.Core, https://www.nuget.org/packages/DiskInfoToolkit, https://www.nuget.org/packages/RAMSPDToolkit-NDD |
-| HidSharp 2.6.4 | Apache-2.0 | https://www.nuget.org/packages/HidSharp |
-| System.CodeDom, System.IO.Ports, System.Management, System.IO.FileSystem.AccessControl (framework-provided) | MIT | https://github.com/dotnet/runtime |
-| PresentMon API2 loader 2.6.0 | MIT (`PresentMonAPI2Loader.LICENSE.txt` ships beside it) | https://github.com/GameTechDev/PresentMon |
-| Windows App SDK, WinUI, WebView2, Windows SDK projections | Microsoft licence terms in each NuGet package (see the permission in `LICENSE-EXCEPTION.md`) | https://github.com/microsoft/WindowsAppSDK |
+| [LibreHardwareMonitorLib 0.9.6](https://www.nuget.org/packages/LibreHardwareMonitorLib/0.9.6) | LibreHardwareMonitor and Contributors | [LibreHardwareMonitorLib](https://github.com/LibreHardwareMonitor/LibreHardwareMonitor/tree/3d331e3370efb858411f19511373eff65a218701/LibreHardwareMonitorLib) |
+| [BlackSharp.Core 1.0.7](https://www.nuget.org/packages/BlackSharp.Core/1.0.7) | Copyright (c) 2025 Florian K. | [BlackSharp.Core](https://github.com/Blacktempel/BlackSharp/tree/c70b735c6cec123ee8a046ac4a0bc6c606f52cf0/BlackSharp.Core) |
+| [DiskInfoToolkit 1.1.2](https://www.nuget.org/packages/DiskInfoToolkit/1.1.2) | Copyright (c) 2025 Florian K. | [DiskInfoToolkit](https://github.com/Blacktempel/DiskInfoToolkit/tree/25319eae5781e75bcf141e844ceab2afe94d40ea/DiskInfoToolkit) |
+| [RAMSPDToolkit-NDD 1.4.2](https://www.nuget.org/packages/RAMSPDToolkit-NDD/1.4.2) | Copyright (c) 2025 Florian K. | [RAMSPDToolkit, Release_NDD](https://github.com/Blacktempel/RAMSPDToolkit/tree/3b47b960e0830fef344624ad5e389675d5f0a1ce/RAMSPDToolkit) |
 
-MPL-2.0 allows combination with GPL-3.0 unless a file is marked "Incompatible With Secondary Licenses"; that has not been audited file by file.
+A text scan of these source snapshots found "Incompatible With Secondary Licenses" only in the four root MPL texts, including the Exhibit B template. It did not find a separate Exhibit B notice on a source file. Some files lack licence headers. This check does not establish licensing history, cover binary content or decide compatibility.
 
-Not shipped: `Mono.Posix.NETStandard`, a Linux-only dependency of LibreHardwareMonitor whose package declares no clear licence (D-035).
+- **PawnIO.Modules** is embedded in `LibreHardwareMonitorLib.dll`. The twelve modules match [release 0.2.2](https://github.com/namazso/PawnIO.Modules/releases/tag/0.2.2) byte for byte, not the set named in the older [resource README](https://github.com/LibreHardwareMonitor/LibreHardwareMonitor/blob/3d331e3370efb858411f19511373eff65a218701/LibreHardwareMonitorLib/Resources/PawnIo/README). See the [module sources](https://github.com/namazso/PawnIO.Modules/tree/e12a858d952461ee2e919897cacbff7f905fe370) and [COPYING](https://github.com/namazso/PawnIO.Modules/blob/e12a858d952461ee2e919897cacbff7f905fe370/COPYING). The module headers specify LGPL-2.1-or-later. Copyright (C) 2023, 2025 namazso; (C) 2025 Steve-Tech and Adam Honse. The include files have their own 0BSD notices.
+- **DiskInfoToolkit** includes [CrystalDiskInfo code](https://github.com/Blacktempel/DiskInfoToolkit/blob/25319eae5781e75bcf141e844ceab2afe94d40ea/THIRD-PARTY-NOTICES) under the MIT licence reproduced below. Its [embedded ID databases](https://github.com/Blacktempel/DiskInfoToolkit/tree/25319eae5781e75bcf141e844ceab2afe94d40ea/DiskInfoToolkit/Resources) are [PCI](https://pci-ids.ucw.cz/) 2025.11.16 (compilation copyright Martin Mares and Albert Pool) and [USB](https://usb-ids.gowdy.us/) 2025.09.15 (maintained by Stephen J. Gowdy). Both projects list GPL-2.0-or-later or BSD-3-Clause.
+- [HidSharp 2.6.4](https://www.nuget.org/packages/HidSharp/2.6.4), Copyright 2010-2025 James F. Bellinger, ships its Apache-2.0 text in the package's `LICENSE.txt`.
+- [PresentMon 2.6.0](https://github.com/GameTechDev/PresentMon/releases/tag/v2.6.0): only the x64 `PresentMonAPI2Loader.dll` and `PresentMonAPI2Loader.LICENSE.txt` ship. The latter matches the [MIT notice](https://github.com/GameTechDev/PresentMon/blob/e13fce6acdb55a808fd8318175a56863e532d95f/LICENSE.txt) (Copyright (C) 2017-2024 Intel Corporation). The service and `PresentMonAPI2.dll` are not bundled.
 
-This inventory is not yet the complete notice bundle that a binary release needs (full licence texts and copyright lines); that is tracked in `.agent/TASKS.md`.
+## .NET and Windows
+
+The .NET runtime packages below declare MIT. Their source revisions share the licence reproduced below. The package metadata also credits Microsoft Corporation.
+
+- [System.CodeDom 10.0.2 and System.Management 10.0.2](https://github.com/dotnet/dotnet/blob/44525024595742ebe09023abe709df51de65009b/src/runtime/LICENSE.TXT)
+- [System.IO.Ports 10.0.3](https://github.com/dotnet/dotnet/blob/c2435c3e0f46de784341ac3ed62863ce77e117b4/src/runtime/LICENSE.TXT)
+- [Microsoft.NETCore.App.Host.win-x64 10.0.12](https://github.com/dotnet/dotnet/blob/95017c711e6afc1085133d440e42b4bd78155701/src/runtime/LICENSE.TXT), used to generate the two executables with SDK 10.0.401. Check the host pack again if the SDK changes.
+
+Microsoft's package terms apply separately. See also Cerith's [Windows linking permission](LICENSE-EXCEPTION.md).
+
+| Package | Files in the Windows build | Terms to check |
+| --- | --- | --- |
+| [Microsoft.Windows.SDK.NET.Ref 10.0.19041.57](https://www.nuget.org/packages/Microsoft.Windows.SDK.NET.Ref/10.0.19041.57) | `Microsoft.Windows.SDK.NET.dll`, `WinRT.Runtime.dll` | [Windows SDK licence URL from the package](https://aka.ms/WinSDKLicenseURL) |
+| [Microsoft.Web.WebView2 1.0.3719.77](https://www.nuget.org/packages/Microsoft.Web.WebView2/1.0.3719.77) | `WebView2Loader.dll`, `Microsoft.Web.WebView2.Core.dll`, `Microsoft.Web.WebView2.Core.Projection.dll` | `LICENSE.txt`, `NOTICE.txt` |
+| [Microsoft.WindowsAppSDK.Foundation 2.7.2](https://www.nuget.org/packages/Microsoft.WindowsAppSDK.Foundation/2.7.2) | Windows and OAuth projections, `Microsoft.Windows.ApplicationModel.Background.UniversalBGTask.dll`, `Microsoft.WindowsAppRuntime.Bootstrap.dll`, `Microsoft.WindowsAppRuntime.Bootstrap.Net.dll` | `license.txt` |
+| [Microsoft.WindowsAppSDK.InteractiveExperiences 2.7.2](https://www.nuget.org/packages/Microsoft.WindowsAppSDK.InteractiveExperiences/2.7.2) | `Microsoft.InteractiveExperiences.Projection.dll` | `license.txt` |
+| [Microsoft.WindowsAppSDK.WinUI 2.7.2](https://www.nuget.org/packages/Microsoft.WindowsAppSDK.WinUI/2.7.2) | `Microsoft.WinUI.dll` | `license.txt`, `NOTICE.txt` |
+
+No standalone `System.IO.FileSystem.AccessControl.dll` or `Mono.Posix.NETStandard.dll` is included. The installed .NET and Windows App runtimes are prerequisites, not bundled runtimes.
+
+**Before binary distribution:** reconcile the candidate's licence texts, upstream copyright lines, third-party notices (including .NET's `THIRD-PARTY-NOTICES.TXT`), Microsoft terms and corresponding-source materials. In particular, review the embedded modules and databases separately from their parent packages. Links and the two notices below do not complete that work.
+
+### CrystalDiskInfo via DiskInfoToolkit
+
+```text
+MIT License
+
+Copyright (c) 2008-2023 hiyohiyo
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+```
+
+### .NET
+
+```text
+The MIT License (MIT)
+
+Copyright (c) .NET Foundation and Contributors
+
+All rights reserved.
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+```
