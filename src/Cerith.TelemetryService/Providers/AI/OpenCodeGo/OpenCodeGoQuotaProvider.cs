@@ -200,7 +200,7 @@ internal sealed class OpenCodeGoQuotaProvider : IDisposable
         try
         {
             ObjectDisposedException.ThrowIf(_disposed, this);
-            var (auth, _, startedTimestamp, generation) = ReadAndApplyAuth();
+            var (auth, startedAt, startedTimestamp, generation) = ReadAndApplyAuth();
             if (auth.Status != OpenCodeGoAuthStatus.Ready || auth.Credential is null) return;
 
             long clockGeneration;
@@ -243,7 +243,7 @@ internal sealed class OpenCodeGoQuotaProvider : IDisposable
                 else if (response.StatusCode == HttpStatusCode.TooManyRequests)
                 {
                     failureCode = "rate_limited";
-                    retryAfter = ParseRetryAfter(response.Headers.RetryAfter, _timeProvider.GetUtcNow());
+                    retryAfter = ParseRetryAfter(response.Headers, startedAt, startedTimestamp);
                 }
                 else if (!response.IsSuccessStatusCode)
                 {
@@ -683,15 +683,21 @@ internal sealed class OpenCodeGoQuotaProvider : IDisposable
         _ => ("request_failed", MetricState.Error)
     };
 
-    private static TimeSpan? ParseRetryAfter(RetryConditionHeaderValue? retryAfter, DateTimeOffset now)
+    private TimeSpan? ParseRetryAfter(HttpResponseHeaders headers, DateTimeOffset startedAt, long startedTimestamp)
     {
+        var retryAfter = headers.RetryAfter;
         if (retryAfter?.Delta is TimeSpan delta && delta >= TimeSpan.Zero) return delta;
-        if (retryAfter?.Date is DateTimeOffset date)
-        {
-            var delay = date - now;
-            return delay > TimeSpan.Zero ? delay : TimeSpan.Zero;
-        }
-        return null;
+        if (retryAfter?.Date is not DateTimeOffset retryAt) return null;
+
+        // Both HTTP dates use the origin's clock. Never mix them with a corrected local clock.
+        if (headers.Date is DateTimeOffset origin && origin < retryAt) return retryAt - origin;
+
+        // Without a coherent Date, advance the pre-request UTC sample by monotonic transit only.
+        // An implausible elapsed time must not shorten the requested wait.
+        var delay = retryAt - startedAt;
+        var elapsed = _timeProvider.GetElapsedTime(startedTimestamp);
+        if (elapsed > TimeSpan.Zero && elapsed <= RequestTimeout) delay -= elapsed;
+        return delay > TimeSpan.Zero ? delay : null;
     }
 
     private long AddTimestamp(long timestamp, TimeSpan delay)

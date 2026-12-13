@@ -8,7 +8,9 @@ After opt-in, the [documented Go usage request](https://opencode.ai/docs/console
 
 A successful request that straddles a clock discontinuity cannot replace `clock_changed` with pre-change windows. The next eligible poll can populate the cache again. A rejection or throttling response still applies; in particular a clock jump must not bypass a server's `Retry-After`. The credential observation, owner generation and clock sample are taken in state-update order. A credential replaced before request admission cannot start a poll under a newer generation.
 
-`OpenCodeGoQuotaProviderTests` exercises both directions of clock change with and without a concurrent local observation, next-poll recovery and a 429 spanning the change. Transport and credentials are synthetic. No live Go account, private store or comparison with the Console was used for this check.
+For a 429, [`Retry-After`](https://www.rfc-editor.org/rfc/rfc9110.html#section-10.2.3) can be a duration or an HTTP date. Durations are unchanged. A future target relative to the response's `Date` yields a delay in the origin's own clock. Without a coherent date pair, Cerith advances the pre-request UTC sample by the monotonic request time, never by the local wall-clock jump. An out-of-bounds elapsed time cannot shorten the delay. A nonpositive fallback uses the existing bounded backoff.
+
+`OpenCodeGoQuotaProviderTests` exercises both directions of clock change with and without a concurrent local observation, next-poll recovery and 429s with delta seconds or an absolute target (origin date, no date and inconsistent dates). Transport and credentials are synthetic. No live Go account, private store or comparison with the Console was used for this check.
 
 ## Why not attach to an arbitrary local server?
 

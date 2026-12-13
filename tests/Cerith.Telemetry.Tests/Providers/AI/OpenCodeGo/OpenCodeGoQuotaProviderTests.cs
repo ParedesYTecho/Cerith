@@ -730,6 +730,70 @@ public sealed class OpenCodeGoQuotaProviderTests
     }
 
     [TestMethod]
+    [DataRow(5, "origin")]
+    [DataRow(-5, "origin")]
+    [DataRow(5, "missing")]
+    [DataRow(-5, "missing")]
+    [DataRow(5, "inconsistent")]
+    [DataRow(-5, "inconsistent")]
+    public async Task AbsoluteRetryAfterSurvivesClockJumpAndUsesMonotonicDeadline(int jumpMinutes, string dateHeader)
+    {
+        using var harness = new Harness();
+        harness.Handler.Enqueue(_ =>
+        {
+            harness.Time.Advance(TimeSpan.FromSeconds(2));
+            var expectedUtc = harness.Time.GetUtcNow();
+            harness.Time.AdjustUtc(TimeSpan.FromMinutes(jumpMinutes));
+            // Deliberately skew the origin clock to distinguish server Date from the local anchor.
+            var origin = dateHeader == "origin" ? expectedUtc.AddMinutes(1) : expectedUtc;
+            var retryAt = origin.AddMinutes(10);
+            var response = new HttpResponseMessage(HttpStatusCode.TooManyRequests);
+            response.Headers.RetryAfter = new RetryConditionHeaderValue(retryAt);
+            if (dateHeader == "origin") response.Headers.Date = origin;
+            if (dateHeader == "inconsistent") response.Headers.Date = retryAt.AddMinutes(1);
+            return Task.FromResult(response);
+        });
+
+        var limited = await PollAndReadAllAsync(harness);
+        Assert.IsTrue(limited.All(snapshot => snapshot.Value is null && snapshot.ErrorCode == "rate_limited"));
+        harness.Time.Advance(TimeSpan.FromSeconds(599));
+        await harness.Provider.PollOnceAsync();
+        Assert.AreEqual(1, harness.Handler.Requests.Length);
+
+        harness.Time.Advance(TimeSpan.FromSeconds(1));
+        harness.Handler.EnqueueJson(UsageJson);
+        var recovered = await PollAndReadAllAsync(harness);
+        Assert.AreEqual(2, harness.Handler.Requests.Length);
+        Assert.IsTrue(recovered.All(snapshot => snapshot.State == MetricState.Fresh));
+        var scope = typeof(MetricSnapshot).GetProperty(nameof(MetricSnapshot.Scope))!;
+        Assert.IsNotNull(scope.GetValue(limited[0]));
+        Assert.AreSame(scope.GetValue(limited[0]), scope.GetValue(recovered[0]));
+    }
+
+    [TestMethod]
+    [DataRow(HttpStatusCode.Unauthorized, 5, "auth_required")]
+    [DataRow(HttpStatusCode.Forbidden, -5, "auth_forbidden")]
+    public async Task ClockJumpDoesNotRetryRejectedCredential(HttpStatusCode status, int jumpMinutes, string code)
+    {
+        using var harness = new Harness();
+        harness.Handler.EnqueueJson(UsageJson);
+        await harness.Provider.PollOnceAsync();
+        harness.Time.Advance(OpenCodeGoQuotaProvider.PollInterval);
+        harness.Handler.Enqueue(_ =>
+        {
+            harness.Time.AdjustUtc(TimeSpan.FromMinutes(jumpMinutes));
+            return Task.FromResult(new HttpResponseMessage(status));
+        });
+
+        var rejected = await PollAndReadAllAsync(harness);
+        Assert.IsTrue(rejected.All(item => item.State == MetricState.Error && item.Value is null &&
+            item.ErrorCode == code));
+        harness.Time.Advance(TimeSpan.FromMinutes(30));
+        await harness.Provider.PollOnceAsync();
+        Assert.AreEqual(2, harness.Handler.Requests.Length);
+    }
+
+    [TestMethod]
     public async Task WallClockJumpInvalidatesCacheWithoutRewritingItAsFresh()
     {
         using var harness = new Harness();
