@@ -25,7 +25,7 @@
                 <TextBlock Text="History" Style="{StaticResource Note}" VerticalAlignment="Center" />
             </StackPanel>
         </Grid>
-        <ScrollViewer Grid.Row="1" HorizontalScrollBarVisibility="Disabled">
+        <ScrollViewer x:Name="HistoryScroll" Grid.Row="1" HorizontalScrollBarVisibility="Disabled">
             <StackPanel Padding="28,24,28,30" MaxWidth="1320">
                 <Grid ColumnDefinitions="*,Auto,Auto" ColumnSpacing="10">
                     <ComboBox x:Name="Metric" HorizontalAlignment="Stretch" HorizontalContentAlignment="Stretch"
@@ -77,7 +77,7 @@
                             <TextBlock x:Name="Low" Style="{StaticResource Note}" VerticalAlignment="Bottom" TextAlignment="Right" />
                         </Grid>
                         <Grid Grid.Column="1" x:Name="Plot" Margin="0,9" Background="Transparent"
-                              SizeChanged="OnPlotSizeChanged" PointerMoved="OnInspect" PointerExited="OnLeave">
+                              SizeChanged="OnPlotSizeChanged" PointerMoved="OnInspect">
                             <Border Height="1" VerticalAlignment="Top" Background="{ThemeResource CerithSeparatorBrush}" />
                             <Border Height="1" VerticalAlignment="Center" Background="{ThemeResource CerithSeparatorBrush}" />
                             <Border Height="1" VerticalAlignment="Bottom" Background="{ThemeResource CerithSeparatorBrush}" />
@@ -92,7 +92,30 @@
                         <TextBlock Grid.Column="1" x:Name="MidTime" Style="{StaticResource Note}" TextAlignment="Center" />
                         <TextBlock Grid.Column="2" x:Name="EndTime" Style="{StaticResource Note}" TextAlignment="Right" />
                     </Grid>
-                    <TextBlock x:Name="Caption" TextWrapping="Wrap" Style="{StaticResource Note}" Margin="0,16,0,0" />
+                    <Grid Margin="0,12,0,0" ColumnDefinitions="Auto,108,*" ColumnSpacing="12">
+                        <TextBlock Text="Point" Style="{StaticResource Note}" VerticalAlignment="Center" />
+                        <Slider Grid.Column="1" x:Name="PointIndex" Minimum="1" Maximum="1" StepFrequency="1" SnapsTo="StepValues"
+                                SmallChange="1" LargeChange="10" IsThumbToolTipEnabled="False"
+                                AutomationProperties.Name="Recorded point" AutomationProperties.HelpText="Use the arrow keys to inspect readings."
+                                ToolTipService.ToolTip="Use the arrow keys to inspect readings." />
+                        <TextBlock Grid.Column="2" x:Name="PointReadout" VerticalAlignment="Center" TextWrapping="Wrap"
+                                   AutomationProperties.LiveSetting="Polite" Style="{StaticResource Note}" />
+                    </Grid>
+                    <Grid ColumnDefinitions="*,Auto" ColumnSpacing="10" Margin="0,8,0,0">
+                        <TextBlock x:Name="Caption" TextWrapping="Wrap" VerticalAlignment="Center" Style="{StaticResource Note}" />
+                        <ToggleButton x:Name="Preview" Grid.Column="1" Content="Preview CSV"
+                                      AutomationProperties.HelpText="Inspect up to eight chart points. No file is saved."
+                                      Checked="OnPreview" Unchecked="OnPreview" />
+                    </Grid>
+                    <StackPanel x:Name="PreviewPanel" Margin="0,12,0,0" Spacing="8" Visibility="Collapsed">
+                        <TextBlock x:Name="PreviewSummary" Style="{StaticResource Note}" TextWrapping="Wrap"
+                                   AutomationProperties.LiveSetting="Polite" />
+                        <ScrollViewer x:Name="PreviewScroll" HorizontalScrollBarVisibility="Auto" HorizontalScrollMode="Enabled"
+                                      VerticalScrollBarVisibility="Disabled" IsTabStop="True" AutomationProperties.Name="CSV preview">
+                            <TextBlock x:Name="PreviewData" FontFamily="Consolas" Style="{StaticResource Note}"
+                                       TextWrapping="NoWrap" Margin="0,0,0,12" />
+                        </ScrollViewer>
+                    </StackPanel>
                 </StackPanel>
             </StackPanel>
         </ScrollViewer>
