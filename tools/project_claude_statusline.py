@@ -47,6 +47,9 @@ def project(data):
         if type(reset) is not int or not 0 <= reset <= 253402300799:
             raise ValueError
         if isinstance(used, Decimal):
+            # Match both native Claude imports: reject excess precision before complementing.
+            if used.quantize(Decimal("1e-12")) != used:
+                raise ValueError
             number = float(used)
             if Decimal(str(number)) != used:
                 raise ValueError

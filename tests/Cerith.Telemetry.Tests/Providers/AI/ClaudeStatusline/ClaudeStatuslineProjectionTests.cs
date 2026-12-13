@@ -106,6 +106,26 @@ public sealed class ClaudeStatuslineProjectionTests
     public void InvalidWindowDoesNotProducePartialData(string window) =>
         OnlyTheSanitizedShapeIsAccepted("{\"rate_limits\":{\"five_hour\":" + window + "}}");
 
+    [TestMethod]
+    [DataRow("-1e-30")]
+    [DataRow("100.00000000000000000000000000001")]
+    [DataRow("99.99999999999999999999999999999")]
+    [DataRow("1e-31")]
+    [DataRow("1e-18")]
+    [DataRow("0.0000000000001")]
+    public void DoesNotRoundOverspecifiedPercentagesToFullOrEmpty(string percent) =>
+        Assert.ThrowsExactly<JsonException>(() => Project(StatusPercent(percent)));
+
+    [TestMethod]
+    [DataRow("0.00000000000e-12", 100d)]
+    [DataRow("99.999999999999", 1e-12d)]
+    [DataRow("1e-12", 99.999999999999d)]
+    public void RetainsScaledZeroAndAcceptedBoundaryValues(string percent, double expected) =>
+        Assert.AreEqual(expected, Project(StatusPercent(percent))[0].Value!.Value.AsDouble());
+
+    private static string StatusPercent(string percent) =>
+        """{"rate_limits":{"five_hour":{"used_percentage":""" + percent + ""","resets_at":1797168600}}}""";
+
     private static IReadOnlyList<MetricSnapshot> Project(string json)
     {
         using var document = JsonDocument.Parse(json);

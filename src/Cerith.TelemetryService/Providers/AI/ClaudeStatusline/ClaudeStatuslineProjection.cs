@@ -44,8 +44,8 @@ internal static class ClaudeStatuslineProjection
         void AddWindow(JsonElement window, int index, TimeSpan duration)
         {
             if (window.ValueKind != JsonValueKind.Object || window.GetPropertyCount() != 2 ||
-                !window.TryGetProperty("used_percentage", out var percent) || percent.ValueKind != JsonValueKind.Number ||
-                !percent.TryGetDecimal(out var used) || used is < 0 or > 100 ||
+                !window.TryGetProperty("used_percentage", out var percent) ||
+                !ClaudeProjectionFields.TryPercentage(percent, out var used) ||
                 !window.TryGetProperty("resets_at", out var timestamp) || timestamp.ValueKind != JsonValueKind.Number ||
                 !timestamp.TryGetInt64(out long seconds) || seconds is < 0 or > 253402300799)
             {
