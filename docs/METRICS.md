@@ -73,7 +73,7 @@ ValueKind
 
 ## Consumer binding
 
-WidgetHost binds one exact `MetricId` per pipe. The binding keeps presentation formatting local and takes `DisplayName`, `SemanticType`, `Unit`, and `ValueKind` from the registered `MetricDescriptor`; a present snapshot value must match its descriptor's kind. Protocol v1 may include the descriptor in `accepted` when already registered, or once on the first later snapshot after registration, including a valueless snapshot. Missing metadata does not reject the subscription or create a fallback descriptor; the consumer can show the exact ID while waiting. Metadata is not retransmitted on subsequent snapshots, and this does not add a metric catalog or replay.
+WidgetHost binds one exact `MetricId` per pipe. The binding keeps presentation formatting local and takes `DisplayName`, `SemanticType`, `Unit`, and `ValueKind` from the registered `MetricDescriptor`; a present snapshot value must match its descriptor's kind. Protocol v2 may include the descriptor in `accepted` when already registered, or once on the first later snapshot after registration, including a valueless snapshot. Missing metadata does not reject the subscription or create a fallback descriptor; the consumer can show the exact ID while waiting. The descriptor is not retransmitted on subsequent snapshots. No metric catalog or replay is sent.
 
 WidgetHost local composition deduplicates the exact MetricIds requested by its components: one local subscription/pipe supplies all consumers of that ID. Descriptor/snapshot ownership and reconnect lifetime are defined in [ARCHITECTURE.md](ARCHITECTURE.md); component-specific bar ranges and truthful overflow behavior are defined in [UI_UX.md](UI_UX.md). This adds neither bus replay nor an IPC catalog/multiplexer.
 
@@ -89,9 +89,12 @@ State: Fresh | Stale | Unavailable | Stopped | Error | Unlimited
 Confidence: Unknown | Measured | Estimated
 Source?
 ErrorCode? (sanitized code only)
+WindowDuration? (reported for this observation)
 ```
 
 `MetricState` describes availability/freshness; `MetricConfidence` describes whether the value is measured or estimated. These dimensions are independent, so stale values retain either measured or estimated confidence.
+
+The recorder and the live widget use the same reported window length. A v2 snapshot can include `WindowTicks` (positive Int64, 100 ns units). Omit it when unknown. Older v2 readers ignore the field; a missing field never inherits a duration from an earlier reading or a slot name. Account and device scopes stay out of IPC. The widget shows the window beside the state and clears its sparkline when the duration changes or disappears. The duration is not a countdown or proof of a reset. Reset timestamps are separate readings shown in local time with a UTC offset. Those strings and their underlying values are tested; compact layout and physical DPI checks remain open.
 
 Age is derived as `reference_time - ObservedAt`; it is not stored in the snapshot. A stale snapshot retains its observation timestamp so callers can determine its age.
 

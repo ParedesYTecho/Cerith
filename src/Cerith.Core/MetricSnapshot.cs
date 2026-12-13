@@ -45,12 +45,12 @@ public sealed class MetricSnapshot
 
     public string? ErrorCode { get; }
 
-    // Captured at publication, before the recorder queue. Neither travels on the wire.
+    // The history scope stays local to the recorder; only the reported duration may cross IPC.
     [System.Text.Json.Serialization.JsonIgnore]
     public MetricScope? Scope { internal get; init; }
 
     [System.Text.Json.Serialization.JsonIgnore]
-    public TimeSpan? WindowDuration { internal get; init; }
+    public TimeSpan? WindowDuration { get; init; }
 
     public MetricSnapshot(
         MetricId metricId,

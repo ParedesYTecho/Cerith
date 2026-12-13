@@ -60,9 +60,22 @@ internal static class MetricPresentation
                 _ => $"Error · {snapshot.ErrorCode}"
             }
             : snapshot.State.ToString();
+        if (snapshot.WindowDuration is { Ticks: > 0 } window && snapshot.Value?.Kind != MetricValueKind.TimeSpan)
+            stateText += $" · {FormatWindow(window)} window";
 
         return new MetricPresentationResult(valueText, stateText, snapshot.Confidence.ToString(), snapshot.State);
     }
+
+    private static string FormatWindow(TimeSpan window)
+    {
+        if (window.Ticks % TimeSpan.TicksPerDay == 0) return $"{window.Days} d";
+        if (window.Ticks % TimeSpan.TicksPerHour == 0) return $"{window.Ticks / TimeSpan.TicksPerHour} h";
+        if (window.Ticks % TimeSpan.TicksPerMinute == 0) return $"{window.Ticks / TimeSpan.TicksPerMinute} min";
+        return Seconds(window) + " s";
+    }
+
+    private static string Seconds(TimeSpan value) =>
+        (value.Ticks / (decimal)TimeSpan.TicksPerSecond).ToString("0.#######", CultureInfo.InvariantCulture);
 
     private static string FormatValue(MetricValue value, MetricPresentationSpec spec, string? unit)
     {
@@ -73,7 +86,9 @@ internal static class MetricPresentation
             MetricValueKind.Decimal => value.AsDecimal().ToString(spec.NumberFormat, CultureInfo.InvariantCulture),
             MetricValueKind.Boolean => value.AsBoolean() ? "True" : "False",
             MetricValueKind.String => value.AsString(),
-            MetricValueKind.DateTimeOffset => value.AsDateTimeOffset().ToString("g", CultureInfo.CurrentCulture),
+            MetricValueKind.DateTimeOffset => value.AsDateTimeOffset().ToLocalTime()
+                .ToString("d MMM yyyy HH:mm:ss.FFFFFFF zzz", CultureInfo.CurrentCulture),
+            MetricValueKind.TimeSpan when unit == "s" => Seconds(value.AsTimeSpan()),
             MetricValueKind.TimeSpan => value.AsTimeSpan().ToString("c", CultureInfo.InvariantCulture),
             _ => throw new InvalidDataException("Metric value kind cannot be presented.")
         };
