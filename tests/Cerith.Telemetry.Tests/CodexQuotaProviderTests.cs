@@ -30,6 +30,7 @@ namespace Cerith.Telemetry.Tests;
 public sealed class CodexQuotaProviderTests
 {
     private const string OrdinaryAllowedId = "ai.codex.quota.ordinary_usage_allowed";
+    private const string BankedResetsId = "ai.codex.quota.banked_resets.available";
     private static readonly string[] Ids =
     [
         "ai.codex.quota.primary.remaining",
@@ -38,7 +39,8 @@ public sealed class CodexQuotaProviderTests
         "ai.codex.quota.secondary.reset",
         "ai.codex.quota.primary.duration",
         "ai.codex.quota.secondary.duration",
-        OrdinaryAllowedId
+        OrdinaryAllowedId,
+        BankedResetsId
     ];
 
     private static readonly DateTimeOffset InitialUtc = new(2026, 9, 29, 12, 0, 0, TimeSpan.Zero);
@@ -59,13 +61,14 @@ public sealed class CodexQuotaProviderTests
 
         CollectionAssert.AreEqual(Ids.OrderBy(id => id, StringComparer.Ordinal).ToArray(),
             descriptors.Select(item => item.Id.Value).ToArray());
-        CollectionAssert.AreEqual(new[] { MetricValueKind.Boolean, MetricValueKind.TimeSpan, MetricValueKind.Double,
+        CollectionAssert.AreEqual(new[] { MetricValueKind.Int64, MetricValueKind.Boolean, MetricValueKind.TimeSpan, MetricValueKind.Double,
                 MetricValueKind.DateTimeOffset, MetricValueKind.TimeSpan, MetricValueKind.Double,
                 MetricValueKind.DateTimeOffset },
             descriptors.Select(item => item.ValueKind).ToArray());
         Assert.AreEqual("%", descriptors.Single(item => item.Id.Value == Ids[0]).Unit);
         Assert.AreEqual("quota_remaining", descriptors.Single(item => item.Id.Value == Ids[0]).SemanticType);
         Assert.AreEqual("quota_source_flag", descriptors.Single(item => item.Id.Value == OrdinaryAllowedId).SemanticType);
+        Assert.AreEqual("count", descriptors.Single(item => item.Id.Value == BankedResetsId).SemanticType);
     }
 
     [TestMethod]
@@ -85,6 +88,63 @@ public sealed class CodexQuotaProviderTests
         Assert.AreEqual(TimeSpan.FromHours(5), reading.Points[4].Value!.Value.AsTimeSpan());
         Assert.AreEqual(TimeSpan.FromDays(7), reading.Points[5].Value!.Value.AsTimeSpan());
         Assert.IsFalse(reading.Points[6].Value!.Value.AsBoolean());
+        Assert.AreEqual(3L, reading.Points[7].Value!.Value.AsInt64());
+    }
+
+    [TestMethod]
+    [DataRow("0", MetricState.Fresh)]
+    [DataRow("null", MetricState.Unavailable)]
+    [DataRow("false", MetricState.Error)]
+    [DataRow("\"3\"", MetricState.Error)]
+    [DataRow("-1", MetricState.Error)]
+    [DataRow("2.5", MetricState.Error)]
+    [DataRow("9223372036854775808", MetricState.Error)]
+    public void BankedResetsRequireAnExactCountNotCreditBalanceOrDetailLength(string count, MetricState state)
+    {
+        var reading = Parse($$$"""
+            {"account_id":"synthetic-account-primary","user_id":"synthetic-user-A","credits":{"unlimited":true,"balance":"100"},
+             "rate_limit_reset_credits":{"available_count":{{{count}}},"credits":[{}]}}
+            """);
+        Assert.IsTrue(reading.Points.Take(7).All(point => point.Value is null));
+        var resets = reading.Points[7];
+        Assert.AreEqual(state, resets.State);
+        if (state == MetricState.Fresh) Assert.AreEqual(0L, resets.Value!.Value.AsInt64());
+        else Assert.IsNull(resets.Value);
+    }
+
+    [TestMethod]
+    [DataRow("""{"account_id":"synthetic-account-primary","rate_limit_reset_credits":{"available_count":3}}""")]
+    [DataRow("""{"user_id":"synthetic-user-A","rate_limit_reset_credits":{"available_count":3}}""")]
+    [DataRow("""{"account_id":"synthetic-account-primary","user_id":"synthetic-user-A","rate_limit_reset_credits":{"credits":[{}]}}""")]
+    public void MissingOwnerOrSummaryCountCannotProduceBankedResets(string json)
+    {
+        var point = Parse(json).Points[7];
+        Assert.AreEqual(MetricState.Unavailable, point.State);
+        Assert.IsNull(point.Value);
+    }
+
+    [TestMethod]
+    public async Task BankedResetsHaveTheirOwnLifetimeAndNoSeparateRequest()
+    {
+        using var harness = new Harness();
+        const string standalone = """
+            {"account_id":"synthetic-account-primary","user_id":"synthetic-user-A",
+             "rate_limit_reset_credits":{"available_count":4,"credits":[]}}
+            """;
+        harness.Handler.EnqueueJson(standalone);
+        var readings = await ReadAllAfterPublishAsync(harness);
+        Assert.AreEqual(4L, readings[7].Value!.Value.AsInt64());
+        Assert.IsTrue(readings.Take(7).All(snapshot => snapshot.Value is null));
+        Assert.AreEqual(CodexQuotaProvider.UsageEndpoint, harness.Handler.Requests.Single().Uri);
+        harness.Time.Advance(CodexQuotaProvider.MaximumCacheAge);
+        Assert.IsNull((await ReadOneAsync(harness, BankedResetsId)).Value);
+        harness.Handler.EnqueueJson(harness.Fixture);
+        Assert.AreEqual(3L, (await ReadAllAfterPublishAsync(harness))[7].Value!.Value.AsInt64());
+        harness.Time.Advance(CodexQuotaProvider.PollInterval);
+        harness.Handler.EnqueueJson(harness.Fixture.Replace("\"available_count\": 3", "", StringComparison.Ordinal));
+        var omitted = await ReadAllAfterPublishAsync(harness);
+        Assert.IsNull(omitted[7].Value);
+        Assert.AreEqual(MetricState.Fresh, omitted[0].State);
     }
 
     [TestMethod]
@@ -116,6 +176,7 @@ public sealed class CodexQuotaProviderTests
         Assert.AreEqual(MetricState.Fresh, atReset[0].State);
         Assert.IsNull(atReset[6].Value);
         Assert.AreEqual("reset_elapsed", atReset[6].ErrorCode);
+        Assert.AreEqual(3L, atReset[7].Value!.Value.AsInt64(), "A normal window reset neither consumes nor grants a banked reset.");
 
         const string allowed = """
             {"account_id":"synthetic-account-primary","user_id":"synthetic-user-A","rate_limit":{"allowed":true}}
@@ -256,12 +317,14 @@ public sealed class CodexQuotaProviderTests
         {
             var id = new MetricId(Ids[i]);
             var catalog = all.Where(m => m.MetricId == id).ToArray();
-            if (id.Value == OrdinaryAllowedId)
+            if (id.Value is OrdinaryAllowedId or BankedResetsId)
             {
                 Assert.AreEqual(2, catalog.Length);
                 Assert.IsTrue(catalog.All(m => m.WindowDuration is null));
-                var totals = catalog.Select(m => store.ReadRaw(id, InitialUtc, InitialUtc.AddHours(1), seriesId: m.SeriesId).Count);
-                CollectionAssert.AreEquivalent(new[] { 1, 4 }, totals.ToArray());
+                var samples = catalog.Select(m => store.ReadRaw(id, InitialUtc, InitialUtc.AddHours(1), seriesId: m.SeriesId)).ToArray();
+                CollectionAssert.AreEquivalent(new[] { 1, 4 }, samples.Select(series => series.Count).ToArray());
+                var expected = id.Value == OrdinaryAllowedId ? MetricValue.From(false) : MetricValue.From(3L);
+                foreach (var sample in samples.SelectMany(series => series)) Assert.AreEqual(expected, sample.Value);
                 continue;
             }
             var primary = i % 2 == 0;

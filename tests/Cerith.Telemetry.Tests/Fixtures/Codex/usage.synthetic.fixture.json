@@ -1,11 +1,13 @@
 {
   "_cerith_fixture": {
     "provenance": "Hand-built synthetic fixture; fields selected from the pinned OpenAI Codex usage mapping at revision 2a34aef79484bf769b4b225f3f595755f2962170.",
+    "reset_summary": "Hand-built on 2026-12-13 from https://github.com/openai/codex/blob/50c90d2e9294930c2a5ee77eb106498f1e2a096e/codex-rs/backend-client/src/types.rs#L20-L23; no account or credential data.",
     "contains_real_account_data": false
   },
   "account_id": "synthetic-account-primary",
   "user_id": "synthetic-user-A",
   "plan_type": "synthetic",
+  "rate_limit_reset_credits": { "available_count": 3 },
   "rate_limit": {
     "allowed": false,
     "limit_reached": true,

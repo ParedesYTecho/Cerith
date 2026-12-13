@@ -17,11 +17,12 @@ internal readonly record struct CodexQuotaPoint(MetricState State, MetricValue? 
 
 internal sealed record CodexQuotaReading(CodexQuotaPoint[] Points)
 {
-    public static CodexQuotaReading Failure(string code) => new(EnumerablePoints(CodexQuotaPoint.Error(code)));
-    public static CodexQuotaReading Missing() => new(EnumerablePoints(CodexQuotaPoint.Unavailable()));
-
-    private static CodexQuotaPoint[] EnumerablePoints(CodexQuotaPoint point) =>
-        [point, point, point, point, point, point, point];
+    public static CodexQuotaReading Failure(string code)
+    {
+        var points = new CodexQuotaPoint[CodexQuotaParser.BankedResetsAvailable + 1];
+        Array.Fill(points, CodexQuotaPoint.Error(code));
+        return new(points);
+    }
 }
 
 internal static class CodexQuotaParser
@@ -33,6 +34,7 @@ internal static class CodexQuotaParser
     internal const int PrimaryDuration = 4;
     internal const int SecondaryDuration = 5;
     internal const int OrdinaryUsageAllowed = 6;
+    internal const int BankedResetsAvailable = 7;
 
     public static CodexQuotaReading Parse(ReadOnlyMemory<byte> payload, string selectedAccountId, string selectedUserId,
         DateTimeOffset observedAt, TimeSpan requestDuration)
@@ -58,12 +60,12 @@ internal static class CodexQuotaParser
                     return CodexQuotaReading.Failure("identity_mismatch");
             }
 
-            if (!root.TryGetProperty("rate_limit", out var rateLimit) || rateLimit.ValueKind == JsonValueKind.Null)
-                return CodexQuotaReading.Missing();
-            if (rateLimit.ValueKind != JsonValueKind.Object) return CodexQuotaReading.Failure("schema_invalid");
+            var verifiedOwner = hasAccount && hasUser;
+            var hasLimit = root.TryGetProperty("rate_limit", out var rateLimit) && rateLimit.ValueKind != JsonValueKind.Null;
+            if (hasLimit && rateLimit.ValueKind != JsonValueKind.Object) return CodexQuotaReading.Failure("schema_invalid");
 
-            var primary = ParseWindow(rateLimit, "primary_window", observedAt, requestDuration);
-            var secondary = ParseWindow(rateLimit, "secondary_window", observedAt, requestDuration);
+            var primary = hasLimit ? ParseWindow(rateLimit, "primary_window", observedAt, requestDuration) : Window.Missing;
+            var secondary = hasLimit ? ParseWindow(rateLimit, "secondary_window", observedAt, requestDuration) : Window.Missing;
             return new CodexQuotaReading(
             [
                 primary.Remaining,
@@ -72,12 +74,27 @@ internal static class CodexQuotaParser
                 secondary.Reset,
                 primary.Duration,
                 secondary.Duration,
-                ReadOrdinaryUsageAllowed(rateLimit, hasAccount && hasUser)
+                hasLimit ? ReadOrdinaryUsageAllowed(rateLimit, verifiedOwner) : CodexQuotaPoint.Unavailable(),
+                ReadBankedResets(root, verifiedOwner)
             ]);
         }
         catch (JsonException) { return CodexQuotaReading.Failure("schema_invalid"); }
         // System.Text.Json decodes strings lazily and rejects malformed Unicode on access.
         catch (InvalidOperationException) { return CodexQuotaReading.Failure("schema_invalid"); }
+    }
+
+    private static CodexQuotaPoint ReadBankedResets(JsonElement root, bool verifiedOwner)
+    {
+        if (!verifiedOwner || !root.TryGetProperty("rate_limit_reset_credits", out var summary) ||
+            summary.ValueKind == JsonValueKind.Null)
+            return CodexQuotaPoint.Unavailable();
+        if (summary.ValueKind != JsonValueKind.Object) return CodexQuotaPoint.Error("invalid_reset_summary");
+        if (!summary.TryGetProperty("available_count", out var count) || count.ValueKind == JsonValueKind.Null)
+            return CodexQuotaPoint.Unavailable();
+        // The inventory is independent of spending credits; detail rows can be capped.
+        return count.ValueKind == JsonValueKind.Number && count.TryGetInt64(out var value) && value >= 0
+            ? CodexQuotaPoint.Fresh(MetricValue.From(value))
+            : CodexQuotaPoint.Error("invalid_reset_count");
     }
 
     private static CodexQuotaPoint ReadOrdinaryUsageAllowed(JsonElement rateLimit, bool verifiedOwner)
