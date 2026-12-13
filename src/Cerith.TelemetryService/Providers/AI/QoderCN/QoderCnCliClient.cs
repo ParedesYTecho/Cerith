@@ -655,7 +655,10 @@ internal sealed class QoderCnCliOutputReader
             JsonDocument document;
             try
             {
-                document = JsonDocument.Parse(line, new JsonDocumentOptions { MaxDepth = 16 });
+                document = JsonDocument.Parse(line, new JsonDocumentOptions
+                {
+                    MaxDepth = 16, AllowDuplicateProperties = false
+                });
             }
             catch (JsonException)
             {

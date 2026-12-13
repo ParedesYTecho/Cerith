@@ -398,6 +398,8 @@ Used is not inverted into remaining quota; subscription status/plan are not quot
 
 The accepted regional provider uses the existing Qoder CN CLI when its signed executable is present on `PATH`. It verifies the executable before launch, applies a bounded read-only usage request and shuts down the child within fixed limits; Cerith does not install the CLI or write its credentials. Qoder CN remains a distinct provider from Qoder International.
 
+The [CN usage panel](https://docs.qoder.cn/en/cli/usage) separates account credits from session statistics. In the [CN SDK 1.0.62](https://www.npmjs.com/package/@qodercn-ai/qodercn-agent-sdk/v/1.0.62), `dist/protocol/control.d.ts` defines `SDKControlGetUsageInfoResponse.usage_error` as an account lookup failure; `session` may still report credits. Even in a successful control frame, a reported lookup failure yields valueless `Error/usage_lookup_failed` rather than a balance or the raw error. A non-string error is invalid. With no error and null usage, account values are unavailable. Duplicate keys invalidate the frame before any owner or quota is selected. No session or model consumption is used to infer account quota.
+
 The bounded validation host had no compatible local CLI/session or official browser session for a same-account comparison, so live comparison is `LIVE_NOT_AVAILABLE_ON_THIS_HOST`. This does not imply an account is absent elsewhere and does not establish quota/UI equality. No login, registration, account creation, consent, paid usage or credential mutation was performed.
 
 | MetricId | Kind / unit / semantic type | Exact source meaning |
