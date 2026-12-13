@@ -29,6 +29,25 @@ a name, account ID, key, workspace, error message or full response in the
 file. Only omitted or null `extraUsage` is accepted. The Python checker's
 output is a report, not this payload.
 
+## Optional offline reduction
+
+From the repository root, pipe a **sanitized** managed result into the helper.
+This synthetic example is safe to run offline. It prints only the reduced
+payload, not a file, envelope, epoch, account, capture time or settings change.
+
+```powershell
+'{"kind":"ok","quota":{"usages":{"limit5h":{"usedRatio":0.23}},"extraUsage":null}}' | python -B -S -m tools.project_kimi_snapshot
+python -B -m unittest tools.tests.test_project_kimi_snapshot
+```
+
+The helper has a 16 KiB UTF-8 limit, drops `extraUsage`, preserves exact
+fractions and emits no payload on source failure or missing data (exit 1)
+or invalid input (exit 2). Don't supply credentials or a wallet. A successful
+conversion doesn't check ownership, age or whether two monthly readings
+are consistent. The native reader checks the envelope, elapsed resets and
+monthly relationships; only the person providing the observation can
+confirm its source and capture time.
+
 ## Native output
 
 Each slot under `ai.kimi-snapshot.quota.` has a decimal `used_percent`
