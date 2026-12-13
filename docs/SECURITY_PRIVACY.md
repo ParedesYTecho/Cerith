@@ -9,11 +9,14 @@ Launching WidgetHost can start the local TelemetryService in the signed-in user'
 - History lives in `%LOCALAPPDATA%\Cerith\history.db`. Raw readings, aggregates, gaming sessions and observed AI events have different [retention rules](ARCHITECTURE.md#history-store). The recorder stores selected metadata including model and provider identifiers and token counts. Even compact aliases can identify a user. The database, WAL, backups and exports need the same care as other private user files. Cerith does not add database encryption.
 - Quitting does not delete history. In-app retention settings and erasure are [open release work](ROADMAP.md). A local pipe restricted to the current user does not isolate other processes running as that user. Concurrent Windows sign-in isolation needs testing.
 
-## Chart CSV writer (not connected to the UI)
+## Chart CSV writer
 
-History still only previews data. The internal writer accepts a validated `chart.v1`
+History previews first. The writer accepts a validated `chart.v1`
 projection of plotted values, not arbitrary text, a database or manual import records.
-It requires confirmation of one absolute `.csv` path and does not remember it.
+Review checks the typed path and freezes the chart without opening any folder.
+Only **Save CSV** confirms the reviewed path and starts the write. Cerith does not
+remember it. The field disables clipboard actions, spell checking and prediction.
+Cancel, refresh and close clear the field and request cancellation of any pending write.
 Only existing directories on a drive Windows reports as fixed NTFS are supported.
 UNC, network and removable drives, device paths, alternate streams, directory
 reparse points and ambiguous names are refused. Use a private, unsynced folder:

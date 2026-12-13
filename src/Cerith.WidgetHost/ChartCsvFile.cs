@@ -15,15 +15,15 @@ internal static class ChartCsvFile
 {
     private const uint FixedDrive = 3, OpenReparsePoint = 0x00200000;
 
-    internal static bool TrySave(HistoryChart chart, DateTimeOffset from, DateTimeOffset to,
+    internal static ChartCsvResult Save(HistoryChart chart, DateTimeOffset from, DateTimeOffset to,
         string path, Func<string, bool> confirm, CancellationToken stop = default)
     {
         stop.ThrowIfCancellationRequested();
-        if (!IsLocalCsvName(path) || chart.ProjectChartCsv(from, to) is not { } csv) return false;
+        if (!IsLocalCsvName(path) || chart.ProjectChartCsv(from, to) is not { } csv) return ChartCsvResult.Unavailable;
         var root = path[..3];
         var volume = new StringBuilder(50);
         if (GetDriveTypeW(root) != FixedDrive ||
-            !GetVolumeNameForVolumeMountPointW(root, volume, (uint)volume.Capacity)) return false;
+            !GetVolumeNameForVolumeMountPointW(root, volume, (uint)volume.Capacity)) return ChartCsvResult.NotFixedNtfs;
 
         // Use the volume GUID, not a mutable drive mapping, for all subsequent opens.
         // Pin every component without write/delete sharing through final publication.
@@ -42,13 +42,13 @@ internal static class ChartCsvFile
                 parents.Add(handle);
                 if (handle.IsInvalid || !GetFileInformationByHandle(handle, out var info) ||
                     (info.Attributes & (FileAttributes.Directory | FileAttributes.ReparsePoint)) != FileAttributes.Directory)
-                    return false;
+                    return ChartCsvResult.Unavailable;
                 directory += "\\";
             }
 
             var filesystem = new StringBuilder(32);
             if (!GetVolumeInformationByHandleW(parents[^1], IntPtr.Zero, 0, out _, out _, out _,
-                filesystem, (uint)filesystem.Capacity) || filesystem.ToString() != "NTFS") return false;
+                filesystem, (uint)filesystem.Capacity) || filesystem.ToString() != "NTFS") return ChartCsvResult.NotFixedNtfs;
             var expected = @"\\?\" + path[..path.LastIndexOf('\\')];
             bool MatchesSelection()
             {
@@ -57,7 +57,9 @@ internal static class ChartCsvFile
                     expected.Equals(resolved.ToString(), StringComparison.OrdinalIgnoreCase);
             }
             stop.ThrowIfCancellationRequested();
-            if (!MatchesSelection() || !confirm(path) || !MatchesSelection()) return false;
+            if (!MatchesSelection()) return ChartCsvResult.Unavailable;
+            if (!confirm(path)) return ChartCsvResult.Cancelled;
+            if (!MatchesSelection()) return ChartCsvResult.Unavailable;
             stop.ThrowIfCancellationRequested();
             return Publish(directory, components[^1], csv, stop);
         }
@@ -67,7 +69,7 @@ internal static class ChartCsvFile
         }
     }
 
-    private static bool IsLocalCsvName(string path)
+    internal static bool IsLocalCsvName(string path)
     {
         if (string.IsNullOrEmpty(path) || path.Length is < 10 or > 259 || !char.IsAsciiLetter(path[0]) ||
             path[1] != ':' || path[2] != '\\' || path.LastIndexOf('\\') < 3 ||
@@ -84,17 +86,17 @@ internal static class ChartCsvFile
         return path.Length - path.LastIndexOf('\\') - 1 > 4;
     }
 
-    private static bool Publish(string directory, string leaf, string csv, CancellationToken stop)
+    private static ChartCsvResult Publish(string directory, string leaf, string csv, CancellationToken stop)
     {
         const uint createNew = 1, write = 0x40000000, deleteAccess = 0x10000;
         using var file = CreateFileW(directory + Guid.NewGuid().ToString("N") + ".tmp", write | deleteAccess,
             FileShare.None, IntPtr.Zero, createNew, OpenReparsePoint, IntPtr.Zero);
-        if (file.IsInvalid) return false;
+        if (file.IsInvalid) return ChartCsvResult.Failed;
         var published = false;
         try
         {
             if (!GetFileInformationByHandle(file, out var info) || info.Links != 1 ||
-                (info.Attributes & (FileAttributes.Directory | FileAttributes.ReparsePoint)) != 0) return false;
+                (info.Attributes & (FileAttributes.Directory | FileAttributes.ReparsePoint)) != 0) return ChartCsvResult.Failed;
             RandomAccess.Write(file, Encoding.UTF8.GetBytes(csv), 0);
             RandomAccess.FlushToDisk(file);
 
@@ -110,12 +112,16 @@ internal static class ChartCsvFile
             BinaryPrimitives.WriteInt32LittleEndian(rename.AsSpan(lengthOffset), length);
             stop.ThrowIfCancellationRequested();
             const int fileRenameInformation = 10;
-            published = NtSetInformationFile(file, out _, rename, (uint)rename.Length, fileRenameInformation) == 0;
-            return published;
+            var status = NtSetInformationFile(file, out _, rename, (uint)rename.Length, fileRenameInformation);
+            published = status == 0;
+            const int nameCollision = unchecked((int)0xC0000035);
+            if (status == nameCollision) return ChartCsvResult.Exists;
+            return published ? ChartCsvResult.Saved : ChartCsvResult.Failed;
         }
-        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or NotSupportedException)
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or NotSupportedException
+            or DllNotFoundException or EntryPointNotFoundException)
         {
-            return false;
+            return ChartCsvResult.Failed;
         }
         finally
         {

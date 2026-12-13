@@ -104,7 +104,7 @@
                     <Grid ColumnDefinitions="*,Auto" ColumnSpacing="10" Margin="0,8,0,0">
                         <TextBlock x:Name="Caption" TextWrapping="Wrap" VerticalAlignment="Center" Style="{StaticResource Note}" />
                         <ToggleButton x:Name="Preview" Grid.Column="1" Content="Preview CSV"
-                                      AutomationProperties.HelpText="Inspect up to eight chart points. No file is saved."
+                                      AutomationProperties.HelpText="Inspect up to eight points. Saving the chart requires separate confirmation."
                                       Checked="OnPreview" Unchecked="OnPreview" />
                     </Grid>
                     <StackPanel x:Name="PreviewPanel" Margin="0,12,0,0" Spacing="8" Visibility="Collapsed">
@@ -115,6 +115,30 @@
                             <TextBlock x:Name="PreviewData" FontFamily="Consolas" Style="{StaticResource Note}"
                                        TextWrapping="NoWrap" Margin="0,0,0,12" />
                         </ScrollViewer>
+                        <StackPanel x:Name="SavePanel" Spacing="8" Visibility="Collapsed">
+                            <TextBlock Style="{StaticResource Note}" TextWrapping="Wrap"
+                                       Text="To save all chart points, type a new .csv path in a private, unsynced folder on a fixed NTFS drive. Existing files are never replaced." />
+                            <TextBox x:Name="CsvPath" MaxLength="259" IsSpellCheckEnabled="False"
+                                     IsTextPredictionEnabled="False" AutomationProperties.Name="Full path for a new CSV file"
+                                     PlaceholderText="Full path for a new .csv file (typing only)" />
+                            <TextBlock x:Name="CsvStatus" Style="{StaticResource Note}" TextWrapping="Wrap"
+                                       AutomationProperties.LiveSetting="Polite" />
+                            <Grid ColumnDefinitions="*,*,*" ColumnSpacing="8">
+                                <Button x:Name="ReviewCsv" Click="OnReviewCsv" HorizontalAlignment="Stretch"
+                                        AutomationProperties.Name="Review CSV path">
+                                    <TextBlock Text="Review" TextWrapping="Wrap" />
+                                </Button>
+                                <Button Grid.Column="1" x:Name="SaveCsv" Click="OnSaveCsv" HorizontalAlignment="Stretch"
+                                        IsEnabled="False" AutomationProperties.Name="Save CSV"
+                                        AutomationProperties.HelpText="Confirm the reviewed path and save all chart points.">
+                                    <TextBlock Text="Save CSV" TextWrapping="Wrap" />
+                                </Button>
+                                <Button Grid.Column="2" Click="OnCancelCsv" HorizontalAlignment="Stretch"
+                                        AutomationProperties.Name="Cancel CSV save">
+                                    <TextBlock Text="Cancel" TextWrapping="Wrap" />
+                                </Button>
+                            </Grid>
+                        </StackPanel>
                     </StackPanel>
                 </StackPanel>
             </StackPanel>

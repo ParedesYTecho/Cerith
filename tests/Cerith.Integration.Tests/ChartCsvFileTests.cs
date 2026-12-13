@@ -44,12 +44,67 @@ public sealed class ChartCsvFileTests
         file.Write("synthetic"u8);
     }
 
+    private ChartCsvConfirmation Review(HistoryChart chart)
+    {
+        var review = ChartCsvConfirmation.Review(chart, Start, End, Target,
+            chart.PreviewCsv(Start, End)!.Value.Csv);
+        Assert.IsNotNull(review);
+        Assert.AreEqual(0, Directory.GetFileSystemEntries(_root).Length);
+        return review;
+    }
+
+    [TestMethod]
+    public void ReviewRequiresValidPreviewAndDestinationButNeverOpensThePath()
+    {
+        var chart = Chart();
+        var preview = chart.PreviewCsv(Start, End)!.Value.Csv;
+        Assert.IsNull(ChartCsvConfirmation.Review(chart, Start, End, Target, preview + "changed"));
+        Assert.IsNull(ChartCsvConfirmation.Review(Chart(double.NaN), Start, End, Target, preview));
+        Assert.IsNull(ChartCsvConfirmation.Review(chart, Start, End, "", preview));
+        Assert.IsNull(ChartCsvConfirmation.Review(chart, Start, End, Target + ":stream.csv", preview));
+        Assert.IsNotNull(ChartCsvConfirmation.Review(chart, Start, End, Path.Combine(_root, "missing", "x.csv"), preview));
+        Assert.AreEqual(0, Directory.GetFileSystemEntries(_root).Length);
+    }
+
+    [TestMethod]
+    public void CancelReloadEditOrRangeChangeConsumesConfirmationWithoutWriting()
+    {
+        var chart = Chart();
+        var cancelled = Review(chart);
+        cancelled.Cancel();
+        Assert.AreEqual(ChartCsvResult.Cancelled, cancelled.Save(chart, Start, End, Target));
+        Assert.AreEqual(ChartCsvResult.Cancelled, Review(chart).Save(Chart(), Start, End, Target));
+        Assert.AreEqual(ChartCsvResult.Cancelled, Review(chart).Save(chart, Start, End.AddSeconds(1), Target));
+        Assert.AreEqual(ChartCsvResult.Cancelled, Review(chart).Save(chart, Start.AddTicks(1), End, Target));
+        var edited = Review(chart);
+        Assert.AreEqual(ChartCsvResult.Cancelled, edited.Save(chart, Start, End, Target.ToUpperInvariant()));
+        Assert.AreEqual(ChartCsvResult.Cancelled, edited.Save(chart, Start, End, Target));
+        Assert.AreEqual(0, Directory.GetFileSystemEntries(_root).Length);
+    }
+
+    [TestMethod]
+    public async Task ConfirmSavesTheReviewedSnapshotOnceAndReportsCollisions()
+    {
+        var chart = Chart();
+        var original = chart.ProjectChartCsv(Start, End);
+        var review = Review(chart);
+        ((HistorySeriesPoint[])chart.Series.Points)[9] = new(Start.AddSeconds(9), 55, 55, 55);
+        var results = await Task.WhenAll(Enumerable.Range(0, 2).Select(_ => Task.Run(() =>
+            review.Save(chart, Start, End, Target))));
+        CollectionAssert.AreEquivalent(new[] { ChartCsvResult.Saved, ChartCsvResult.Cancelled }, results);
+        var again = ChartCsvConfirmation.Review(chart, Start, End, Target, chart.PreviewCsv(Start, End)!.Value.Csv);
+        Assert.IsNotNull(again);
+        Assert.AreEqual(ChartCsvResult.Exists, again.Save(chart, Start, End, Target));
+        Assert.AreEqual(original, File.ReadAllText(Target));
+        Assert.AreEqual(1, Directory.GetFileSystemEntries(_root).Length);
+    }
+
     [TestMethod]
     public void WritesOnlyTheConfirmedFullProjectionInUtf8()
     {
         var chart = Chart();
         int calls = 0;
-        Assert.IsTrue(ChartCsvFile.TrySave(chart, Start, End, Target, path =>
+        Assert.AreEqual(ChartCsvResult.Saved, ChartCsvFile.Save(chart, Start, End, Target, path =>
         {
             calls++;
             Assert.AreEqual(Target, path);
@@ -67,13 +122,13 @@ public sealed class ChartCsvFileTests
     public void NoWriteWithoutAValidChartAndExplicitConfirmation()
     {
         bool asked = false;
-        Assert.IsFalse(ChartCsvFile.TrySave(Chart(double.NaN), Start, End, Target, _ => asked = true));
-        Assert.IsFalse(ChartCsvFile.TrySave(Chart(), Start, Start.AddSeconds(9), Target, _ => asked = true));
+        Assert.AreEqual(ChartCsvResult.Unavailable, ChartCsvFile.Save(Chart(double.NaN), Start, End, Target, _ => asked = true));
+        Assert.AreEqual(ChartCsvResult.Unavailable, ChartCsvFile.Save(Chart(), Start, Start.AddSeconds(9), Target, _ => asked = true));
         Assert.IsFalse(asked);
-        Assert.IsFalse(ChartCsvFile.TrySave(Chart(), Start, End, Target, _ => { asked = true; return false; }));
+        Assert.AreEqual(ChartCsvResult.Cancelled, ChartCsvFile.Save(Chart(), Start, End, Target, _ => { asked = true; return false; }));
         Assert.IsTrue(asked);
         using var stop = new CancellationTokenSource();
-        Assert.ThrowsExactly<OperationCanceledException>(() => ChartCsvFile.TrySave(Chart(), Start, End, Target,
+        Assert.ThrowsExactly<OperationCanceledException>(() => ChartCsvFile.Save(Chart(), Start, End, Target,
             _ => { stop.Cancel(); return true; }, stop.Token));
         Assert.AreEqual(0, Directory.GetFileSystemEntries(_root).Length);
     }
@@ -93,7 +148,7 @@ public sealed class ChartCsvFileTests
         })
         {
             bool asked = false;
-            Assert.IsFalse(ChartCsvFile.TrySave(Chart(), Start, End, path, _ => { asked = true; return false; }));
+            Assert.AreEqual(ChartCsvResult.Unavailable, ChartCsvFile.Save(Chart(), Start, End, path, _ => { asked = true; return false; }));
             Assert.IsFalse(asked);
         }
         Assert.AreEqual(0, Directory.GetFileSystemEntries(_root).Length);
@@ -123,13 +178,13 @@ public sealed class ChartCsvFileTests
             }
             Assert.IsTrue(File.GetAttributes(link).HasFlag(FileAttributes.ReparsePoint));
             bool asked = false;
-            Assert.IsFalse(ChartCsvFile.TrySave(Chart(), Start, End, Path.Combine(link, "test.csv"), _ =>
+            Assert.AreEqual(ChartCsvResult.Unavailable, ChartCsvFile.Save(Chart(), Start, End, Path.Combine(link, "test.csv"), _ =>
             {
                 asked = true;
                 return false;
             }));
             Assert.IsFalse(asked);
-            Assert.IsFalse(ChartCsvFile.TrySave(Chart(), Start, End, link, _ => true));
+            Assert.AreNotEqual(ChartCsvResult.Saved, ChartCsvFile.Save(Chart(), Start, End, link, _ => true));
             Assert.IsTrue(File.GetAttributes(link).HasFlag(FileAttributes.ReparsePoint));
             Assert.AreEqual(0, Directory.GetFileSystemEntries(folder).Length);
         }
@@ -150,7 +205,7 @@ public sealed class ChartCsvFileTests
         bool swapped = false;
         try
         {
-            var written = ChartCsvFile.TrySave(Chart(), Start, End, path, _ =>
+            var written = ChartCsvFile.Save(Chart(), Start, End, path, _ =>
             {
                 using var change = CreateFileW(child, 0x40000000, FileShare.ReadWrite | FileShare.Delete,
                     IntPtr.Zero, 3, 0x02200000, IntPtr.Zero);
@@ -160,7 +215,7 @@ public sealed class ChartCsvFileTests
                 return false;
             });
             Assert.IsFalse(swapped);
-            Assert.IsTrue(written);
+            Assert.AreEqual(ChartCsvResult.Saved, written);
             Assert.AreEqual(Chart().ProjectChartCsv(Start, End), File.ReadAllText(path));
         }
         finally
@@ -174,7 +229,7 @@ public sealed class ChartCsvFileTests
     [TestMethod]
     public void DestinationCreatedDuringConfirmationIsNeverReplaced()
     {
-        Assert.IsFalse(ChartCsvFile.TrySave(Chart(), Start, End, Target, path =>
+        Assert.AreEqual(ChartCsvResult.Exists, ChartCsvFile.Save(Chart(), Start, End, Target, path =>
         {
             PutCanary(path);
             return true;
@@ -188,7 +243,7 @@ public sealed class ChartCsvFileTests
     {
         PutCanary(Canary);
         Assert.IsTrue(CreateHardLinkW(Target, Canary, IntPtr.Zero));
-        Assert.IsFalse(ChartCsvFile.TrySave(Chart(), Start, End, Target, _ => true));
+        Assert.AreEqual(ChartCsvResult.Exists, ChartCsvFile.Save(Chart(), Start, End, Target, _ => true));
         Assert.AreEqual("synthetic", File.ReadAllText(Target));
         Assert.AreEqual("synthetic", File.ReadAllText(Canary));
         Assert.AreEqual(2, Directory.GetFileSystemEntries(_root).Length);
@@ -200,9 +255,9 @@ public sealed class ChartCsvFileTests
         using var barrier = new Barrier(2);
         var charts = new[] { Chart(), new HistoryChart(new(HistoryResolution.Minute, [new(Start, 3, 5, 4, 2)])) };
         var results = await Task.WhenAll(charts.Select(chart => Task.Run(() =>
-            ChartCsvFile.TrySave(chart, Start, End, Target, _ => barrier.SignalAndWait(TimeSpan.FromSeconds(10))))));
-        Assert.AreEqual(1, results.Count(written => written));
-        var winner = charts[Array.IndexOf(results, true)];
+            ChartCsvFile.Save(chart, Start, End, Target, _ => barrier.SignalAndWait(TimeSpan.FromSeconds(10))))));
+        CollectionAssert.AreEquivalent(new[] { ChartCsvResult.Saved, ChartCsvResult.Exists }, results);
+        var winner = charts[Array.IndexOf(results, ChartCsvResult.Saved)];
         Assert.AreEqual(winner.ProjectChartCsv(Start, End), File.ReadAllText(Target));
         Assert.AreEqual(1, Directory.GetFileSystemEntries(_root).Length);
     }
