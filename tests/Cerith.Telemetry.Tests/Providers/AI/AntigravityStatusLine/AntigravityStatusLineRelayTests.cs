@@ -48,6 +48,45 @@ public sealed class AntigravityStatusLineRelayTests
     }
 
     [TestMethod]
+    public void FullPoolWithTheUnstartedMarkerHasNoResetAndDoesNotMaskOtherGroups()
+    {
+        var wire = Filter("""
+            {"product":"antigravity","version":"1.5.30","agent_state":"idle","quota":{
+             "3p-5h":{"remaining_fraction":1,"reset_time":"1970-01-01T00:00:00Z","reset_in_seconds":0},
+             "3p-weekly":{"remaining_fraction":1.00,"reset_time":"1970-01-01T00:00:00Z"},
+             "gemini-weekly":{"remaining_fraction":1,"reset_time":"2026-12-17T00:00:00Z"}}}
+            """);
+        Assert.AreEqual("""
+            {"gemini-weekly":{"remaining_fraction":1,"reset_time":"2026-12-17T00:00:00Z"},"3p-5h":{"remaining_fraction":1},"3p-weekly":{"remaining_fraction":1}}
+            """, Encoding.UTF8.GetString(wire));
+        using var doc = JsonDocument.Parse(wire);
+        var rows = Relay.Project(doc.RootElement, Received, Received, new());
+        Assert.AreEqual(7, rows.Count);
+        Assert.IsTrue(rows.All(r => r.State == MetricState.Stale && r.Confidence == MetricConfidence.Unknown));
+        Assert.AreEqual(3, rows.Count(r => r.MetricId.Value.EndsWith(".remaining", StringComparison.Ordinal) &&
+            r.Value!.Value.AsDouble() == 100));
+        Assert.AreEqual(3, rows.Count(r => r.MetricId.Value.EndsWith(".used", StringComparison.Ordinal) &&
+            r.Value!.Value.AsDouble() == 0));
+    }
+
+    [TestMethod]
+    [DataRow("""{"remaining_fraction":0,"reset_time":"1970-01-01T00:00:00Z"}""")]
+    [DataRow("""{"remaining_fraction":0.99,"reset_time":"1970-01-01T00:00:00Z"}""")]
+    [DataRow("""{"remaining_amount":1,"reset_time":"1970-01-01T00:00:00Z"}""")]
+    [DataRow("""{"disabled":true,"remaining_fraction":1,"reset_time":"1970-01-01T00:00:00Z"}""")]
+    [DataRow("""{"remaining_fraction":1,"reset_time":"1970-01-01T00:00:00Z","reset_in_seconds":60}""")]
+    [DataRow("""{"remaining_fraction":1,"reset_time":"1970-01-01T00:00:00Z","reset_in_seconds":"0"}""")]
+    [DataRow("""{"remaining_fraction":1,"reset_time":"1970-01-01T00:00:00.000000001Z"}""")]
+    [DataRow("""{"remaining_fraction":1,"reset_time":"2026-12-13T11:00:00Z"}""")]
+    public void NoGeneralExceptionForExpiredOrConflictingBuckets(string bucket)
+    {
+        using var doc = JsonDocument.Parse(Filter($$$"""
+            {"product":"antigravity","version":"1.5.30","agent_state":"idle","quota":{"3p-5h":{{{bucket}}} }}
+            """));
+        Assert.AreEqual(0, Relay.Project(doc.RootElement, Received, Received, new()).Count);
+    }
+
+    [TestMethod]
     [DataRow("123456789012345678901234e-28")]
     [DataRow("1e-15")]
     [DataRow("0.999999999999999")]

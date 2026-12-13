@@ -49,10 +49,21 @@ internal sealed record StatusLineRelay(string Grant, string Source, IReadOnlyLis
         try
         {
             var policy = SourcePermissions.Load(local);
-            if (!policy.Enabled.Contains(route.Grant) || !SingleInstance.HasLoadedPolicy(policy)) return 2;
+            if (route.Preflight(policy, SingleInstance.HasLoadedPolicy, static () => SingleInstance.ServiceClaimed) is int exit)
+                return exit;
             return await route.ForwardAsync(input, route.Endpoint);
         }
         catch (Exception ex) when (ex is UnauthorizedAccessException or IOException or System.Security.SecurityException) { return 2; }
+    }
+
+    // agy disables its status line after 30 failed commands. When Cerith is closed,
+    // leave the hook alive without reading stdin, starting a service or queuing data.
+    // A running owner with a different policy is not an absent receiver.
+    internal int? Preflight(SourcePermissions policy, Func<SourcePermissions, bool> loaded, Func<bool> claimed)
+    {
+        if (!policy.Enabled.Contains(Grant)) return 2;
+        if (loaded(policy)) return null;
+        return ReferenceEquals(this, Antigravity) && !claimed() ? 0 : 2;
     }
 
     internal byte[] ReadFrame(Stream input)

@@ -55,11 +55,64 @@ public sealed class AntigravityCallbackTests
         Assert.AreEqual(0, registry.Count);
     }
 
+    [TestMethod]
+    public void OnlyAnExplicitAntigravityGrantWithNoServiceCanSkipWithoutReading()
+    {
+        var policy = SourcePermissions.Load(_local).Save([Route.Grant, StatusLineRelay.Claude.Grant]);
+        Assert.AreEqual(0, Route.Preflight(policy, _ => false, () => false));
+        Assert.AreEqual(2, Route.Preflight(policy, _ => false, () => true));
+        Assert.AreEqual(2, StatusLineRelay.Claude.Preflight(policy, _ => false, () => false));
+        Assert.IsNull(Route.Preflight(policy, _ => true, () => throw new InvalidOperationException()));
+        var revoked = policy.Save([]);
+        Assert.AreEqual(2, Route.Preflight(revoked, _ => throw new InvalidOperationException(),
+            () => throw new InvalidOperationException()));
+    }
+
+    [TestMethod]
+    public async Task OfflineSkipDoesNotHideAConnectionFailureAfterPreflight()
+    {
+        var endpoint = "cerith-agy-missing-" + Guid.NewGuid().ToString("N");
+        using var valid = new MemoryStream(Encoding.UTF8.GetBytes(Event));
+        Assert.AreEqual(2, await Route.ForwardAsync(valid, endpoint));
+        using var invalid = new MemoryStream("not JSON"u8.ToArray());
+        Assert.AreEqual(2, await Route.ForwardAsync(invalid, endpoint));
+    }
+
     private sealed class Clock : TimeProvider
     {
         internal TimeSpan Elapsed { get; set; }
         public override long TimestampFrequency => TimeSpan.TicksPerSecond;
         public override long GetTimestamp() => Elapsed.Ticks;
+    }
+
+    [TestMethod]
+    public void UntouchedPoolReplacesThePriorResetAndRedrawsCannotExtendIt()
+    {
+        var clock = new Clock();
+        var state = new StatusLineRelay.Receipts(Route, clock);
+        state.Receive("""{"gemini-weekly":{"remaining_fraction":0.2,"reset_time":"2026-12-17T00:00:00Z"}}"""u8.ToArray(), At);
+        Assert.AreEqual(3, state.Read(At).Count(r => r.Value is not null));
+        using var input = new MemoryStream("""
+            {"product":"antigravity","version":"1.5.30","agent_state":"working",
+             "quota":{"gemini-weekly":{"remaining_fraction":1,"reset_time":"1970-01-01T00:00:00Z","reset_in_seconds":0}}}
+            """u8.ToArray());
+        var frame = Route.ReadFrame(input);
+        clock.Elapsed = TimeSpan.FromMinutes(1);
+        state.Receive(frame, At.AddMinutes(1));
+        var active = state.Read(At.AddMinutes(1)).Where(r => r.Value is not null).ToArray();
+        Assert.AreEqual(2, active.Length);
+        var remaining = active.Single(r => r.MetricId == Weekly);
+        Assert.AreEqual(100d, remaining.Value!.Value.AsDouble());
+        Assert.AreEqual(At.AddMinutes(1), remaining.ObservedAt);
+        Assert.AreEqual(MetricState.Stale, remaining.State);
+        clock.Elapsed = TimeSpan.FromMinutes(15);
+        state.Receive(frame, At.AddMinutes(15));
+        Assert.AreSame(remaining, state.Read(At.AddMinutes(15)).Single(r => r.MetricId == Weekly));
+        clock.Elapsed = TimeSpan.FromMinutes(16);
+        state.Receive(frame, At.AddMinutes(16));
+        var expired = state.Read(At.AddMinutes(16));
+        Assert.IsTrue(expired.All(r => r.Value is null && r.State == MetricState.Unavailable));
+        Assert.AreEqual("callback_expired", expired.Single(r => r.MetricId == Weekly).ErrorCode);
     }
 
     [TestMethod]

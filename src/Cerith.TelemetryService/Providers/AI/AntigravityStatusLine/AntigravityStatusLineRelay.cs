@@ -53,6 +53,13 @@ internal static class AntigravityStatusLineRelay
                     throw new JsonException();
                 var (fraction, count, reset) = AntigravityStatusLineProjection.ReadBucket(bucket);
                 if (fraction is null && count is null && reset is null) continue;
+                // An untouched pool can report 100% and the Unix epoch, not an elapsed
+                // reset. Match the original spelling before UTC conversion or truncation.
+                if (fraction == 1m && reset == DateTimeOffset.UnixEpoch &&
+                    bucket.GetProperty("reset_time").ValueEquals("1970-01-01T00:00:00Z") &&
+                    (!bucket.TryGetProperty("reset_in_seconds", out var seconds) ||
+                     (seconds.ValueKind == JsonValueKind.Number && seconds.TryGetInt64(out var n) && n == 0)))
+                    reset = null;
                 writer.WriteStartObject(property.Name);
                 if (fraction is decimal part)
                 {
