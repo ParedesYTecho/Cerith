@@ -557,6 +557,36 @@ public sealed class CodexQuotaProviderTests
     }
 
     [TestMethod]
+    [DataRow("""{"account_id":"other","account_id":"synthetic-account-primary","rate_limit":{"primary_window":{"used_percent":10}}}""")]
+    [DataRow("""{"user_id":"other","us\u0065r_id":"synthetic-user-A","rate_limit":{"primary_window":{"used_percent":10}}}""")]
+    [DataRow("""{"rate_limit":{"primary_window":{"used_percent":90,"used_percent":10}}}""")]
+    [DataRow("""{"account_id":"\uD800","rate_limit":{"primary_window":{"used_percent":10}}}""")]
+    public async Task AmbiguousOrMalformedUsageCannotReplaceQuotaOrStopPolling(string invalidResponse)
+    {
+        using var harness = new Harness();
+        harness.Handler.EnqueueJson(harness.Fixture);
+        var initial = await ReadAllAfterPublishAsync(harness);
+        Assert.IsTrue(initial.All(snapshot => snapshot.State == MetricState.Fresh));
+
+        harness.Time.Advance(CodexQuotaProvider.PollInterval);
+        harness.Handler.EnqueueJson(invalidResponse);
+        var invalid = await ReadAllAfterPublishAsync(harness);
+        Assert.IsTrue(invalid.All(snapshot => snapshot.State == MetricState.Error &&
+            snapshot.ErrorCode == "schema_invalid" && snapshot.Value is null));
+
+        harness.Time.Advance(CodexQuotaProvider.PollInterval);
+        harness.Handler.EnqueueStatus(HttpStatusCode.ServiceUnavailable);
+        var failed = await ReadAllAfterPublishAsync(harness);
+        Assert.IsTrue(failed.All(snapshot => snapshot.Value is null));
+
+        harness.Time.Advance(CodexQuotaProvider.PollInterval);
+        harness.Handler.EnqueueJson(harness.Fixture);
+        var recovered = await ReadAllAfterPublishAsync(harness);
+        Assert.IsTrue(recovered.All(snapshot => snapshot.State == MetricState.Fresh));
+        Assert.AreEqual(62.75, recovered[0].Value!.Value.AsDouble(), 0.000001);
+    }
+
+    [TestMethod]
     public async Task ResponseIdentityMismatchAndRedirectFailClosed()
     {
         using var harness = new Harness();

@@ -36,12 +36,10 @@ internal static class CodexQuotaParser
     public static CodexQuotaReading Parse(ReadOnlyMemory<byte> payload, string selectedAccountId, string selectedUserId,
         DateTimeOffset observedAt, TimeSpan requestDuration)
     {
-        JsonDocument document;
-        try { document = JsonDocument.Parse(payload, new JsonDocumentOptions { MaxDepth = 32 }); }
-        catch (JsonException) { return CodexQuotaReading.Failure("schema_invalid"); }
-
-        using (document)
+        try
         {
+            using var document = JsonDocument.Parse(payload,
+                new JsonDocumentOptions { MaxDepth = 32, AllowDuplicateProperties = false });
             var root = document.RootElement;
             if (root.ValueKind != JsonValueKind.Object) return CodexQuotaReading.Failure("schema_invalid");
             if (root.TryGetProperty("account_id", out var account))
@@ -73,6 +71,9 @@ internal static class CodexQuotaParser
                 secondary.Duration
             ]);
         }
+        catch (JsonException) { return CodexQuotaReading.Failure("schema_invalid"); }
+        // System.Text.Json decodes strings lazily and rejects malformed Unicode on access.
+        catch (InvalidOperationException) { return CodexQuotaReading.Failure("schema_invalid"); }
     }
 
     private static Window ParseWindow(JsonElement rateLimit, string name, DateTimeOffset observedAt,
