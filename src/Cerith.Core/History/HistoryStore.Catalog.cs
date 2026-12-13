@@ -82,10 +82,36 @@ public sealed partial class HistoryStore
 
     private static void CheckCatalogReferences(SqliteHandle db)
     {
-        // Otherwise an orphan could silently acquire the identity of a later insertion with the same id.
-        foreach (var table in new[] { "sample", "rollup", "session_stat" })
-            if (db.ScalarInt64($"SELECT 1 FROM {table} AS t WHERE NOT EXISTS (SELECT 1 FROM metric WHERE id=t.metric) LIMIT 1") == 1)
+        // A new catalog or session row could otherwise inherit another series' retained history.
+        CheckSeries("sample", "");
+        CheckSeries("rollup", $"bucket={MinuteMs} AND ");
+        CheckSeries("rollup", $"bucket={HourMs} AND ");
+        if (db.ScalarInt64($"""
+            SELECT 1 FROM rollup WHERE bucket<{MinuteMs} OR (bucket>{MinuteMs} AND bucket<{HourMs})
+                OR bucket>{HourMs} LIMIT 1
+            """) == 1)
+            throw new InvalidDataException("History contains an unknown rollup tier.");
+        if (db.ScalarInt64("""
+            SELECT 1 FROM session_stat s LEFT JOIN metric m ON m.id=s.metric
+                LEFT JOIN session g ON g.id=s.session WHERE m.id IS NULL OR g.id IS NULL LIMIT 1
+            """) == 1)
+            throw new InvalidDataException("History contains an unknown session or metric reference.");
+
+        // Seek once per distinct series in the primary key, not once per retained observation.
+        void CheckSeries(string table, string tier)
+        {
+            if (db.ScalarInt64($"""
+                WITH RECURSIVE refs(id) AS (
+                    SELECT min(metric) FROM {table} WHERE {tier}1
+                    UNION ALL
+                    SELECT (SELECT min(metric) FROM {table} WHERE {tier}metric>refs.id)
+                    FROM refs WHERE id IS NOT NULL
+                )
+                SELECT 1 FROM refs LEFT JOIN metric m ON m.id=refs.id
+                    WHERE refs.id IS NOT NULL AND m.id IS NULL LIMIT 1
+                """) == 1)
                 throw new InvalidDataException("History contains an unknown metric reference.");
+        }
     }
 
     private static void ValidateEntry(SqliteHandle.Statement row)

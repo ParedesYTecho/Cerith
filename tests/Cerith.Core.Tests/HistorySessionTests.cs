@@ -38,6 +38,32 @@ public sealed class HistorySessionTests
         new(HistoryStore.SessionMetric, null, at, MetricState.Stopped, MetricConfidence.Unknown);
 
     [TestMethod]
+    public void SessionHeadersAndStatisticsShareOneSnapshotAcrossAConcurrentCommit()
+    {
+        using var writer = HistoryStore.OpenWriter(DbPath);
+        // A clock correction puts the active session second in descending start order.
+        writer.Append([App("first", T0.AddMinutes(2)), App("active", T0),
+            Fresh(Fps, MetricValue.From(30d), T0.AddSeconds(1))]);
+        using var reader = HistoryStore.OpenReader(DbPath);
+        var end = T0.AddHours(1);
+        using (var rows = reader.EnumerateSessions(T0, end).GetEnumerator())
+        {
+            Assert.IsTrue(rows.MoveNext());
+            Assert.AreEqual("first", rows.Current.Label);
+            writer.Append([Fresh(Fps, MetricValue.From(90d), T0.AddSeconds(2)), AppStopped(T0.AddSeconds(3))]);
+
+            Assert.IsTrue(rows.MoveNext());
+            Assert.AreEqual("active", rows.Current.Label);
+            Assert.IsNull(rows.Current.End);
+            Assert.AreEqual(1L, rows.Current.Stats.Single().Count);
+        }
+
+        var closed = reader.ReadSessions(T0, end).Single(s => s.Label == "active");
+        Assert.AreEqual(T0.AddSeconds(3), closed.End);
+        Assert.AreEqual(2L, closed.Stats.Single().Count);
+    }
+
+    [TestMethod]
     public void CompetingWriterCannotEndALiveSessionOrBlockReaders()
     {
         using (var writer = HistoryStore.OpenWriter(DbPath))

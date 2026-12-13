@@ -29,30 +29,41 @@ public sealed partial class HistoryStore
     private readonly HashSet<long> _dirtyStats = new();
 
     /// <summary>Sessions that overlap the range, newest first, with statistics over every Fresh numeric value recorded during each.</summary>
-    public IReadOnlyList<HistorySession> ReadSessions(DateTimeOffset from, DateTimeOffset to)
+    public IReadOnlyList<HistorySession> ReadSessions(DateTimeOffset from, DateTimeOffset to) =>
+        [.. EnumerateSessions(from, to)];
+
+    internal IEnumerable<HistorySession> EnumerateSessions(DateTimeOffset from, DateTimeOffset to)
     {
-        var sessions = new List<(long Id, string Label, long Start, long? End)>();
-        using (var statement = _db.Prepare("SELECT id, label, start, \"end\" FROM session WHERE start<?2 AND COALESCE(\"end\", 9223372036854775807)>=?1 ORDER BY start DESC"))
+        // Header, statistics and any retained rows must refer to the same WAL snapshot.
+        _db.Execute("BEGIN");
+        try
         {
-            statement.Bind(1, from.ToUnixTimeMilliseconds());
-            statement.Bind(2, to.ToUnixTimeMilliseconds());
-            while (statement.Step())
-                sessions.Add((statement.Int64(0), statement.Text(1)!, statement.Int64(2), statement.IsNull(3) ? null : statement.Int64(3)));
-        }
+            var sessions = new List<(long Id, string Label, long Start, long? End)>();
+            using (var statement = _db.Prepare("SELECT id, label, start, \"end\" FROM session WHERE start<?2 AND COALESCE(\"end\", 9223372036854775807)>=?1 ORDER BY start DESC"))
+            {
+                statement.Bind(1, from.ToUnixTimeMilliseconds());
+                statement.Bind(2, to.ToUnixTimeMilliseconds());
+                while (statement.Step())
+                    sessions.Add((statement.Int64(0), statement.Text(1)!, statement.Int64(2), statement.IsNull(3) ? null : statement.Int64(3)));
+            }
 
-        var result = new List<HistorySession>();
-        foreach (var session in sessions)
+            foreach (var session in sessions)
+            {
+                var stats = new List<HistorySessionStat>();
+                using (var statement = _db.Prepare("SELECT m.name, s.n, s.min, s.max, s.sum, m.id FROM session_stat s JOIN metric m ON m.id=s.metric WHERE s.session=?1 ORDER BY m.name"))
+                {
+                    statement.Bind(1, session.Id);
+                    while (statement.Step())
+                        stats.Add(new HistorySessionStat(new MetricId(statement.Text(0)!), statement.Int64(1), statement.Double(2), statement.Double(3), statement.Double(4) / statement.Int64(1), statement.Int64(5)));
+                }
+                yield return new HistorySession(session.Id, session.Label, DateTimeOffset.FromUnixTimeMilliseconds(session.Start),
+                    session.End is null ? null : DateTimeOffset.FromUnixTimeMilliseconds(session.End.Value), stats);
+            }
+        }
+        finally
         {
-            var stats = new List<HistorySessionStat>();
-            using var statement = _db.Prepare("SELECT m.name, s.n, s.min, s.max, s.sum, m.id FROM session_stat s JOIN metric m ON m.id=s.metric WHERE s.session=?1 ORDER BY m.name");
-            statement.Bind(1, session.Id);
-            while (statement.Step())
-                stats.Add(new HistorySessionStat(new MetricId(statement.Text(0)!), statement.Int64(1), statement.Double(2), statement.Double(3), statement.Double(4) / statement.Int64(1), statement.Int64(5)));
-            result.Add(new HistorySession(session.Id, session.Label, DateTimeOffset.FromUnixTimeMilliseconds(session.Start),
-                session.End is null ? null : DateTimeOffset.FromUnixTimeMilliseconds(session.End.Value), stats));
+            _db.Execute("ROLLBACK");
         }
-
-        return result;
     }
 
     private void TrackSession(MetricSnapshot snapshot, long metric)
