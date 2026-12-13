@@ -5,6 +5,8 @@ using System.Buffers.Binary;
 using System.IO;
 using System.Linq;
 using System.Runtime.InteropServices;
+using System.Security.AccessControl;
+using System.Security.Principal;
 using System.Text;
 using System.Text.Json;
 using System.Threading;
@@ -30,17 +32,38 @@ public sealed class ClaudeDesktopUsageTests
     private string _roaming = "";
     private string Classic => Path.Combine(_roaming, "Claude", FileName);
     private string Store => Path.Combine(_local, "Claude-Data", Family, FileName);
+    private string Link => Path.Combine(_local, "Claude-Data");
+    private string Target => Path.Combine(_local, "ClaudeData", "Claude-Data");
+    private string Redirected => Path.Combine(Target, Family, FileName);
     private string Legacy => Path.Combine(_local, "Packages", Family, "LocalCache", "Roaming", "Claude", FileName);
 
     [TestInitialize]
     public void Start()
     {
         _local = Directory.CreateTempSubdirectory("cerith-desktop-").FullName;
+        // Hosted Windows TEMP can use an 8.3 alias. A real relocated Store root
+        // uses the canonical path checked by the reader, not the runner's alias.
+        if (_local.Contains('~'))
+        {
+            using var handle = CreateFileW(_local, 0x80, FileShare.Read, IntPtr.Zero, 3, 0x02200000, IntPtr.Zero);
+            Assert.IsFalse(handle.IsInvalid);
+            var path = new StringBuilder(32768);
+            var length = GetFinalPathNameByHandleW(handle, path, (uint)path.Capacity, 0);
+            var canonical = path.ToString();
+            Assert.IsTrue(length > 4 && length == canonical.Length && canonical.StartsWith(@"\\?\", StringComparison.Ordinal));
+            Assert.IsTrue(Path.GetFileName(canonical) == Path.GetFileName(_local));
+            _local = canonical[4..];
+        }
         _roaming = Path.Combine(_local, "roaming");
     }
 
     [TestCleanup]
-    public void Finish() => Directory.Delete(_local, true);
+    public void Finish()
+    {
+        if (Directory.Exists(Link) && File.GetAttributes(Link).HasFlag(FileAttributes.ReparsePoint))
+            Directory.Delete(Link);
+        Directory.Delete(_local, true);
+    }
 
     private sealed class Clock : TimeProvider
     {
@@ -192,7 +215,7 @@ public sealed class ClaudeDesktopUsageTests
     }
 
     [TestMethod]
-    public void DoesNotFollowARedirectedStoreRoot()
+    public void DoesNotFollowAnArbitraryRedirectedStoreRoot()
     {
         var link = Directory.CreateDirectory(Path.Combine(_local, "Claude-Data")).FullName;
         var target = Directory.CreateDirectory(Path.Combine(_local, "synthetic-store")).FullName;
@@ -200,25 +223,154 @@ public sealed class ClaudeDesktopUsageTests
         Put(file, Frame(Sample(At)));
         try
         {
-            // Same unprivileged mount-point fixture as ChartCsvFileTests. Both ends are disposable.
-            var substitute = Encoding.Unicode.GetBytes(@"\??\" + target);
-            var data = new byte[16 + substitute.Length + 4];
-            BinaryPrimitives.WriteUInt32LittleEndian(data, 0xA0000003);
-            BinaryPrimitives.WriteUInt16LittleEndian(data.AsSpan(4), checked((ushort)(data.Length - 8)));
-            BinaryPrimitives.WriteUInt16LittleEndian(data.AsSpan(10), checked((ushort)substitute.Length));
-            BinaryPrimitives.WriteUInt16LittleEndian(data.AsSpan(12), checked((ushort)(substitute.Length + 2)));
-            substitute.CopyTo(data, 16);
-            using (var handle = CreateFileW(link, 0x40000000, FileShare.None, IntPtr.Zero, 3, 0x02200000, IntPtr.Zero))
-            {
-                Assert.IsFalse(handle.IsInvalid);
-                Assert.IsTrue(DeviceIoControl(handle, 0x900A4, data, (uint)data.Length, IntPtr.Zero, 0, out _, IntPtr.Zero));
-            }
-            Assert.IsTrue(File.GetAttributes(link).HasFlag(FileAttributes.ReparsePoint));
+            Junction(link, target);
             Absent(Granted().Poll(), "desktop_invalid");
             Assert.AreEqual(Frame(Sample(At)), File.ReadAllText(file));
         }
         finally { Directory.Delete(link); }
     }
+
+    private static void Junction(string link, string target)
+    {
+        // Same unprivileged mount-point fixture as ChartCsvFileTests. Both ends are disposable.
+        Directory.CreateDirectory(link);
+        var substitute = Encoding.Unicode.GetBytes(@"\??\" + target);
+        var data = new byte[16 + substitute.Length + 4];
+        BinaryPrimitives.WriteUInt32LittleEndian(data, 0xA0000003);
+        BinaryPrimitives.WriteUInt16LittleEndian(data.AsSpan(4), checked((ushort)(data.Length - 8)));
+        BinaryPrimitives.WriteUInt16LittleEndian(data.AsSpan(10), checked((ushort)substitute.Length));
+        BinaryPrimitives.WriteUInt16LittleEndian(data.AsSpan(12), checked((ushort)(substitute.Length + 2)));
+        substitute.CopyTo(data, 16);
+        using (var handle = CreateFileW(link, 0x40000000, FileShare.None, IntPtr.Zero, 3, 0x02200000, IntPtr.Zero))
+        {
+            Assert.IsFalse(handle.IsInvalid);
+            Assert.IsTrue(DeviceIoControl(handle, 0x900A4, data, (uint)data.Length, IntPtr.Zero, 0, out _, IntPtr.Zero));
+        }
+        Assert.IsTrue(File.GetAttributes(link).HasFlag(FileAttributes.ReparsePoint));
+    }
+
+    private void PutOwnedStore(string json)
+    {
+        Put(Redirected, json);
+        if (!Directory.Exists(Link)) Junction(Link, Target);
+        // Elevated runners may assign Administrators, not the caller's SID, to
+        // new objects. Prove that version fails closed before setting only the
+        // owner on our three disposable objects, never on the junction.
+        using var identity = WindowsIdentity.GetCurrent();
+        var user = identity.User!;
+        FileSystemInfo[] objects = [new DirectoryInfo(Target), new DirectoryInfo(Path.Combine(Target, Family)),
+            new FileInfo(Redirected)];
+        foreach (var node in objects)
+        {
+            Assert.IsFalse(node.Attributes.HasFlag(FileAttributes.ReparsePoint));
+            FileSystemSecurity Owner() => node is DirectoryInfo directory
+                ? directory.GetAccessControl(AccessControlSections.Owner)
+                : ((FileInfo)node).GetAccessControl(AccessControlSections.Owner);
+            var security = Owner();
+            if (user.Equals(security.GetOwner(typeof(SecurityIdentifier)))) continue;
+            Assert.ThrowsExactly<InvalidDataException>(() => new QuotaImportFile.ClaudeDesktopStore().Read(_local));
+            security.SetOwner(user);
+            if (node is DirectoryInfo folder) folder.SetAccessControl((DirectorySecurity)security);
+            else ((FileInfo)node).SetAccessControl((FileSecurity)security);
+            Assert.IsTrue(user.Equals(Owner().GetOwner(typeof(SecurityIdentifier))));
+        }
+    }
+
+    [TestMethod]
+    public void RestrictsTheLiteralTargetBeforeOpeningAnyOtherDirectory()
+    {
+        Assert.IsTrue(QuotaImportFile.ClaudeDesktopStore.IsPermittedTarget(@"Z:\ClaudeData\Claude-Data", _local));
+        Assert.IsTrue(QuotaImportFile.ClaudeDesktopStore.IsPermittedTarget(Target, _local));
+        foreach (var invalid in new[]
+        {
+            @"\\server\share\ClaudeData\Claude-Data", @"\\?\Z:\ClaudeData\Claude-Data",
+            @"\??\Z:\ClaudeData\Claude-Data", @"Z:\Other\..\ClaudeData\Claude-Data",
+            @"Z:\Users\other\ClaudeData\Claude-Data", @"Z:\ClaudeData\Claude-Data:stream",
+            @"Z:\ClaudeData\Claude-Data.", @"Z:\ClaudeData\Claude-Data\Other",
+            @"Z:ClaudeData\Claude-Data", @"Z:\ClaudeData\Claude-Data" + '\0'
+        }) Assert.IsFalse(QuotaImportFile.ClaudeDesktopStore.IsPermittedTarget(invalid, _local));
+    }
+
+    [TestMethod]
+    public void RedirectedCacheUpdatesButReplacingThePackageBreaksContinuity()
+    {
+        var clock = new Clock();
+        PutOwnedStore(Frame(Sample(At)));
+        var policy = Path.Combine(_local, "isolated-policy");
+        SourcePermissions.Load(policy).Save([ClaudeDesktopUsage.Grant]);
+        var reader = new ClaudeDesktopUsageReader(_local, _roaming, clock, policy);
+        var first = reader.Poll()[0];
+        Assert.IsNull(first.ErrorCode, "The synthetic Store profile must be eligible.");
+        Assert.AreEqual(76.5d, first.Value!.Value.AsDouble());
+        File.Delete(Redirected);
+        PutOwnedStore(Frame(Sample(At, """{"fh":25,"sd":40}""")));
+        clock.Elapsed += TimeSpan.FromMinutes(1);
+        Assert.AreEqual(75d, reader.Poll()[0].Value!.Value.AsDouble());
+        Directory.Move(Path.Combine(Target, Family), Path.Combine(Target, "previous"));
+        PutOwnedStore(Frame(Sample(At)));
+        clock.Elapsed += TimeSpan.FromMinutes(1);
+        Absent(reader.Poll(), "desktop_invalid");
+    }
+
+    [TestMethod]
+    public void ReplacingTheJunctionOrRemovingTheStoreCannotSwitchToASecondCache()
+    {
+        var clock = new Clock();
+        PutOwnedStore(Frame(Sample(At)));
+        var reader = Granted(clock);
+        Assert.IsNotNull(reader.Poll()[0].Value);
+        Directory.Delete(Link);
+        Put(Classic, Frame(Sample(At)));
+        clock.Elapsed += TimeSpan.FromMinutes(1);
+        Absent(reader.Poll(), "desktop_invalid");
+        File.Delete(Classic);
+        Put(Store, Frame(Sample(At)));
+        clock.Elapsed += TimeSpan.FromMinutes(1);
+        Absent(reader.Poll(), "desktop_invalid");
+    }
+
+    [TestMethod]
+    public void ClaudeExceptionNeverAppliesToImportsOrOtherDesktopPaths()
+    {
+        Put(Redirected, Frame(Sample(At)));
+        var imports = Path.Combine(_local, "Cerith", "imports");
+        var classicDirectory = Path.Combine(_roaming, "Claude");
+        Junction(imports, Target);
+        Junction(classicDirectory, Target);
+        try
+        {
+            Assert.ThrowsExactly<InvalidDataException>(() =>
+            {
+                using var import = new QuotaImportFile(_local, "kimi-snapshot");
+            });
+            Absent(Granted().Poll(), "desktop_invalid");
+        }
+        finally
+        {
+            Directory.Delete(imports);
+            Directory.Delete(classicDirectory);
+        }
+    }
+
+    [TestMethod]
+    public void ReparseBelowApprovedRootAndMultiplyLinkedLeafRemainBlocked()
+    {
+        var other = Path.Combine(_local, "other");
+        var package = Path.Combine(Target, Family);
+        var outside = Path.Combine(other, FileName);
+        Put(outside, Frame(Sample(At)));
+        Junction(package, other);
+        Junction(Link, Target);
+        try { Absent(Granted().Poll(), "desktop_invalid"); }
+        finally { Directory.Delete(package); }
+        Directory.CreateDirectory(package);
+        Assert.IsTrue(CreateHardLinkW(Redirected, outside, IntPtr.Zero));
+        Absent(Granted().Poll(), "desktop_invalid");
+    }
+
+    [DefaultDllImportSearchPaths(DllImportSearchPath.System32)]
+    [DllImport("kernel32.dll", CharSet = CharSet.Unicode, ExactSpelling = true)]
+    private static extern uint GetFinalPathNameByHandleW(SafeFileHandle file, StringBuilder path, uint capacity, uint flags);
 
     [DefaultDllImportSearchPaths(DllImportSearchPath.System32)]
     [DllImport("kernel32.dll", CharSet = CharSet.Unicode, ExactSpelling = true)]
@@ -267,14 +419,18 @@ public sealed class ClaudeDesktopUsageTests
     }
 
     [TestMethod]
-    public async Task OptInStartsNativeReaderAndSendsOnlyStaleSnapshotsWithoutWritingHistory()
+    [DataRow(false)]
+    [DataRow(true)]
+    public async Task OptInStartsNativeReaderAndSendsOnlyStaleSnapshotsWithoutWritingHistory(bool redirected)
     {
         var policy = SourcePermissions.Load(_local).Save([ClaudeDesktopUsage.Grant, "history"]);
         var id = ClaudeDesktopUsage.FiveHour;
         var pipe = "cerith-desktop-" + Guid.NewGuid().ToString("N");
         var path = Path.Combine(_local, "synthetic.db");
         var now = DateTimeOffset.UtcNow;
-        Put(Store, Frame(Sample(now, """{"fh":0.001,"sd":40}""")));
+        var input = Frame(Sample(now, """{"fh":0.001,"sd":40}"""));
+        if (redirected) PutOwnedStore(input);
+        else Put(Store, input);
         using var stop = new CancellationTokenSource(TimeSpan.FromSeconds(30));
         using var bus = new MetricBus(1);
         var registry = new MetricRegistry();
@@ -297,6 +453,7 @@ public sealed class ClaudeDesktopUsageTests
             await using var frames = client.ReadSnapshotsAsync(stop.Token).GetAsyncEnumerator();
             Assert.IsTrue(await frames.MoveNextAsync());
             var sample = frames.Current;
+            Assert.IsNull(sample.ErrorCode, "The synthetic source must be readable before checking timestamps.");
             Assert.AreEqual(now.ToUnixTimeMilliseconds(), sample.ObservedAt.ToUnixTimeMilliseconds());
             Assert.AreEqual(TimeSpan.FromHours(5), sample.WindowDuration);
             Assert.AreEqual(MetricState.Stale, sample.State);

@@ -13,7 +13,7 @@ namespace Cerith.TelemetryService;
 
 // A fixed file per grant, not a producer-supplied path. Pin every directory component
 // against conflicting writer and delete handles from validation through publication.
-internal sealed class QuotaImportFile : IDisposable
+internal sealed partial class QuotaImportFile : IDisposable
 {
     internal const int MaximumSize = 256 * 1024;
     private readonly List<SafeFileHandle> _directories = [];
@@ -80,11 +80,24 @@ internal sealed class QuotaImportFile : IDisposable
     private static byte[] ReadBounded(string path, int maximum, out FileInformation info)
     {
         using var handle = Open(path, directory: false, out info);
+        return ReadBounded(handle, maximum);
+    }
+
+    private static byte[] ReadBounded(SafeFileHandle handle, int maximum)
+    {
         using var stream = new FileStream(handle, FileAccess.Read);
         if (stream.Length <= 0 || stream.Length > maximum) throw new InvalidDataException();
         var bytes = new byte[stream.Length];
-        stream.ReadExactly(bytes);
-        return bytes;
+        try
+        {
+            stream.ReadExactly(bytes);
+            return bytes;
+        }
+        catch
+        {
+            Array.Clear(bytes);
+            throw;
+        }
     }
 
     // CreateNew + delete-on-close excludes all other Cerith writers to this grant, including
@@ -154,12 +167,16 @@ internal sealed class QuotaImportFile : IDisposable
 
     private static SafeFileHandle Open(string path, bool directory) => Open(path, directory, out _);
 
-    private static SafeFileHandle Open(string path, bool directory, out FileInformation info)
+    private enum Pin { Plain, InspectStoreRoot, CheckOwner }
+
+    private static SafeFileHandle Open(string path, bool directory, out FileInformation info, Pin pin = Pin.Plain)
     {
         const uint openExisting = 3, openReparsePoint = 0x00200000, backupSemantics = 0x02000000;
-        const uint genericRead = 0x80000000, readAttributes = 0x80, traverse = 0x20;
+        const uint genericRead = 0x80000000, readAttributes = 0x80, traverse = 0x20, readControl = 0x20000;
         // Attribute-only opens do not participate in share checks. Deny directory writers and deleters.
-        var handle = CreateFileW(path, directory ? traverse | readAttributes : genericRead, FileShare.Read,
+        var access = directory ? traverse | readAttributes : genericRead;
+        if (pin != Pin.Plain) access |= readControl;
+        var handle = CreateFileW(path, access, FileShare.Read,
             IntPtr.Zero, openExisting, openReparsePoint | (directory ? backupSemantics : 0), IntPtr.Zero);
         if (handle.IsInvalid)
         {
@@ -169,7 +186,7 @@ internal sealed class QuotaImportFile : IDisposable
             throw new IOException("Import path unavailable.");
         }
         if (!GetFileInformationByHandle(handle, out info) ||
-            (info.Attributes & FileAttributes.ReparsePoint) != 0 ||
+            ((info.Attributes & FileAttributes.ReparsePoint) != 0 && pin != Pin.InspectStoreRoot) ||
             (info.Attributes & FileAttributes.Directory) != (directory ? FileAttributes.Directory : 0) ||
             (!directory && info.Links != 1))
         {
@@ -183,6 +200,8 @@ internal sealed class QuotaImportFile : IDisposable
     private struct FileInformation
     {
         [FieldOffset(0)] internal FileAttributes Attributes;
+        [FieldOffset(4)] internal long Created;
+        [FieldOffset(28)] internal uint Volume;
         [FieldOffset(40)] internal uint Links;
         [FieldOffset(44)] internal ulong FileIndex;
     }

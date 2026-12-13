@@ -41,11 +41,24 @@ is eligible. No package enumeration, command execution or profile scanning:
 3. `%LOCALAPPDATA%\Packages\Claude_pzs8sxrjxfjjc\LocalCache\Roaming\Claude`
 
 The reader pins each directory and checks the open file handle before reading.
-It refuses non-fixed drives, reparse points (including junctions), hard-linked
-files, conflicting writers, files over 1 MiB, and multiple candidate files.
-A redirected or inaccessible installation may therefore show no reading.
-No private path, identifier, file body or exception text is published.
-The read buffer is cleared after projection.
+It refuses non-fixed drives, hard-linked files, conflicting writers, files over
+1 MiB and multiple candidate files. It does not publish paths, identifiers,
+file bodies or exception text. The read buffer is cleared after projection.
+
+Only the Store root `%LOCALAPPDATA%\Claude-Data` may be a junction. The reader
+opens the junction itself without following it and accepts only a mount-point
+substitute naming `ClaudeData\Claude-Data` directly under a fixed drive root or
+the current LocalAppData folder. This is a conservative relocation convention,
+not an official Desktop search path. It rejects UNC paths, arbitrary folders,
+symlinks, nested reparse points and other profiles. The target is opened anew
+component by component on the volume GUID. Its filesystem must be NTFS. The
+anchor and data container may be owned by the user, local administrators or
+SYSTEM. Final target, package directory and file must have the expected resolved
+paths and belong to the running user. The reader binds the anchor, redirected
+root and package directory to their handle identities for this run. Replacing
+the cache file is normal; replacing the profile is not. A lost Store profile
+cannot silently redirect an active reader to another installation.
+Other Desktop locations and manual imports still reject all reparse points.
 
 Only schema version 2 is accepted, with at most 8,192 samples and JSON depth 6.
 Each sample must carry a positive, nonfuture integer millisecond `t`, an
@@ -73,9 +86,14 @@ This file is **not a published Anthropic API**. Independent reader snapshots:
 [Isolated tests](../tests/Cerith.Integration.Tests/ClaudeDesktopUsageTests.cs)
 use generated temporary files and a private test pipe/database. They cover
 opt-in, all three locations, timestamps, malformed data, ambiguous ownership,
-hard links, junctions, contention, revocation, IPC, widget formatting and
-history exclusion. They do **not** certify a live client version, account,
-freshness, physical rendering or uninterrupted availability. The Windows
-check found no eligible direct file at the classic/legacy locations and a
-redirected Store root; it did not traverse the redirection. A live match with
-the provider display remains unverified.
+hard links, approved and rejected junctions, profile replacement, contention,
+revocation, IPC, widget formatting and history exclusion. They do **not**
+certify a live client version, account, freshness, physical rendering or
+uninterrupted availability. The Windows check found an eligible v2 file with
+both meters in a relocated Store data folder. The dedicated file was read by
+handle without launching Desktop or changing its settings. With an isolated
+Cerith policy, the production reader delivered both windows over a private
+local metric pipe to the widget formatter as **Stale / Unverified**. Removing
+the temporary grant withdrew both. No readings or identifiers were recorded.
+Physical WinUI rendering and a simultaneous match with the provider display
+remain unverified.
