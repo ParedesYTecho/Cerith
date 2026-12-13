@@ -27,10 +27,21 @@ internal static class CursorQuotaParser
 
     public static CursorQuotaPoint[] ParseUsageSummary(ReadOnlyMemory<byte> payload, DateTimeOffset observedAt)
     {
-        using JsonDocument? document = ParseJson(payload, PlanPointCount, out var failure);
-        if (document is null) return failure;
+        try
+        {
+            using var document = JsonDocument.Parse(payload,
+                new JsonDocumentOptions { MaxDepth = 24, AllowDuplicateProperties = false });
+            return ReadUsageSummary(document.RootElement, observedAt);
+        }
+        catch (Exception ex) when (ex is JsonException or InvalidOperationException)
+        {
+            // Escaped invalid Unicode may fail when reading a cycle timestamp after parsing.
+            return Repeat(PlanPointCount, CursorQuotaPoint.Error("schema_invalid"));
+        }
+    }
 
-        var root = document.RootElement;
+    private static CursorQuotaPoint[] ReadUsageSummary(JsonElement root, DateTimeOffset observedAt)
+    {
         if (root.ValueKind != JsonValueKind.Object) return Repeat(PlanPointCount, CursorQuotaPoint.Error("schema_invalid"));
 
         var points = new CursorQuotaPoint[PlanPointCount];
@@ -139,20 +150,6 @@ internal static class CursorQuotaParser
         }
 
         return result;
-    }
-
-    private static JsonDocument? ParseJson(ReadOnlyMemory<byte> payload, int count, out CursorQuotaPoint[] failure)
-    {
-        try
-        {
-            failure = [];
-            return JsonDocument.Parse(payload, new JsonDocumentOptions { MaxDepth = 24 });
-        }
-        catch (JsonException)
-        {
-            failure = Repeat(count, CursorQuotaPoint.Error("schema_invalid"));
-            return null;
-        }
     }
 
     private static CursorQuotaPoint ReadPercentUsed(JsonElement parent, string property)

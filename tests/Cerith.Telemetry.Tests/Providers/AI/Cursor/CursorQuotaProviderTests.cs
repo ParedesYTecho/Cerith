@@ -232,6 +232,46 @@ public sealed class CursorQuotaProviderTests
     }
 
     [TestMethod]
+    [DataRow("""{"individualUsage":{"plan":{"totalPercentUsed":100,"totalPercent\u0055sed":2}}}""")]
+    [DataRow("""{"individualUsage":{"plan":null,"plan":{"autoPercentUsed":0}}}""")]
+    [DataRow("""{"billingCycleEnd":"2026-09-01T00:00:00Z","billingCycleEnd":"2026-10-01T00:00:00Z"}""")]
+    [DataRow("""{"billingCycleStart":"\uD800"}""")]
+    [DataRow("""{"billingCycleEnd":"\uDC00"}""")]
+    public async Task InvalidPlanDocumentClearsOnlyPlanCacheAndRecoversOnNextValidSummary(string invalid)
+    {
+        using var harness = new Harness();
+        string? summary = UsageSummary;
+        harness.Handler.Responder = (request, _) => Task.FromResult(request.RequestUri switch
+        {
+            { } uri when uri == CursorQuotaProvider.UsageSummaryEndpoint =>
+                summary is null ? StatusResponse(HttpStatusCode.ServiceUnavailable) : JsonResponse(summary),
+            { } uri when uri == CursorQuotaProvider.SandAccessEndpoint => ProtoResponse(MakeSandAccess(1)),
+            { } uri when uri == CursorQuotaProvider.SandUsageEndpoint => ProtoResponse(
+                MakeSandUsage(InitialUtc.AddDays(-7), InitialUtc.AddDays(7), 32.5)),
+            _ => new HttpResponseMessage(HttpStatusCode.NotFound)
+        });
+
+        Assert.IsTrue((await PollAndReadAllAsync(harness)).All(point => point.State == MetricState.Fresh));
+        harness.Time.Advance(CursorQuotaProvider.PollInterval);
+        summary = invalid;
+        var rejected = await PollAndReadAllAsync(harness);
+        Assert.IsTrue(rejected.Take(5).All(point => point.State == MetricState.Error &&
+            point.ErrorCode == "schema_invalid" && point.Value is null));
+        Assert.IsTrue(rejected.Skip(5).All(point => point.State == MetricState.Fresh));
+        Assert.AreEqual(32.5d, rejected[5].Value!.Value.AsDouble());
+
+        harness.Time.Advance(CursorQuotaProvider.PollInterval);
+        summary = null;
+        Assert.IsTrue((await PollAndReadAllAsync(harness)).Take(5).All(point => point.Value is null));
+        harness.Time.Advance(CursorQuotaProvider.PollInterval);
+        summary = UsageSummary;
+        var recovered = await PollAndReadAllAsync(harness);
+        Assert.IsTrue(recovered.All(point => point.State == MetricState.Fresh &&
+            point.ObservedAt == harness.Time.GetUtcNow()));
+        Assert.AreEqual(24d, recovered[0].Value!.Value.AsDouble());
+    }
+
+    [TestMethod]
     public async Task HistoryKeepsPlanCycleSeparateFromBotDurationAndNeverBorrowsTheLastCycle()
     {
         using var harness = new Harness();
