@@ -11,8 +11,8 @@ using Microsoft.Win32.SafeHandles;
 
 namespace Cerith.TelemetryService;
 
-// A fixed file per grant, not a path supplied by a producer. Keep directory handles
-// open without delete sharing so none can be swapped for a junction during access.
+// A fixed file per grant, not a producer-supplied path. Pin every directory component
+// against conflicting writer and delete handles from validation through publication.
 internal sealed class QuotaImportFile : IDisposable
 {
     internal const int MaximumSize = 256 * 1024;
@@ -80,11 +80,14 @@ internal sealed class QuotaImportFile : IDisposable
         {
             RandomAccess.Write(temporary, bytes, 0);
             RandomAccess.FlushToDisk(temporary);
-            // FILE_RENAME_INFO: flag, pointer-aligned null RootDirectory, UTF-16 byte count and absolute name.
+            // A simple name and null RootDirectory keep the rename inside the temporary file's
+            // pinned directory. An absolute rename would reopen that directory for writing.
+            var leaf = Path.GetFileName(_file);
             var lengthOffset = IntPtr.Size * 2;
             var nameOffset = lengthOffset + sizeof(int);
-            var rename = new byte[nameOffset + Encoding.Unicode.GetByteCount(_file) + sizeof(char)];
-            var length = Encoding.Unicode.GetBytes(_file, rename.AsSpan(nameOffset));
+            var structureSize = nameOffset + sizeof(int); // FILE_RENAME_INFORMATION incl. WCHAR[1] and padding
+            var rename = new byte[structureSize + Encoding.Unicode.GetByteCount(leaf)];
+            var length = Encoding.Unicode.GetBytes(leaf, rename.AsSpan(nameOffset));
             BinaryPrimitives.WriteInt32LittleEndian(rename.AsSpan(lengthOffset), length);
             if (previous is not null)
             {
@@ -95,15 +98,17 @@ internal sealed class QuotaImportFile : IDisposable
                     throw new InvalidDataException();
                 rename[0] = 1;
             }
-            const int fileRenameInfo = 3;
-            if (!SetFileInformationByHandle(temporary, fileRenameInfo, rename, (uint)rename.Length))
+            const int fileRenameInformation = 10;
+            if (NtSetInformationFile(temporary, out _, rename, (uint)rename.Length, fileRenameInformation) != 0)
                 throw new IOException("Import could not be published.");
         }
-        catch
+        catch (Exception error)
         {
             // Operate on the exclusively held object, never delete by a now-reusable name.
             const int fileDispositionInfo = 4;
-            _ = SetFileInformationByHandle(temporary, fileDispositionInfo, [1], 1);
+            _ = SetFileInformationByHandle(temporary, fileDispositionInfo, [1, 0, 0, 0], sizeof(int));
+            if (error is DllNotFoundException or EntryPointNotFoundException)
+                throw new NotSupportedException("Import publication unavailable.");
             throw;
         }
     }
@@ -129,8 +134,9 @@ internal sealed class QuotaImportFile : IDisposable
     private static SafeFileHandle Open(string path, bool directory, out FileInformation info)
     {
         const uint openExisting = 3, openReparsePoint = 0x00200000, backupSemantics = 0x02000000;
-        const uint genericRead = 0x80000000, readAttributes = 0x80;
-        var handle = CreateFileW(path, directory ? readAttributes : genericRead, FileShare.Read,
+        const uint genericRead = 0x80000000, readAttributes = 0x80, traverse = 0x20;
+        // Attribute-only opens do not participate in share checks. Deny directory writers and deleters.
+        var handle = CreateFileW(path, directory ? traverse | readAttributes : genericRead, FileShare.Read,
             IntPtr.Zero, openExisting, openReparsePoint | (directory ? backupSemantics : 0), IntPtr.Zero);
         if (handle.IsInvalid)
         {
@@ -157,6 +163,14 @@ internal sealed class QuotaImportFile : IDisposable
         [FieldOffset(40)] internal uint Links;
         [FieldOffset(44)] internal ulong FileIndex;
     }
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct IoStatusBlock { internal IntPtr Status; internal UIntPtr Information; }
+
+    [DefaultDllImportSearchPaths(DllImportSearchPath.System32)]
+    [DllImport("ntdll.dll", ExactSpelling = true)]
+    private static extern int NtSetInformationFile(SafeFileHandle file, out IoStatusBlock status,
+        byte[] information, uint size, int infoClass);
 
     [DllImport("kernel32.dll", ExactSpelling = true, SetLastError = true)]
     private static extern bool SetFileInformationByHandle(SafeFileHandle file, int infoClass, byte[] information, uint size);

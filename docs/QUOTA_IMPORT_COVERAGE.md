@@ -80,12 +80,23 @@ can reject a sample. Exit 2 reports failure without echoing the data.
 
 Use one writer per grant. A competing Cerith writer fails closed. An existing
 observation must validate for that grant and be strictly older. Publication
-uses a per-grant create-new lock, pinned directories, file identity and byte
-rechecks, and a flushed same-directory temporary file renamed by handle.
-Reparse points and multiply linked input files are rejected. Do not edit the
-file or redirect another producer there: Windows rename cannot exclude a
-non-cooperating write between the final check and replacement. If the file
-is unreadable, malformed or locked, inspect it privately before retrying.
+uses a per-grant create-new lock and rechecks the existing file identity
+and bytes. Reparse points and multiply linked input files are rejected.
+
+The reader and publisher open every directory below the fixed drive root
+with traverse and read-attribute access, sharing reads only. An
+[attribute-only handle](https://learn.microsoft.com/en-us/windows/win32/api/fileapi/nf-fileapi-createfilew)
+would not enforce the sharing check. A conflicting directory writer or
+delete handle blocks the operation. The publisher flushes its private
+temporary file and renames it by handle using only a
+[simple name in the same directory](https://learn.microsoft.com/en-us/windows-hardware/drivers/ddi/ntifs/ns-ntifs-_file_rename_information).
+There is no fallback to reopening the destination directory for a move.
+
+This pins the path, not the contents of an existing destination file.
+Do not edit that file or point another producer at it: Windows rename cannot
+exclude a non-cooperating write between the final check and replacement.
+If the file is unreadable, malformed or locked, inspect it privately before
+retrying.
 
 ## View and verify
 
