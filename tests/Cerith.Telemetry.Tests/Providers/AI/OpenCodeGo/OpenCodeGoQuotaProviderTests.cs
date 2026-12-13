@@ -121,6 +121,35 @@ public sealed class OpenCodeGoQuotaProviderTests
     }
 
     [TestMethod]
+    [DataRow("""{"opencode-go":{"type":"api","key":"first","k\u0065y":"second"}}""")]
+    [DataRow("""{"opencode-go":{"type":"oauth"},"opencode-go":{"type":"api","key":"second"}}""")]
+    public async Task AmbiguousAuthCannotSelectAKeyOrReuseCachedQuota(string ambiguous)
+    {
+        var selected = AuthJson("synthetic-original");
+        var authReader = new OpenCodeGoAuthReader(getEnvironmentVariable: name =>
+            name == "OPENCODE_AUTH_CONTENT" ? selected : null);
+        using var harness = new Harness(writeAuth: false, authReader: authReader);
+        harness.Handler.EnqueueJson(UsageJson);
+        await harness.Provider.PollOnceAsync();
+        selected = ambiguous;
+        harness.Time.Advance(OpenCodeGoQuotaProvider.PollInterval);
+        harness.Handler.EnqueueJson(UsageJson);
+        await harness.Provider.PollOnceAsync();
+
+        Assert.AreEqual(1, harness.Handler.Requests.Length);
+        Assert.IsTrue((await PublishAndReadAllAsync(harness)).All(snapshot =>
+            snapshot.State == MetricState.Error && snapshot.Value is null &&
+            snapshot.ErrorCode == "auth_file_invalid"));
+
+        selected = AuthJson("synthetic-replacement");
+        harness.Time.Advance(OpenCodeGoQuotaProvider.PollInterval);
+        await harness.Provider.PollOnceAsync();
+        Assert.AreEqual(2, harness.Handler.Requests.Length);
+        Assert.AreEqual("synthetic-replacement", harness.Handler.Requests[^1].AuthorizationParameter);
+        Assert.IsTrue((await PublishAndReadAllAsync(harness)).All(snapshot => snapshot.State == MetricState.Fresh));
+    }
+
+    [TestMethod]
     public void ReadsTheXdgSelectedStoreAndTracksStoreChanges()
     {
         var root = Path.Combine(Path.GetTempPath(), "cerith-opencode-go-xdg-" + Guid.NewGuid().ToString("N"));
