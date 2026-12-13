@@ -64,6 +64,14 @@ class ProjectClaudeStatuslineTests(unittest.TestCase):
                 self.assertEqual(result.stdout, b"")
                 self.assertEqual(result.stderr.strip(), b"Invalid Claude status line input.")
 
+    def test_percentages_cannot_round_to_false_endpoints(self):
+        for token in [b"1e-13", b"1e-18", b"99.9999999999999"]:
+            sample = b'{"rate_limits":{"five_hour":{"used_percentage":' + token + b',"resets_at":10}}}'
+            self.assertEqual(run(sample).returncode, 2)
+        for token in [b"1e-12", b"99.999999999999", b"0.00000000000e-12"]:
+            sample = b'{"rate_limits":{"five_hour":{"used_percentage":' + token + b',"resets_at":10}}}'
+            self.assertEqual(run(sample).returncode, 0)
+
     def test_no_path_argument_or_unbounded_input(self):
         self.assertEqual(run(b"{}", "private-canary").returncode, 2)
         self.assertEqual(run(b"{}" + b" " * (256 * 1024 - 2)).returncode, 0)

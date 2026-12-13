@@ -29,6 +29,8 @@ Cerith is a native Windows widget and history viewer. Check a current reading, o
 | Gaming | Displayed FPS, frame time, rolling low statistic and session label | Requires compatible PresentMon. Full-screen detection is heuristic. Windowed games need an explicit target. |
 | AI | Provider-specific allowances and reset windows, latest eligible OpenCode activity | Coverage depends on source version, local sign-in and routing. Polling may miss events. Usage counters cannot establish a bill. |
 
+[Manual imports](docs/QUOTA_IMPORT_COVERAGE.md) show existing Claude, Antigravity, Muse and Kimi observations, or a private DeepSeek API balance. Each is a separate opt-in. The widget marks these readings as unverified, not live. Recording can retain the amounts after a snapshot expires.
+
 The widget supports readouts, bars, rings, short traces and compact mode. [Light](docs/assets/overview-light.png) and [dark](docs/assets/overview-dark.png) captures show live CPU and RAM at minimum size. The [visual guide](docs/UI_UX.md) distinguishes implemented surfaces from planned features.
 
 **Before running**, review [acquisition and privacy](docs/SECURITY_PRIVACY.md) and [provider requirements](docs/PROVIDERS_AI_QUOTAS.md). Some providers use existing local sessions for authenticated requests. Cerith has no cloud backend. Local history can include game labels and AI metadata. Keep it private.

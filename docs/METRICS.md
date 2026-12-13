@@ -21,8 +21,8 @@ ram.used.bytes
 game.fps.display
 game.frametime.p99
 
-ai.claude.session.remaining
-ai.claude.weekly.remaining
+ai.claude-statusline.quota.five_hour.remaining
+ai.claude-usage-report.quota.weekly_all.remaining
 ai.codex.quota.primary.remaining
 ai.codex.quota.secondary.remaining
 ai.codex.quota.primary.reset
@@ -35,7 +35,11 @@ ai.codex.quota.banked_resets.available
 
 Do not use a closed enum because metrics need to be addable without recompiling Core.
 
-The 11 quota providers define 95 IDs in [PROVIDERS_AI_QUOTAS.md](PROVIDERS_AI_QUOTAS.md). These include the Codex ordinary-use flag (Boolean) and banked reset count (Int64), neither a percentage nor a window. With the eight OpenCode M3.B activity IDs below, the catalog contains 103 AI IDs. Only enabled sources register their metrics:
+The [provider catalog](PROVIDERS_AI_QUOTAS.md) includes the Codex ordinary-use flag (Boolean) and banked reset count (Int64), neither a percentage nor a window. A registered ID does not imply a usable reading: the retired Antigravity source returns no values.
+
+[Manual imports](QUOTA_IMPORT_COVERAGE.md) have distinct IDs, including `ai.antigravity-statusline.quota.3p-5h.remaining_count` (Int64 count, not a percent) and `ai.deepseek-balance-import.balance.cny.total` (Decimal CNY, not interchangeable with USD). A matching source, ID and unit are required to recover a currency label from the v5 history catalog. Every supplied value is Stale with Unknown confidence on the bus, not a live account measurement.
+
+Only enabled sources register their metrics. The eight OpenCode activity IDs are:
 
 | MetricId | Direct source field | Value kind / unit |
 | --- | --- | --- |

@@ -4,6 +4,7 @@ using System;
 using System.Collections.Generic;
 using System.Text.Json;
 using Cerith.Core;
+using static Cerith.TelemetryService.Providers.AI.AntigravityCli.AntigravityProjectionFields;
 
 namespace Cerith.TelemetryService.Providers.AI.AntigravityCli;
 
@@ -101,38 +102,5 @@ internal static class AntigravityCliProjection
         var array = parent.GetProperty(name);
         if (array.GetArrayLength() > Buckets.Length) throw new JsonException();
         return array.EnumerateArray();
-    }
-
-    private static void Fields(JsonElement item, params ReadOnlySpan<string> allowed)
-    {
-        var seen = 0;
-        foreach (var property in item.EnumerateObject())
-        {
-            var index = allowed.IndexOf(property.Name);
-            if (index < 0 || (seen & (1 << index)) != 0) throw new JsonException();
-            seen |= 1 << index;
-        }
-    }
-
-    private static DateTimeOffset ReadReset(JsonElement stamp)
-    {
-        if (stamp.GetString() is not { Length: >= 20 and <= 35 } text ||
-            text[10] != 'T' || text[16] != ':' ||
-            (text[^1] != 'Z' && (text[^6] is not ('+' or '-') || text[^3] != ':')) ||
-            !stamp.TryGetDateTimeOffset(out var reset))
-            throw new JsonException();
-        return reset;
-    }
-
-    private static decimal ReadFraction(JsonElement field)
-    {
-        var text = field.GetRawText().AsSpan();
-        if (text.Length > 28 || !field.TryGetDecimal(out var value) || value is < 0 or > 1)
-            throw new JsonException();
-        // Decimal parsing can silently round a tiny nonzero fraction to exhaustion.
-        var exponent = text.IndexOfAny('e', 'E');
-        if (value == 0 && text[..(exponent < 0 ? text.Length : exponent)].IndexOfAnyInRange('1', '9') >= 0)
-            throw new JsonException();
-        return value;
     }
 }

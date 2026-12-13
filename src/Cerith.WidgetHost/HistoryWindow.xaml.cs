@@ -109,7 +109,7 @@ public sealed partial class HistoryWindow : Window
         var names = catalog.Select(Label).ToArray();
         var games = store.ReadRecentSessions(from, to, 5).ToArray();
         var index = Array.IndexOf(names, selected);
-        if (selected is null) index = Math.Max(0, catalog.ToList().FindIndex(m => m.MetricId.Value == "cpu.total.usage"));
+        if (selected is null) index = ImportedHistory.DefaultSeriesIndex(catalog);
         if (index < 0 || index >= catalog.Count) return new(names, null, null, games, null, false, null);
 
         var metric = catalog[index];
@@ -194,7 +194,7 @@ public sealed partial class HistoryWindow : Window
             }
             if (data.Selected is null || data.Series is not { Points.Count: > 0 } series)
             {
-                Message.Text = data.Selected is null ? "No matching numeric series. Choose a recorded metric or refresh."
+                Message.Text = data.Selected is null ? "Choose a recorded metric to see its readings, or refresh."
                     : "No retained fresh readings in this window. Try another metric or time range.";
                 return;
             }

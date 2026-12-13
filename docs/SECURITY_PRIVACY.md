@@ -43,7 +43,19 @@ arbitrary external editors. Stop both processes before editing manually.
 | `antigravity` | Retired grant. No process discovery, credentials or requests. Existing IDs report unavailable; no replacement is enabled. |
 | `ark-coding-plan`, `ark-agent-plan`, `github-copilot`, `kiro`, `qoder-cn` | Each independently permits its CLI integration, which may contact the provider. |
 | `opencode-activity` | Local activity database reads, independent of OpenCode Go quota access. |
+| `claude-statusline`, `claude-usage-report` | Each reads one local quota snapshot: shared windows or an explicit weekly report, respectively. Neither installs a hook or starts Claude. |
+| `antigravity-cli`, `antigravity-statusline` | Each reads a separate local group snapshot. No CLI invocation, status-line setup or account access. |
+| `muse-import`, `kimi-snapshot` | Each reads only its own reduced, locally supplied quota observation. |
+| `deepseek-balance-import` | Read private API money amounts (USD or CNY) from a local snapshot. No token, account access or network request. |
 | `history` | Open or upgrade the history writer and record **all** enabled sources; never turns on another source. |
+
+[Manual imports](QUOTA_IMPORT_COVERAGE.md) are unverified. Only the explicit
+`--import <grant> --commit` step writes an observation; it does not enable
+the reader. The preview can contain private amounts. Keep it out of shared
+terminals and logs. A reader checks only its file under
+`%LOCALAPPDATA%\Cerith\imports`. Expiry stops display as a current reading;
+it does not delete the file, history or backups. An older build that does
+not recognize a new grant will reject the whole settings list.
 
 Disabling recording does not delete data or prevent manually viewing existing history.
 There is not yet a per-source recording filter. Do not enable `history` if any active

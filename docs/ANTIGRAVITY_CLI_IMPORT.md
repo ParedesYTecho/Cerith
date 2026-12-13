@@ -71,3 +71,7 @@ Synthetic **payload** before wrapping, not an actual measurement:
   `.reset` needs a future timestamp with zone; a disabled bucket or elapsed
   reset, including the Unix epoch, suppresses the entire bucket. Neither usage
   nor a reset means a particular model is available.
+- Both the CLI and [status line](ANTIGRAVITY_STATUSLINE_IMPORT.md) imports
+  preserve true 0 and 1 fractions. A partial fraction must be at least
+  10⁻¹⁵ away from each endpoint. This is a local precision guard so neither
+  percentage rounds to a false full or empty reading, not a Google rule.

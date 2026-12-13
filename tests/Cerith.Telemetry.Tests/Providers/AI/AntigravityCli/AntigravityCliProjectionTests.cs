@@ -97,6 +97,7 @@ public sealed class AntigravityCliProjectionTests
     [DataRow("0.3125", "1.01")]
     [DataRow("0.3125", "1.00000000000000000000000000000000001")]
     [DataRow("0.3125", "1e-500")]
+    [DataRow("0.3125", "12e-29")]
     [DataRow("0.3125", "true")]
     [DataRow("0.3125", "0.5,\"remaining_fraction\":0.9")]
     [DataRow("0.3125", "0.5,\"disabled\":null")]

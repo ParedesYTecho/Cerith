@@ -53,6 +53,11 @@ sooner. Values are always **Stale** and identified as imports, not verified
 live account state. An opaque scope separates series; it does not prove
 account ownership. Never reuse one across account switches.
 
+Both this projection and the [weekly report](CLAUDE_REPORT_IMPORT.md) accept
+percentages with up to 12 fractional decimal places. They normalize trailing
+zeros before subtraction, rejecting excess precision rather than turning a
+nonzero remainder into an empty window or showing more than 100%.
+
 ## Four inputs: percentages, fractions and separate spend
 
 | Preview input | First-party evidence and interpretation |

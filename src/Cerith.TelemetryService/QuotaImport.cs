@@ -12,7 +12,10 @@ using System.Threading;
 using System.Threading.Tasks;
 using Cerith.Core;
 using Cerith.TelemetryService.Providers.AI.AntigravityCli;
+using Cerith.TelemetryService.Providers.AI.AntigravityStatusLine;
 using Cerith.TelemetryService.Providers.AI.ClaudeStatusline;
+using Cerith.TelemetryService.Providers.AI.ClaudeUsageReport;
+using Cerith.TelemetryService.Providers.AI.DeepSeek;
 using Cerith.TelemetryService.Providers.AI.Kimi;
 using Cerith.TelemetryService.Providers.AI.Muse;
 
@@ -26,7 +29,10 @@ internal sealed record QuotaImport(string Grant, string Source, IReadOnlyList<Me
         new("antigravity-cli", AntigravityCliProjection.Source, AntigravityCliProjection.Descriptors, AntigravityCliProjection.Project),
         new("claude-statusline", ClaudeStatuslineProjection.Source, ClaudeStatuslineProjection.Descriptors, ClaudeStatuslineProjection.Project),
         new("muse-import", MuseUsageProjection.Source, MuseUsageProjection.Descriptors, MuseUsageProjection.Project),
-        new("kimi-snapshot", KimiUsageProjection.Source, KimiUsageProjection.Descriptors, KimiUsageProjection.Project)
+        new("kimi-snapshot", KimiUsageProjection.Source, KimiUsageProjection.Descriptors, KimiUsageProjection.Project),
+        new("antigravity-statusline", AntigravityStatusLineProjection.Source, AntigravityStatusLineProjection.Descriptors, AntigravityStatusLineProjection.Project),
+        new("claude-usage-report", ClaudeUsageReportProjection.Source, ClaudeUsageReportProjection.Descriptors, ClaudeUsageReportProjection.Project),
+        new("deepseek-balance-import", DeepSeekBalanceProjection.Source, DeepSeekBalanceProjection.Descriptors, DeepSeekBalanceProjection.Project)
     ];
 
     private static readonly JsonDocumentOptions Options = new() { AllowDuplicateProperties = false, MaxDepth = 16 };

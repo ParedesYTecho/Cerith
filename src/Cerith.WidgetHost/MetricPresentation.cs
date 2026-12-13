@@ -45,9 +45,10 @@ internal static class MetricPresentation
         if (descriptor is not null && snapshot.Value is { } metricValue && metricValue.Kind != descriptor.ValueKind)
             throw new InvalidDataException("Snapshot value kind does not match metric descriptor.");
 
+        var imported = ManualQuota.Matches(snapshot.MetricId, snapshot.Source);
         var valueText = snapshot.State switch
         {
-            MetricState.Fresh or MetricState.Stale => FormatValue(snapshot.Value!.Value, spec, descriptor?.Unit),
+            MetricState.Fresh or MetricState.Stale => FormatValue(snapshot.Value!.Value, spec, descriptor?.Unit, imported),
             MetricState.Unlimited => "Unlimited",
             _ => "—"
         };
@@ -60,7 +61,7 @@ internal static class MetricPresentation
                 _ => $"Error · {snapshot.ErrorCode}"
             }
             : snapshot.State.ToString();
-        if (ManualQuota.Matches(snapshot.MetricId, snapshot.Source))
+        if (imported)
         {
             stateText = snapshot.State == MetricState.Stale
                 ? $"Import · Stale · {snapshot.ObservedAt.UtcDateTime:HH:mm:ss} UTC"
@@ -76,7 +77,7 @@ internal static class MetricPresentation
         if (snapshot.WindowDuration is { Ticks: > 0 } window && snapshot.Value?.Kind != MetricValueKind.TimeSpan)
             stateText += $" · {FormatWindow(window)} window";
 
-        var confidence = snapshot.State == MetricState.Stale && ManualQuota.Matches(snapshot.MetricId, snapshot.Source)
+        var confidence = snapshot.State == MetricState.Stale && imported
             ? "Unverified" : snapshot.Confidence.ToString();
         return new MetricPresentationResult(valueText, stateText, confidence, snapshot.State);
     }
@@ -92,11 +93,14 @@ internal static class MetricPresentation
     private static string Seconds(TimeSpan value) =>
         (value.Ticks / (decimal)TimeSpan.TicksPerSecond).ToString("0.#######", CultureInfo.InvariantCulture);
 
-    private static string FormatValue(MetricValue value, MetricPresentationSpec spec, string? unit)
+    private static string FormatValue(MetricValue value, MetricPresentationSpec spec, string? unit, bool imported)
     {
         var text = value.Kind switch
         {
             MetricValueKind.Double => value.AsDouble().ToString(spec.NumberFormat, CultureInfo.InvariantCulture),
+            // Imported counts and monetary observations are exact, not rounded gauge readings.
+            MetricValueKind.Int64 when imported => value.AsInt64().ToString(CultureInfo.InvariantCulture),
+            MetricValueKind.Decimal when imported && unit is "USD" or "CNY" => value.AsDecimal().ToString(CultureInfo.InvariantCulture),
             MetricValueKind.Int64 => value.AsInt64().ToString(spec.NumberFormat, CultureInfo.InvariantCulture),
             MetricValueKind.Decimal => value.AsDecimal().ToString(spec.NumberFormat, CultureInfo.InvariantCulture),
             MetricValueKind.Boolean => value.AsBoolean() ? "True" : "False",
@@ -107,6 +111,16 @@ internal static class MetricPresentation
             MetricValueKind.TimeSpan => value.AsTimeSpan().ToString("c", CultureInfo.InvariantCulture),
             _ => throw new InvalidDataException("Metric value kind cannot be presented.")
         };
+        // Never show an empty or full allowance solely because of the chosen display precision.
+        if (imported && unit == "%" &&
+            int.TryParse(text, NumberStyles.AllowDecimalPoint, CultureInfo.InvariantCulture, out var rounded) &&
+            rounded is 0 or 100)
+        {
+            if (value.Kind == MetricValueKind.Double && value.AsDouble() != rounded)
+                text = value.AsDouble().ToString("R", CultureInfo.InvariantCulture);
+            if (value.Kind == MetricValueKind.Decimal && value.AsDecimal() != rounded)
+                text = value.AsDecimal().ToString(CultureInfo.InvariantCulture);
+        }
         return unit is null ? text : $"{text} {unit}";
     }
 }
