@@ -258,7 +258,8 @@ internal static class KiroAcpUsageClient
 
         try
         {
-            using var document = JsonDocument.Parse(payload, new JsonDocumentOptions { MaxDepth = 32 });
+            using var document = JsonDocument.Parse(payload,
+                new JsonDocumentOptions { MaxDepth = 32, AllowDuplicateProperties = false });
             var root = document.RootElement;
             if (root.ValueKind != JsonValueKind.Object || !root.TryGetProperty("account", out var account))
                 return KiroIdentityObservation.Unavailable();
@@ -274,6 +275,7 @@ internal static class KiroAcpUsageClient
             return KiroIdentityObservation.Ready(hmac.GetHashAndReset());
         }
         catch (JsonException) { return KiroIdentityObservation.Unavailable(); }
+        catch (InvalidOperationException) { return KiroIdentityObservation.Unavailable(); }
     }
 
     private static string? ReadAccountIdentifier(JsonElement account, string camelName, string snakeName,
@@ -391,7 +393,8 @@ internal static class KiroAcpUsageClient
         {
             var line = await reader.ReadLineAsync(cancellationToken).ConfigureAwait(false);
             if (line is null) throw new IOException("ACP process closed its output.");
-            using var document = JsonDocument.Parse(line, new JsonDocumentOptions { MaxDepth = 32 });
+            using var document = JsonDocument.Parse(line,
+                new JsonDocumentOptions { MaxDepth = 32, AllowDuplicateProperties = false });
             var root = document.RootElement;
             if (root.ValueKind != JsonValueKind.Object ||
                 !root.TryGetProperty("jsonrpc", out var version) || version.ValueKind != JsonValueKind.String ||

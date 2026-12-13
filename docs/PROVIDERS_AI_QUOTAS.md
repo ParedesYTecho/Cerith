@@ -377,7 +377,7 @@ Missing fields stay Unavailable and malformed fields fail independently. Duplica
 
 ## CER-M3-004 — Kiro credits
 
-The accepted provider uses the official Kiro CLI's ACP usage operation and separately brackets acquisition with owner observations. It performs no auth writes and does not claim that synthetic recovery tests establish automatic token renewal. Renewal remains empirically unverified/deferred.
+The provider brackets the [CLI V3 ACP](https://kiro.dev/docs/cli/v3/acp-migration/) `_kiro/account/getUsage` operation with [whoami](https://kiro.dev/docs/cli/reference/cli-commands/) observations. It sends the query only when the server advertises it in `agentCapabilities._meta.kiro.extensionMethods`. The client rejects duplicate JSON properties in identity, protocol and credit data. Invalid string decoding cannot yield a principal or a fresh reading. The public ACP guide establishes the method, not every field below. Synthetic tests validate this mapping, not live parity, renewal or the CLI's own side effects.
 
 [Kiro CLI v3](https://kiro.dev/docs/cli/v3/acp-migration/) negotiates optional extension methods. Cerith requires an advertised `_kiro/account/getUsage`; the migration guide documents negotiation, not a stable response schema. No method means unsupported, not zero credits. [Kiro's plan rules](https://kiro.dev/pricing/) distinguish expiring trial credits from subscriptions and pooled seats from individual overages. A pool is not a per-user allocation. Do not multiply by seat count, infer a trial from a bonus, infer charge permission from exhaustion or use a plan reset for bonus expiry. For comparison use the matching subscription or pool dashboard, not a model turn.
 

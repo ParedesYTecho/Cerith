@@ -47,6 +47,52 @@ public sealed class KiroQuotaProviderTests
     }
 
     [TestMethod]
+    [DataRow("""{"userInfo":{"userId":"first","userId":"last"}}""")]
+    [DataRow("""{"userInfo":{"userId":"test"},"addOnMetadata":{"addOnTotalLimit":1,"addOnTotalLimit":10,"addOnTotalUsage":1}}""")]
+    [DataRow("""{"userInfo":{"userId":"\uD800"}}""")]
+    public void ParserRejectsAmbiguousOrUndecodableUsage(string json)
+    {
+        var parsed = Parse(json);
+
+        Assert.IsNull(parsed.Reading);
+        Assert.AreEqual("schema_invalid", parsed.ErrorCode);
+    }
+
+    [TestMethod]
+    [DataRow("""{"account":null,"account":{"userId":"test"}}""")]
+    [DataRow("""{"account":{"userId":"first","user\u0049d":"last"}}""")]
+    [DataRow("""{"account":{"userId":"\uD800"}}""")]
+    public void IdentityRejectsAmbiguousOrUndecodablePrincipals(string json)
+    {
+        var identity = KiroAcpUsageClient.ParseIdentity(Encoding.UTF8.GetBytes(json), IdentityKey);
+
+        Assert.AreEqual(KiroIdentityStatus.Unavailable, identity.Status);
+        Assert.IsNull(identity.Fingerprint);
+    }
+
+    [TestMethod]
+    public async Task AcpClientRejectsAmbiguousEnvelopeBeforeHandingOffUsage()
+    {
+        const string script = """
+            @echo off
+            set /p "initialize="
+            echo {"jsonrpc":"2.0","id":1,"result":{"agentCapabilities":{"_meta":{"kiro":{"extensionMethods":["_kiro/account/getUsage"]}}}}}
+            set /p "usage="
+            echo {"jsonrpc":"2.0","id":17,"id":2,"result":{"synthetic":true}}
+            """;
+        var (startInfo, scriptPath) = CreateCommandStartInfo(script);
+        try
+        {
+            var acquisition = await KiroAcpUsageClient.ReadAsync(TimeProvider.System, CancellationToken.None,
+                startInfo, TimeSpan.FromSeconds(10));
+            Assert.AreEqual(KiroAcquisitionStatus.Error, acquisition.Status);
+            Assert.AreEqual("protocol_invalid", acquisition.ErrorCode);
+            Assert.IsNull(acquisition.Payload);
+        }
+        finally { File.Delete(scriptPath); }
+    }
+
+    [TestMethod]
     public void ParserRejectsAmbiguousIncludedCreditPools()
     {
         var json = CompleteUsage("synthetic-user-a", "synthetic-account-a")
