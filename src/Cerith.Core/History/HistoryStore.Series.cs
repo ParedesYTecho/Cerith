@@ -40,84 +40,83 @@ public sealed partial class HistoryStore
     public HistorySeries ReadSeries(MetricId id, DateTimeOffset from, DateTimeOffset to, long? seriesId = null)
     {
         ArgumentNullException.ThrowIfNull(id);
+        // Keep watermarks and their underlying rows in the same WAL snapshot across maintenance.
+        _db.Execute("BEGIN");
+        try { return ReadSeriesSnapshot(id, from, to, seriesId); }
+        finally { _db.Execute("ROLLBACK"); }
+    }
+
+    private HistorySeries ReadSeriesSnapshot(MetricId id, DateTimeOffset from, DateTimeOffset to, long? seriesId)
+    {
         var span = to - from;
         var resolution = span <= RawSpanLimit ? HistoryResolution.Raw : span <= MinuteSpanLimit ? HistoryResolution.Minute : HistoryResolution.Hour;
         if (from >= to) return new HistorySeries(resolution, []);
 
-        // Keep watermarks and their underlying rows in the same WAL snapshot across maintenance.
-        _db.Execute("BEGIN");
-        try
+        if (!TryLookup(id, seriesId, out var metric) || !IsNumeric(metric.Kind) ||
+            (metric.Kind == MetricValueKind.Decimal && !DecimalIndexReady))
+            return new HistorySeries(resolution, []);
+
+        var start = from.ToUnixTimeMilliseconds();
+        var end = to.ToUnixTimeMilliseconds();
+        var minuteUntil = Meta("minute_until") ?? start;
+        var hourUntil = Meta("hour_until") ?? start;
+
+        if (resolution != HistoryResolution.Hour && MissingDetail(metric.Id, HourMs, start, Math.Min(end, hourUntil)))
+            resolution = HistoryResolution.Hour;
+        if (resolution == HistoryResolution.Raw && MissingDetail(metric.Id, MinuteMs, start, Math.Min(end, minuteUntil)))
+            resolution = HistoryResolution.Minute;
+
+        if (resolution == HistoryResolution.Raw)
         {
-            if (!TryLookup(id, seriesId, out var metric) || !IsNumeric(metric.Kind) ||
-                (metric.Kind == MetricValueKind.Decimal && !DecimalIndexReady))
-                return new HistorySeries(resolution, []);
-
-            var start = from.ToUnixTimeMilliseconds();
-            var end = to.ToUnixTimeMilliseconds();
-            var minuteUntil = Meta("minute_until") ?? start;
-            var hourUntil = Meta("hour_until") ?? start;
-
-            if (resolution != HistoryResolution.Hour && MissingDetail(metric.Id, HourMs, start, Math.Min(end, hourUntil)))
-                resolution = HistoryResolution.Hour;
-            if (resolution == HistoryResolution.Raw && MissingDetail(metric.Id, MinuteMs, start, Math.Min(end, minuteUntil)))
-                resolution = HistoryResolution.Minute;
-
-            if (resolution == HistoryResolution.Raw)
+            var points = new List<HistorySeriesPoint>();
+            var gap = false;
+            foreach (var point in ReadRaw(id, from, to, int.MaxValue, metric.Id))
             {
-                var points = new List<HistorySeriesPoint>();
-                var gap = false;
-                foreach (var point in ReadRaw(id, from, to, int.MaxValue, metric.Id))
+                if (point.State != MetricState.Fresh || point.Value is not { } value)
                 {
-                    if (point.State != MetricState.Fresh || point.Value is not { } value)
-                    {
-                        gap = true;
-                        continue;
-                    }
-                    var number = Number(value);
-                    points.Add(new(point.At, number, number, number, BreakBefore: gap));
-                    gap = false;
+                    gap = true;
+                    continue;
                 }
-                return new HistorySeries(resolution, points);
+                var number = Number(value);
+                points.Add(new(point.At, number, number, number, BreakBefore: gap));
+                gap = false;
             }
-
-            var width = resolution == HistoryResolution.Minute ? MinuteMs : HourMs;
-            var buckets = new SortedDictionary<long, (long N, double Min, double Max, double Sum)>();
-            Collect(start, end, width);
-            return new HistorySeries(resolution, buckets.Select(b => new HistorySeriesPoint(
-                DateTimeOffset.FromUnixTimeMilliseconds(Math.Max(start, b.Key)), b.Value.Min, b.Value.Max,
-                b.Value.Sum / b.Value.N, b.Value.N)).ToArray());
-
-            // Only entire, completed buckets are safe. Resolve partial edges and the unrolled tail at finer resolution.
-            void Collect(long left, long right, long tier)
-            {
-                if (left >= right) return;
-                if (tier == 1)
-                {
-                    using var raw = _db.Prepare($"SELECT at / {width} * {width}, count(*), min(num), max(num), total(num) " +
-                        $"FROM sample WHERE metric=?1 AND at>=?2 AND at<?3 AND state={(int)MetricState.Fresh} AND num IS NOT NULL GROUP BY 1");
-                    raw.Bind(1, metric.Id);
-                    raw.Bind(2, left);
-                    raw.Bind(3, right);
-                    while (raw.Step()) Add(buckets, raw.Int64(0), raw.Int64(1), raw.Double(2), raw.Double(3), raw.Double(4));
-                    return;
-                }
-
-                var next = tier == HourMs ? MinuteMs : 1;
-                var first = Ceiling(left, tier);
-                var until = Math.Min(right, tier == HourMs ? hourUntil : minuteUntil) / tier * tier;
-                if (first >= until)
-                {
-                    Collect(left, right, next);
-                    return;
-                }
-                Collect(left, first, next);
-                AddRollups(buckets, metric.Id, tier, width, first, until);
-                Collect(until, right, next);
-            }
+            return new HistorySeries(resolution, points);
         }
-        finally
+
+        var width = resolution == HistoryResolution.Minute ? MinuteMs : HourMs;
+        var buckets = new SortedDictionary<long, (long N, double Min, double Max, double Sum)>();
+        Collect(start, end, width);
+        return new HistorySeries(resolution, buckets.Select(b => new HistorySeriesPoint(
+            DateTimeOffset.FromUnixTimeMilliseconds(Math.Max(start, b.Key)), b.Value.Min, b.Value.Max,
+            b.Value.Sum / b.Value.N, b.Value.N)).ToArray());
+
+        // Only entire, completed buckets are safe. Resolve partial edges and the unrolled tail at finer resolution.
+        void Collect(long left, long right, long tier)
         {
-            _db.Execute("ROLLBACK");
+            if (left >= right) return;
+            if (tier == 1)
+            {
+                using var raw = _db.Prepare($"SELECT at / {width} * {width}, count(*), min(num), max(num), total(num) " +
+                    $"FROM sample WHERE metric=?1 AND at>=?2 AND at<?3 AND state={(int)MetricState.Fresh} AND num IS NOT NULL GROUP BY 1");
+                raw.Bind(1, metric.Id);
+                raw.Bind(2, left);
+                raw.Bind(3, right);
+                while (raw.Step()) Add(buckets, raw.Int64(0), raw.Int64(1), raw.Double(2), raw.Double(3), raw.Double(4));
+                return;
+            }
+
+            var next = tier == HourMs ? MinuteMs : 1;
+            var first = Ceiling(left, tier);
+            var until = Math.Min(right, tier == HourMs ? hourUntil : minuteUntil) / tier * tier;
+            if (first >= until)
+            {
+                Collect(left, right, next);
+                return;
+            }
+            Collect(left, first, next);
+            AddRollups(buckets, metric.Id, tier, width, first, until);
+            Collect(until, right, next);
         }
     }
 
