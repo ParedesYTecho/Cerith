@@ -87,7 +87,7 @@ public sealed partial class HistoryWindow : Window
     }
 
     private sealed record ReportData(string[] Names, string? Selected, HistorySeries? Series, HistorySessionHeader[] Games,
-        HistorySessionSeries? Detail, bool RollingP1, string? Unit);
+        HistorySessionSeries? Detail, bool RollingP1, string? Unit, string? Import = null);
 
     private static string GameLabel(HistorySessionHeader game) =>
         $"#{game.Id}  {game.Label}    ·    {game.Start.ToLocalTime():d MMM HH:mm:ss zzz}" +
@@ -120,6 +120,9 @@ public sealed partial class HistoryWindow : Window
             if (match >= 0) games[match] = detail.Session;
             else games = [.. games.Take(4), detail.Session];
         }
+        if (ManualQuota.Matches(metric.MetricId, metric.Source))
+            return new(names, names[index], null, games, detail, false, metric.Unit,
+                ImportedHistory.Describe(store, metric, detail?.From ?? from, detail?.ToExclusive ?? to));
         var series = game is null ? store.ReadSeries(metric.MetricId, from, to, metric.SeriesId) : detail?.Series;
         return new(names, names[index], series, games, detail, metric.MetricId.Value == "game.fps.display.p01",
             metric.IsLegacy ? null : metric.Unit);
@@ -184,6 +187,11 @@ public sealed partial class HistoryWindow : Window
             }
             else Interval.Text = _games.Length == 0 ? "No gaming sessions recorded in this range." :
                 "Choose from up to five recent gaming sessions to narrow the chart.";
+            if (data.Import is not null)
+            {
+                Message.Text = data.Import;
+                return;
+            }
             if (data.Selected is null || data.Series is not { Points.Count: > 0 } series)
             {
                 Message.Text = data.Selected is null ? "No matching numeric series. Choose a recorded metric or refresh."

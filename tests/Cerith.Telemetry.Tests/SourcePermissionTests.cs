@@ -20,7 +20,8 @@ public sealed class SourcePermissionTests
     private static readonly string[] Ai =
     [
         "codex", "cursor", "antigravity", "ark-coding-plan", "ark-agent-plan", "zcode",
-        "github-copilot", "opencode-go", "kiro", "command-code", "qoder-cn", "opencode-activity"
+        "github-copilot", "opencode-go", "kiro", "command-code", "qoder-cn", "opencode-activity",
+        "antigravity-cli", "claude-statusline", "muse-import", "kimi-snapshot"
     ];
 
     private string _local = "";

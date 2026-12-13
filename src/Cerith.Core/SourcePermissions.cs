@@ -28,7 +28,8 @@ public sealed class SourcePermissions
     [
         "hardware", "gaming", "opencode-activity", "history",
         "codex", "cursor", "antigravity", "ark-coding-plan", "ark-agent-plan",
-        "zcode", "github-copilot", "opencode-go", "kiro", "command-code", "qoder-cn"
+        "zcode", "github-copilot", "opencode-go", "kiro", "command-code", "qoder-cn",
+        "antigravity-cli", "claude-statusline", "muse-import", "kimi-snapshot"
     ];
 
     private readonly string _path;

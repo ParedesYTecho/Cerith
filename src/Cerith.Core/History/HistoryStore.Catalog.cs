@@ -36,7 +36,7 @@ public sealed partial class HistoryStore
             unit = descriptor!.Unit ?? "";
             if (unit == "?" || !PublicUnit(unit)) unit = Opaque(unit);
         }
-        return new(name, PublicSource(source) ? source : Opaque(source), unit,
+        return new(name, PublicSource(source) ? source : ManualQuota.StorageKey(name, source) ?? Opaque(source), unit,
             scope, snapshot.WindowDuration?.Ticks ?? 0);
     }
 
@@ -159,7 +159,7 @@ public sealed partial class HistoryStore
             ValidateEntry(rows);
             var (source, unit) = (rows.Text(3) ?? "", rows.Text(4) ?? "");
             result.Add(new(rows.Int64(0), new(rows.Text(1)!), (MetricValueKind)rows.Int64(2),
-                source.Length > 0 && PublicSource(source) ? source : null,
+                source.Length > 0 && PublicSource(source) ? source : ManualQuota.PublicName(rows.Text(1)!, source),
                 unit is not ("" or "?") && PublicUnit(unit) ? unit : null,
                 rows.Int64(5) > 0 ? TimeSpan.FromTicks(rows.Int64(5)) : null, rows.Int64(6) != 0));
         }

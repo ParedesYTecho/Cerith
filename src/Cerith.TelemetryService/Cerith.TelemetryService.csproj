@@ -20,5 +20,6 @@
     <AssemblyAttribute Include="System.Runtime.CompilerServices.InternalsVisibleToAttribute">
       <_Parameter1>Cerith.Telemetry.Tests</_Parameter1>
     </AssemblyAttribute>
+    <InternalsVisibleTo Include="Cerith.Integration.Tests" />
   </ItemGroup>
 </Project>
