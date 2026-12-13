@@ -414,11 +414,19 @@ internal sealed class OpenCodeActivityReader
             !IsModelSlug(modelId.Value!) || !IsModelSlug(providerId.Value!))
             return OpenCodeActivityReadResult.Error("activity_model_invalid");
 
+        // A valid slug can still be a private alias. Keep only exact public labels before
+        // constructing any printable sample or forwarding it to IPC and the history recorder.
+        const string redacted = "[redacted]";
+        var model = modelId.Value is "gpt-6.3-astra" or "gpt-6.2-astra" or "gpt-6.2-sol" or "gpt-6.1-sol"
+            or "claude-sonnet-5-5" or "claude-opus-5-5" or "claude-fable-5-2" or "gemini-3.5-flash"
+            ? modelId.Value : redacted;
+        var provider = providerId.Value is "openai" or "anthropic" or "opencode" ? providerId.Value : redacted;
+
         var completedMilliseconds = SqliteColumnInt64(statement, CompletedValueColumn);
         var occurredAt = DateTimeOffset.FromUnixTimeMilliseconds(completedMilliseconds);
         return OpenCodeActivityReadResult.Ready(new OpenCodeActivitySample(
             input.Value, output.Value, reasoning.Value, cacheRead.Value, cacheWrite.Value,
-            modelId.Value!, providerId.Value!, occurredAt));
+            model, provider, occurredAt));
     }
 
     private static TokenRead ReadTokenCount(IntPtr statement, int typeColumn, int valueColumn)
@@ -443,7 +451,6 @@ internal sealed class OpenCodeActivityReader
         return new(TokenReadStatus.Valid, checked((long)number));
     }
 
-    // Custom names are untrusted metadata. Only compact slugs may leave the reader.
     private static bool IsModelSlug(string value)
     {
         if (!char.IsAsciiLetterOrDigit(value[0])) return false;

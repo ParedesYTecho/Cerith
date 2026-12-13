@@ -88,10 +88,61 @@ public sealed class OpenCodeActivityProviderTests
     }
 
     [TestMethod]
-    public async Task ActivityTupleUsesMetricIdsAcrossNamedPipeWithoutTranscriptContent()
+    [DataRow("gpt-6.3-astra", "openai", "gpt-6.3-astra", "openai")]
+    [DataRow("gpt-6.3-astra-" + PrivateCanary, "openai", "[redacted]", "openai")]
+    [DataRow("claude-sonnet-5-5", "anthropic." + PrivateCanary, "claude-sonnet-5-5", "[redacted]")]
+    [DataRow("GPT-6.3-ASTRA", "OpenAI", "[redacted]", "[redacted]")]
+    [DataRow("openai", "gpt-6.3-astra", "[redacted]", "[redacted]")]
+    public async Task OnlyExactPublicLabelsReachActivityHistory(
+        string model, string providerId, string expectedModel, string expectedProvider)
     {
         using var database = new SyntheticOpenCodeDatabase();
-        database.Insert("assistant", 1, CreateMessage(1_790_000_000_000, PrivateCanary), "1.17.9");
+        database.Insert("assistant", 1, CreateMessage(1_790_000_000_000, PrivateCanary,
+            modelId: model, providerId: providerId));
+        var reader = new OpenCodeActivityReader(database.Path);
+        var reading = reader.Read();
+        Assert.AreEqual(OpenCodeActivityReadStatus.Ready, reading.Status);
+        Assert.IsFalse(reading.ToString().Contains(PrivateCanary, StringComparison.Ordinal));
+
+        using var bus = new MetricBus(1);
+        var provider = new OpenCodeActivityProvider(new MetricRegistry(), bus, reader, TimeProvider.System);
+        var dir = Directory.CreateTempSubdirectory("cerith-alias-");
+        try
+        {
+            var path = Path.Combine(dir.FullName, "history.db");
+            using var recorder = new HistoryRecorder(bus, HistoryStore.OpenWriter(path), HistoryRetention.Default,
+                TimeSpan.FromSeconds(30), 16);
+            await provider.PollOnceAsync();
+            recorder.Flush();
+
+            using var history = HistoryStore.OpenReader(path);
+            var from = DateTimeOffset.UnixEpoch;
+            var to = DateTimeOffset.MaxValue;
+            Assert.AreEqual(expectedModel, history.ReadRaw(new MetricId(MetricIds[5]), from, to).Single().Value!.Value.AsString());
+            Assert.AreEqual(expectedProvider, history.ReadRaw(new MetricId(MetricIds[6]), from, to).Single().Value!.Value.AsString());
+            Assert.AreEqual(new HistoryAiEvent(DateTimeOffset.FromUnixTimeMilliseconds(1_790_000_000_000),
+                "opencode", expectedModel, expectedProvider, 123, 45, 6, 7, 8), history.ReadAiEvents(from, to).Single());
+            var canary = System.Text.Encoding.UTF8.GetBytes(PrivateCanary);
+            foreach (var file in new[] { path, path + "-wal" }.Where(File.Exists))
+            {
+                using var stream = File.Open(file, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
+                var bytes = new byte[stream.Length];
+                stream.ReadExactly(bytes);
+                Assert.AreEqual(-1, bytes.AsSpan().IndexOf(canary));
+            }
+        }
+        finally { dir.Delete(recursive: true); }
+    }
+
+    [TestMethod]
+    [DataRow("claude-sonnet-5-5", "anthropic", "claude-sonnet-5-5", "anthropic")]
+    [DataRow(PrivateCanary, PrivateCanary, "[redacted]", "[redacted]")]
+    public async Task ActivityTupleUsesMetricIdsAcrossNamedPipeWithoutTranscriptContent(
+        string model, string providerId, string expectedModel, string expectedProvider)
+    {
+        using var database = new SyntheticOpenCodeDatabase();
+        database.Insert("assistant", 1, CreateMessage(1_790_000_000_000, PrivateCanary,
+            modelId: model, providerId: providerId), "1.17.9");
 
         var registry = new MetricRegistry();
         using var bus = new MetricBus(1);
@@ -136,8 +187,8 @@ public sealed class OpenCodeActivityProviderTests
             Assert.AreEqual(6L, snapshots[2].Value!.Value.AsInt64());
             Assert.AreEqual(7L, snapshots[3].Value!.Value.AsInt64());
             Assert.AreEqual(8L, snapshots[4].Value!.Value.AsInt64());
-            Assert.AreEqual("test-model", snapshots[5].Value!.Value.AsString());
-            Assert.AreEqual("test-provider", snapshots[6].Value!.Value.AsString());
+            Assert.AreEqual(expectedModel, snapshots[5].Value!.Value.AsString());
+            Assert.AreEqual(expectedProvider, snapshots[6].Value!.Value.AsString());
             Assert.AreEqual(DateTimeOffset.FromUnixTimeMilliseconds(1_790_000_000_000),
                 snapshots[7].Value!.Value.AsDateTimeOffset());
 
