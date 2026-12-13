@@ -817,7 +817,7 @@ public sealed class CodexQuotaProviderTests
         using var codexHarness = new Harness();
         var registry = codexHarness.Registry;
         var bus = codexHarness.Bus;
-        using var hardwareProvider = new HardwareTelemetryProvider(registry, bus);
+        using var hardwareProvider = new HardwareTelemetryProvider(registry, bus, discover: static () => []);
         var openCodeDatabase = Path.Combine(Path.GetTempPath(), $"missing-opencode-coexistence-{Guid.NewGuid():N}.db");
         var openCodeProvider = new OpenCodeActivityProvider(registry, bus,
             new OpenCodeActivityReader(openCodeDatabase), TimeProvider.System);
@@ -908,7 +908,7 @@ public sealed class CodexQuotaProviderTests
         using var codexHarness = new Harness();
         var registry = codexHarness.Registry;
         var bus = codexHarness.Bus;
-        using var hardwareProvider = new HardwareTelemetryProvider(registry, bus);
+        using var hardwareProvider = new HardwareTelemetryProvider(registry, bus, discover: static () => []);
         using var presentMonProvider = PresentMonTelemetryProviderTests.CreateSyntheticProvider(registry, bus);
         using var antigravityProvider = AntigravityQuotaProviderTests.CreateSyntheticProvider(registry, bus);
         using var zcodeHarness = new ZCodeQuotaProviderTests.Harness(registry, bus);
