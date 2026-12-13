@@ -56,12 +56,22 @@ public sealed partial class HistoryStore
 
             var start = Math.Max(from.ToUnixTimeMilliseconds(), current.Start.ToUnixTimeMilliseconds());
             var boundary = current.Boundary.ToUnixTimeMilliseconds();
-            // A recovered session ends at its final observation, but a target change shares its timestamp
-            // with the next session's first frame. That millisecond belongs to the new target.
-            using var next = _db.Prepare("SELECT 1 FROM session WHERE id<>?1 AND start=?2 LIMIT 1");
-            next.Bind(1, current.Id);
-            next.Bind(2, boundary);
-            var end = Math.Min(to.ToUnixTimeMilliseconds(), next.Step() ? boundary : boundary + 1);
+            // A recovered session includes its final raw observation. A switch belongs to the new game;
+            // a retained stop marker is also exclusive. Never round a pruned edge into a complete bucket.
+            using var cutoff = _db.Prepare("""
+                SELECT 1 FROM session WHERE id<>?1 AND start=?2
+                UNION ALL SELECT 1 FROM sample s JOIN metric m ON m.id=s.metric
+                  WHERE m.name=?3 AND s.at=?2 AND s.state<>?4
+                UNION ALL SELECT 1 WHERE NOT EXISTS (SELECT 1 FROM sample WHERE metric=?5 AND at=?2)
+                LIMIT 1
+                """);
+            cutoff.Bind(1, current.Id);
+            cutoff.Bind(2, boundary);
+            cutoff.Bind(3, SessionMetric.Value);
+            cutoff.Bind(4, (long)MetricState.Fresh);
+            cutoff.Bind(5, metric.SeriesId);
+            var includeLast = current.IsOpen || !cutoff.Step();
+            var end = Math.Min(to.ToUnixTimeMilliseconds(), includeLast ? boundary + 1 : boundary);
             if (end <= start) return null;
 
             // Samples have time stamps, not session foreign keys. A wall-clock correction can make two

@@ -74,6 +74,19 @@ public sealed class HistorySessionSelectionTests
     }
 
     [TestMethod]
+    public void AnExplicitStopDoesNotIncludeAnUnrelatedSampleAtTheSameTimestamp()
+    {
+        using var store = HistoryStore.OpenWriter(PathName);
+        store.Append([App("game", 1), Frame(55, 1), Stop(2), Frame(999, 2)]);
+        var game = store.ReadRecentSessions(T0, T0.AddMinutes(1), 5).Single();
+        var report = store.ReadSessionSeries(game, store.ReadCatalog(numericOnly: true).Single(),
+            T0, T0.AddMinutes(1));
+        Assert.IsNotNull(report);
+        Assert.AreEqual(T0.AddSeconds(2), report.ToExclusive);
+        Assert.AreEqual(55d, report.Series.Points.Single().Average);
+    }
+
+    [TestMethod]
     public void OpenAndRecoveredSessionsEndAtTheLastObservationNotNow()
     {
         HistorySessionHeader game;
