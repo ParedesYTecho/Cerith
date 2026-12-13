@@ -4,6 +4,7 @@ using System;
 using System.Collections.Generic;
 using System.Linq;
 using System.Net.NetworkInformation;
+using System.Threading;
 using System.Threading.Tasks;
 using Cerith.Core;
 using Cerith.TelemetryService;
@@ -15,6 +16,15 @@ namespace Cerith.Telemetry.Tests;
 [TestClass]
 public sealed class HardwareTelemetryProviderTests
 {
+    private static (ulong, ulong)? Memory() => (1024, 256);
+    private static CpuTimes Cpu(ulong tick) => new(1, tick, tick * 2, tick * 2);
+
+    internal static HardwareTelemetryProvider CreateSyntheticProvider(MetricRegistry registry, MetricBus bus)
+    {
+        ulong tick = 0;
+        return new(registry, bus, static () => [], () => Cpu(++tick), readMemory: Memory);
+    }
+
     [TestMethod]
     [DataRow("cpu.total.usage")]
     [DataRow("network.0.usage")]
@@ -26,7 +36,7 @@ public sealed class HardwareTelemetryProviderTests
         cpu.Expose("CPU Total", 73);
         nic.Expose("Network Utilization", 42);
         using var provider = new HardwareTelemetryProvider(new MetricRegistry(), bus, () => [cpu, nic],
-            () => new CpuTimes(1, 250, 500, 800), () => []);
+            () => new CpuTimes(1, 250, 500, 800), () => [], readMemory: Memory);
         var points = new Dictionary<string, MetricSnapshot>();
         using var tap = bus.Tap(s => points.Add(s.MetricId.Value, s));
 
@@ -46,7 +56,7 @@ public sealed class HardwareTelemetryProviderTests
         a.Expose("CPU Total", 20);
         b.Expose("CPU Total", 80);
         var times = new CpuTimes(1, 250, 500, 800);
-        using var provider = new HardwareTelemetryProvider(registry, bus, () => [b, a], () => times);
+        using var provider = new HardwareTelemetryProvider(registry, bus, () => [b, a], () => times, readMemory: Memory);
         var points = new Dictionary<string, MetricSnapshot>();
         using var tap = bus.Tap(s => points.Add(s.MetricId.Value, s));
         await provider.PublishNextAsync();
@@ -68,7 +78,8 @@ public sealed class HardwareTelemetryProviderTests
     {
         using var bus = new MetricBus(1);
         var gpu = new Device("gpu", HardwareType.GpuIntel);
-        using var provider = new HardwareTelemetryProvider(new MetricRegistry(), bus, () => [gpu], () => new CpuTimes(2, 0, 0, 0));
+        using var provider = new HardwareTelemetryProvider(new MetricRegistry(), bus, () => [gpu],
+            () => new CpuTimes(2, 0, 0, 0), readMemory: Memory);
         var readings = new List<MetricSnapshot>();
         using var tap = bus.Tap(s => { if (s.MetricId.Value == "gpu.0.usage") readings.Add(s); });
         await provider.PublishNextAsync();
@@ -97,7 +108,7 @@ public sealed class HardwareTelemetryProviderTests
             new(1, 400, 450, 200), new(1, 500, 550, 200), new(2, 0, 0, 0),
             new(1, 520, 600, 210), new(1, 520, 650, 260)
         ]);
-        using var provider = new HardwareTelemetryProvider(new MetricRegistry(), bus, () => [cpu], samples.Dequeue);
+        using var provider = new HardwareTelemetryProvider(new MetricRegistry(), bus, () => [cpu], samples.Dequeue, readMemory: Memory);
         var results = new List<MetricSnapshot>();
         using var tap = bus.Tap(s => { if (s.MetricId.Value == "cpu.total.usage") results.Add(s); });
         for (var remaining = samples.Count; remaining > 0; remaining--)
@@ -129,6 +140,100 @@ public sealed class HardwareTelemetryProviderTests
     }
 
     [TestMethod]
+    public async Task FailedRediscoveryDoesNotInterruptIndependentCounters()
+    {
+        using var bus = new MetricBus(1);
+        var gpu = new Device("gpu", HardwareType.GpuIntel);
+        var disk = new Device("disk", HardwareType.Storage);
+        var nic = new Device("test", HardwareType.Network);
+        gpu.Expose("GPU Core", 25);
+        disk.Expose("Used Space", 63);
+        var clock = new Clock();
+        var adapter = new Adapter();
+        int reads = 0;
+        ulong tick = 0;
+        bool fail = false;
+        using var provider = new HardwareTelemetryProvider(new MetricRegistry(), bus,
+            () => fail ? throw new InvalidOperationException("private-canary") : [gpu, disk, nic],
+            () => Cpu(++tick),
+            () => { reads++; return [adapter]; }, clock, Memory);
+        var points = new Dictionary<string, MetricSnapshot>();
+        using var tap = bus.Tap(s => points.Add(s.MetricId.Value, s));
+        async Task<HardwareDiagnosticSummary> Poll(long bytes)
+        {
+            points.Clear();
+            clock.Ticks += 1000;
+            clock.Utc = clock.Utc.AddSeconds(1);
+            adapter.Stats = new Statistics(bytes, bytes);
+            return await provider.PublishNextAsync();
+        }
+
+        const string down = "network.0.download.bytes_per_second";
+        const string up = "network.0.upload.bytes_per_second";
+        await Poll(100);
+        await Poll(200);
+        Assert.AreEqual(100d, points[down].Value!.Value.AsDouble());
+        Assert.AreEqual(25d, points["gpu.0.usage"].Value!.Value.AsDouble());
+        Assert.AreEqual(63d, points["storage.0.usage"].Value!.Value.AsDouble());
+
+        fail = true;
+        var summary = await Poll(50000);
+        Assert.AreEqual("fresh=5 stale=0 unavailable=0 error=12 codes=hardware_rediscovery_failed:12", summary.ToString());
+        Assert.AreEqual(2, reads);
+        Assert.AreEqual(75d, points["cpu.total.usage"].Value!.Value.AsDouble());
+        Assert.AreEqual(768L, points["ram.used.bytes"].Value!.Value.AsInt64());
+        foreach (var point in points.Values.Where(p => p.MetricId.Value.Split('.')[0] is "gpu" or "storage" or "network"))
+        {
+            Assert.AreEqual(MetricState.Error, point.State);
+            Assert.AreEqual("hardware_rediscovery_failed", point.ErrorCode);
+            Assert.IsNull(point.Value);
+            Assert.AreEqual(MetricConfidence.Unknown, point.Confidence);
+            Assert.AreEqual(clock.Utc, point.ObservedAt);
+        }
+
+        fail = false;
+        await Poll(100000);
+        Assert.AreEqual(MetricState.Fresh, points["gpu.0.usage"].State);
+        Assert.AreEqual(MetricState.Fresh, points["storage.0.usage"].State);
+        foreach (var id in new[] { down, up, "network.0.usage" })
+        {
+            Assert.AreEqual(MetricState.Unavailable, points[id].State);
+            Assert.IsNull(points[id].Value);
+        }
+        await Poll(100100);
+        Assert.AreEqual(100d, points[down].Value!.Value.AsDouble());
+        Assert.AreEqual(100d, points[up].Value!.Value.AsDouble());
+        Assert.AreEqual(20d, points["network.0.usage"].Value!.Value.AsDouble());
+    }
+
+    [TestMethod]
+    [DataRow(true)]
+    [DataRow(false)]
+    public async Task CancellationIsNotReportedAsRediscoveryFailure(bool beforePoll)
+    {
+        using var stop = new CancellationTokenSource();
+        using var bus = new MetricBus(1);
+        var samples = new List<MetricSnapshot>();
+        using var tap = bus.Tap(samples.Add);
+        var started = false;
+        IList<IHardware> Discover()
+        {
+            if (!started) return [];
+            stop.Cancel();
+            throw new InvalidOperationException("cancelled during discovery");
+        }
+        using var provider = new HardwareTelemetryProvider(new MetricRegistry(), bus, Discover,
+            () => new CpuTimes(1, 0, 0, 0), readMemory: Memory);
+        started = true;
+        if (beforePoll) stop.Cancel();
+        var error = await Assert.ThrowsExactlyAsync<OperationCanceledException>(
+            () => provider.PublishNextAsync(stop.Token).AsTask());
+        Assert.AreEqual(stop.Token, error.CancellationToken);
+        Assert.AreEqual(beforePoll ? 0 : 1, samples.Count);
+        Assert.IsTrue(samples.All(p => p.MetricId.Value == "cpu.total.usage"));
+    }
+
+    [TestMethod]
     public async Task NetworkRatesRequireAdjacentSuccessfulSamplesAndAStableLink()
     {
         using var bus = new MetricBus(1);
@@ -139,7 +244,7 @@ public sealed class HardwareTelemetryProviderTests
         var enumerationFails = false;
         var present = true;
         using var provider = new HardwareTelemetryProvider(new MetricRegistry(), bus, () => present ? [nic] : [],
-            () => new CpuTimes(2, 0, 0, 0), () => enumerationFails ? throw new NetworkInformationException() : [adapter], clock);
+            () => new CpuTimes(2, 0, 0, 0), () => enumerationFails ? throw new NetworkInformationException() : [adapter], clock, Memory);
         var events = new Dictionary<string, MetricSnapshot>();
         using var tap = bus.Tap(s =>
         {
