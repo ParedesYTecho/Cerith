@@ -63,6 +63,7 @@ public sealed partial class HistoryWindow : Window
             if (Root.XamlRoot is { } root) root.Changed -= OnRootChanged;
         };
         Metric.SelectionChanged += OnSelection;
+        ActivityModel.SelectionChanged += OnSelection;
         Span.SelectionChanged += OnSelection;
         Session.SelectionChanged += OnSelection;
         PointIndex.ValueChanged += (_, _) => ShowPoint();
@@ -94,6 +95,15 @@ public sealed partial class HistoryWindow : Window
     }
 
     private void OnRefresh(object sender, RoutedEventArgs args) => Reload();
+
+    private void OnActivity(object sender, RoutedEventArgs args)
+    {
+        var active = Activity.IsChecked == true;
+        ActivityModel.Visibility = ActivityTitle.Visibility = active ? Visibility.Visible : Visibility.Collapsed;
+        Metric.Visibility = Session.Visibility = active ? Visibility.Collapsed : Visibility.Visible;
+        Reload();
+    }
+
     private void OnSelection(object sender, SelectionChangedEventArgs args)
     {
         if (_updating) return;
@@ -151,6 +161,8 @@ public sealed partial class HistoryWindow : Window
     private async void Reload()
     {
         if (_closed || Span.SelectedIndex < 0) return;
+        ActivityRows.Visibility = Visibility.Collapsed;
+        ActivityRows.Children.Clear();
         if (_reading)
         {
             _pending = true;
@@ -171,6 +183,13 @@ public sealed partial class HistoryWindow : Window
         _from = to - _duration;
         try
         {
+            if (Activity.IsChecked == true)
+            {
+                var model = ActivityModel.SelectedItem as string;
+                var activity = await Task.Run(() => ActivityHistory.Read(HistoryStore.DefaultPath, _from, to, model));
+                if (!_closed && !_pending) ShowActivity(activity, to);
+                return;
+            }
             var data = await Task.Run(() => Read(selected, game, _from, to));
             if (_closed || _pending) return;
             _updating = true;
@@ -264,6 +283,36 @@ public sealed partial class HistoryWindow : Window
                 Reload();
             }
         }
+    }
+
+    private void ShowActivity(ActivityHistory activity, DateTimeOffset to)
+    {
+        _updating = true;
+        try
+        {
+            if (ActivityModel.ItemsSource is not string[] models || !models.SequenceEqual(activity.Models))
+                ActivityModel.ItemsSource = activity.Models;
+            ActivityModel.SelectedItem = activity.Selected;
+        }
+        finally { _updating = false; }
+
+        Interval.Text = $"Completed from {_from.ToLocalTime():d MMM HH:mm:ss.fff zzz} to {to.ToLocalTime():d MMM HH:mm:ss.fff zzz} (exclusive). " +
+            "Partial activity: polls can miss messages and matching timestamps can merge. Token categories may overlap. Not a quota.";
+        Message.Text = activity.Summary;
+        foreach (var row in activity.Rows)
+        {
+            var panel = new StackPanel { Spacing = 2 };
+            panel.Children.Add(new TextBlock
+            {
+                Text = row.Heading, Style = (Style)Application.Current.Resources["CerithLabelTextStyle"], FontSize = 15
+            });
+            panel.Children.Add(new TextBlock
+            {
+                Text = row.Tokens, Style = (Style)Application.Current.Resources["CerithCaptionTextStyle"], FontSize = 13
+            });
+            ActivityRows.Children.Add(panel);
+        }
+        ActivityRows.Visibility = Visibility.Visible;
     }
 
     private double X(HistorySeriesPoint point) => 2 + (Plot.ActualWidth - 4) * ((point.At - _from) / _duration);

@@ -49,7 +49,7 @@ internal sealed class OpenCodeActivityReader
     internal const int BusyTimeoutMilliseconds = 100;
     internal const int SqlProgressInterval = 1000;
     internal static readonly TimeSpan SqlExecutionLimit = TimeSpan.FromMilliseconds(250);
-    internal const long MaxExactJsonInteger = 9_007_199_254_740_991;
+    internal const long MaxExactJsonInteger = OpenCodeActivityFields.MaxExactJsonInteger;
     private const string SupportedOpenCodeVersion = "1.17.9";
 
     private const int SqliteOpenReadOnly = 0x00000001;
@@ -416,11 +416,8 @@ internal sealed class OpenCodeActivityReader
 
         // A valid slug can still be a private alias. Keep only exact public labels before
         // constructing any printable sample or forwarding it to IPC and the history recorder.
-        const string redacted = "[redacted]";
-        var model = modelId.Value is "gpt-6.3-astra" or "gpt-6.2-astra" or "gpt-6.2-sol" or "gpt-6.1-sol"
-            or "claude-sonnet-5-5" or "claude-opus-5-5" or "claude-fable-5-2" or "gemini-3.5-flash"
-            ? modelId.Value : redacted;
-        var provider = providerId.Value is "openai" or "anthropic" or "opencode" ? providerId.Value : redacted;
+        var model = OpenCodeActivityFields.PublicModel(modelId.Value);
+        var provider = OpenCodeActivityFields.PublicProvider(providerId.Value);
 
         var completedMilliseconds = SqliteColumnInt64(statement, CompletedValueColumn);
         var occurredAt = DateTimeOffset.FromUnixTimeMilliseconds(completedMilliseconds);
