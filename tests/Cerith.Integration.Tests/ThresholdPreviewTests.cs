@@ -1,0 +1,122 @@
+#nullable enable
+
+using System;
+using Cerith.Core;
+using Cerith.WidgetHost;
+using Microsoft.VisualStudio.TestTools.UnitTesting;
+
+namespace Cerith.Integration.Tests;
+
+[TestClass]
+public sealed class ThresholdPreviewTests
+{
+    private static readonly MetricDescriptor Percent =
+        new(new MetricId("example.load"), "Load", "percentage", MetricValueKind.Double, unit: "%");
+    private readonly ThresholdPreview _preview = new(Percent.Id, 80);
+    private static DateTimeOffset At(double s) => DateTimeOffset.UnixEpoch.AddSeconds(s);
+    private string Read(double seconds, double value = 80, double? elapsed = null, double? now = null, string source = "a") =>
+        _preview.Observe(Percent, new(Percent.Id, MetricValue.From(value), At(seconds), MetricState.Fresh,
+            MetricConfidence.Measured, source), At(now ?? seconds), TimeSpan.FromSeconds(elapsed ?? seconds));
+
+    [TestMethod]
+    public void HoldHysteresisAndCooldownUseBoundariesNotFrameCounts()
+    {
+        Read(0);
+        Read(1);
+        Read(3);
+        Assert.AreEqual("Holding. 4 of 5 s.", Read(4.99));
+        Assert.AreEqual("Matched. Hold completed.", Read(5));
+        Assert.AreEqual("Matched. Still above the clear level.", Read(6, 75.01));
+        Assert.AreEqual("Cooling down. 28 s left.", Read(7, 75));
+        Assert.AreEqual("Cooling down. 27 s left.", Read(8));
+        Assert.IsTrue(_preview.Expire(At(11), TimeSpan.FromSeconds(11)));
+        Assert.AreEqual("Cooling down. 1 s left.", Read(34.9));
+        Assert.AreEqual("Holding. 0 of 5 s.", Read(35));
+        Read(37);
+        Read(39);
+        Assert.AreEqual("Matched. Hold completed.", Read(40));
+    }
+
+    [TestMethod]
+    public void HoldNeedsBothSourceAndDeliveryTime()
+    {
+        for (int i = 0; i <= 5; i++)
+            Assert.StartsWith("Holding.", Read(i, elapsed: i * .8));
+        Assert.StartsWith("Matched.", Read(6, elapsed: 5));
+        var preview = new ThresholdPreview(Percent.Id, 80);
+        for (int i = 0; i <= 5; i++)
+            Assert.StartsWith("Holding.", preview.Observe(Percent,
+                new(Percent.Id, MetricValue.From(80d), At(i * .8), MetricState.Fresh, MetricConfidence.Measured),
+                At(i), TimeSpan.FromSeconds(i)));
+    }
+
+    [TestMethod]
+    [DataRow(MetricState.Stale)]
+    [DataRow(MetricState.Stopped)]
+    [DataRow(MetricState.Unavailable)]
+    [DataRow(MetricState.Unlimited)]
+    [DataRow(MetricState.Error)]
+    public void NonFreshStatesExplainTheBreakAndNeverMatch(MetricState state)
+    {
+        Read(0); Read(2); Read(4);
+        var sample = new MetricSnapshot(Percent.Id, state == MetricState.Stale ? MetricValue.From(100d) : null,
+            At(4), state, MetricConfidence.Unknown);
+        Assert.StartsWith(state.ToString(), _preview.Observe(Percent, sample, At(5), TimeSpan.FromSeconds(5)));
+        Assert.AreEqual("Holding. 0 of 5 s.", Read(6));
+    }
+
+    [TestMethod]
+    public void ZeroIsMeasuredButInvalidOrEstimatedValuesAreNotEvidence()
+    {
+        Assert.StartsWith("Ready.", Read(0, 0));
+        Assert.StartsWith("Invalid", Read(1, double.NaN));
+        Assert.StartsWith("Invalid", Read(2, 100.1));
+        Assert.StartsWith("Estimated", _preview.Observe(Percent,
+            new(Percent.Id, MetricValue.From(99d), At(3), MetricState.Fresh, MetricConfidence.Estimated),
+            At(3), TimeSpan.FromSeconds(3)));
+        Assert.StartsWith("Reading outside", Read(4, now: 3.99));
+        Assert.StartsWith("Reading outside", Read(5, now: 7.01));
+        Assert.StartsWith("Waiting", _preview.Observe(Percent, null, At(8), TimeSpan.FromSeconds(8)));
+    }
+
+    [TestMethod]
+    public void GapsDisconnectsSourceSwitchesAndClockStepsBreakContinuity()
+    {
+        Read(0); Read(2); Read(4);
+        Assert.AreEqual("Holding. 0 of 5 s.", Read(5, source: "other"));
+        Assert.AreEqual("Holding. 0 of 5 s.", Read(6));
+        Read(7);
+        Assert.StartsWith("Repeated", Read(7));
+        Assert.AreEqual("Holding. 0 of 5 s.", Read(8));
+        Assert.StartsWith("Repeated", Read(7, elapsed: 9));
+        Read(10);
+        Assert.AreEqual("Holding. 0 of 5 s.", Read(13, elapsed: 11));
+        Assert.AreEqual("Holding. 0 of 5 s.", Read(14, elapsed: 14));
+        Read(16);
+        Assert.IsFalse(_preview.Expire(At(18), TimeSpan.FromSeconds(18)));
+        Assert.IsTrue(_preview.Expire(At(18.001), TimeSpan.FromSeconds(18.001)));
+        Assert.AreEqual("Holding. 0 of 5 s.", Read(3600));
+        Read(3601);
+        _preview.Observe(null, null, At(3602), TimeSpan.FromSeconds(3602));
+        Assert.AreEqual("Holding. 0 of 5 s.", Read(3603));
+        Assert.StartsWith("Ready", Read(3604, 79.99));
+        Assert.AreEqual("Holding. 0 of 5 s.", Read(3605));
+    }
+
+    [TestMethod]
+    public void ChecksCompatibilityAndStartsEachNewPreviewEmpty()
+    {
+        Assert.Throws<ArgumentOutOfRangeException>(() => new ThresholdPreview(Percent.Id, 4));
+        Assert.Throws<ArgumentOutOfRangeException>(() => new ThresholdPreview(Percent.Id, 101));
+        var other = new MetricDescriptor(new MetricId("example.other"), "Load", "percentage", MetricValueKind.Double, unit: "%");
+        Assert.IsFalse(ThresholdPreview.Supports(null));
+        Assert.IsFalse(ThresholdPreview.Supports(new(Percent.Id, "Load", "percentage", MetricValueKind.Double, unit: "V")));
+        Assert.IsFalse(ThresholdPreview.Supports(new(Percent.Id, "Rate", "rate", MetricValueKind.Double, unit: "%")));
+        Read(0); Read(2); Read(4);
+        var sample = new MetricSnapshot(Percent.Id, MetricValue.From(80d), At(5), MetricState.Fresh, MetricConfidence.Measured);
+        Assert.StartsWith("Incompatible", _preview.Observe(other, sample, At(5), TimeSpan.FromSeconds(5)));
+        Assert.AreEqual("Holding. 0 of 5 s.", Read(6));
+        var reopened = new ThresholdPreview(Percent.Id, 80);
+        Assert.AreEqual("Holding. 0 of 5 s.", reopened.Observe(Percent, sample, At(5), TimeSpan.Zero));
+    }
+}

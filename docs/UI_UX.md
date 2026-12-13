@@ -376,3 +376,23 @@ A second launch of the app shows the running window instead of opening another.
 - Minimum window size belongs to the window presenter, not to client grids; duplicating it clips the last component.
 - The app manifest declares PerMonitorV2; scale changes update only the presenter minimums.
 - Verified at 96 and 144 DPI on one monitor. Mixed-monitor moves and one sparkline range-text case at 144 DPI are not verified.
+
+### Live threshold preview
+
+Open **Composition details** and select **Preview threshold** on a Text row with a
+`percentage` descriptor, unit `%` and Double values. The slider sets a high threshold
+from 5% to 100%. Moving it or closing the flyout resets the preview. It uses only
+new updates from that row's existing subscription. No setting, alert or command is saved or sent.
+
+A match needs Fresh, Measured readings at or above the threshold for five seconds
+by both observation time and elapsed time. It clears five percentage points below
+the threshold. A new hold cannot start until 30 seconds after the last match.
+A disconnect, source change, non-Fresh state, invalid value, repeated or reversed
+timestamp, or gap over two seconds breaks continuity without cancelling the cooldown.
+The timer only expires old evidence. Slow sources cannot establish a hold. The
+preview compares the source label, not physical identity across reconnects.
+
+Synthetic WinUI views at 96 DPI: [match, dark](assets/threshold-dark-match.png)
+and [stale, light](assets/threshold-light-stale.png). They show the actual pane
+embedded beside its test row, not popup placement. Physical keyboard, focus,
+screen-reader and DPI checks remain open. No profiles, quiet hours or historical rules yet.
