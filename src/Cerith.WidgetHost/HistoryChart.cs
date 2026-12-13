@@ -45,8 +45,8 @@ internal sealed class HistoryChart
         Segments = segments;
     }
 
-    private bool AfterGap(int index) => index > 0 && (Series.Points[index].BreakBefore ||
-        Series.Points[index].At - Series.Points[index - 1].At > _threshold);
+    private bool AfterGap(int index) => Series.Points[index].BreakBefore ||
+        (index > 0 && Series.Points[index].At - Series.Points[index - 1].At > _threshold);
 
     internal static string Format(double value) => value.ToString(
         Math.Abs(value) >= 1_000_000 || Math.Abs(value) is > 0 and < 0.01 ? "G6" : "N2");

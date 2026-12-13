@@ -65,6 +65,18 @@ public sealed class HistoryChartTests
     }
 
     [TestMethod]
+    public void FirstReadingAfterAMissingStateReportsTheGapWithoutAnEmptySegment()
+    {
+        var chart = new HistoryChart(new(HistoryResolution.Raw, [
+            new(DateTimeOffset.UnixEpoch, 4, 4, 4, BreakBefore: true)
+        ]));
+
+        StringAssert.Contains(chart.DescribePoint(0, "ms", TimeZoneInfo.Utc), "after gap");
+        Assert.AreEqual(1, chart.Segments.Count);
+        Assert.AreEqual(0..1, chart.Segments[0]);
+    }
+
+    [TestMethod]
     public void BreaksAtMissingStatesAndLongRawSilence()
     {
         var start = DateTimeOffset.UnixEpoch;
