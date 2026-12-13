@@ -242,6 +242,50 @@ public sealed class QuotaImportTests
     }
 
     [TestMethod]
+    public void CompetingPublicationCannotSlipBetweenValidationAndReplace()
+    {
+        Directory.CreateDirectory(Imports);
+        File.WriteAllText(PathFor(Kimi), "first");
+        using var a = new QuotaImportFile(_local, Kimi);
+        using var b = new QuotaImportFile(_local, Kimi);
+        using var other = new QuotaImportFile(_local, Claude);
+        a.Publish("second"u8.ToArray(), previous =>
+        {
+            Assert.AreEqual("first", Encoding.UTF8.GetString(previous));
+            Assert.ThrowsExactly<IOException>(() => b.Publish("third"u8.ToArray(), _ => Assert.Fail()));
+            other.Publish("other"u8.ToArray(), _ => Assert.Fail());
+        });
+        Assert.AreEqual("second", File.ReadAllText(PathFor(Kimi)));
+        b.Publish("third"u8.ToArray(), previous => Assert.AreEqual("second", Encoding.UTF8.GetString(previous)));
+        Assert.AreEqual("third", File.ReadAllText(PathFor(Kimi)));
+        Assert.AreEqual("other", File.ReadAllText(PathFor(Claude)));
+        Assert.AreEqual(2, Directory.GetFiles(Imports).Length);
+    }
+
+    [TestMethod]
+    public void ChangedDestinationAndUnrelatedLockArePreserved()
+    {
+        Directory.CreateDirectory(Imports);
+        var path = PathFor(Kimi);
+        File.WriteAllText(path, "old");
+        using var a = new QuotaImportFile(_local, Kimi);
+        Assert.ThrowsExactly<InvalidDataException>(() =>
+            a.Publish("replace"u8.ToArray(), _ => File.WriteAllText(path, "new")));
+        Assert.AreEqual("new", File.ReadAllText(path));
+        Assert.AreEqual(1, Directory.GetFiles(Imports).Length);
+        var copy = Path.Combine(_local, "other.txt");
+        File.WriteAllText(copy, "new");
+        Assert.ThrowsExactly<InvalidDataException>(() =>
+            a.Publish("replace"u8.ToArray(), _ => File.Move(copy, path, overwrite: true)));
+        Assert.AreEqual("new", File.ReadAllText(path));
+        File.WriteAllText(path + ".lock", "canary");
+        Assert.ThrowsExactly<IOException>(() => a.Publish("replace"u8.ToArray(), _ => Assert.Fail()));
+        Assert.AreEqual("canary", File.ReadAllText(path + ".lock"));
+        Assert.AreEqual("new", File.ReadAllText(path));
+        Assert.AreEqual(2, Directory.GetFiles(Imports).Length);
+    }
+
+    [TestMethod]
     public void HardLinkedFileCannotBeReadOrReplaced()
     {
         Directory.CreateDirectory(Imports);

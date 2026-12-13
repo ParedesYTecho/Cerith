@@ -1,9 +1,11 @@
 #nullable enable
 
 using System;
+using System.Buffers.Binary;
 using System.Collections.Generic;
 using System.IO;
 using System.Runtime.InteropServices;
+using System.Text;
 using Cerith.Core;
 using Microsoft.Win32.SafeHandles;
 
@@ -50,9 +52,11 @@ internal sealed class QuotaImportFile : IDisposable
         }
     }
 
-    internal byte[] Read()
+    internal byte[] Read() => Read(out _);
+
+    private byte[] Read(out FileInformation info)
     {
-        using var handle = Open(_file, directory: false);
+        using var handle = Open(_file, directory: false, out info);
         using var stream = new FileStream(handle, FileAccess.Read);
         if (stream.Length is <= 0 or > MaximumSize) throw new InvalidDataException();
         var bytes = new byte[stream.Length];
@@ -60,29 +64,59 @@ internal sealed class QuotaImportFile : IDisposable
         return bytes;
     }
 
-    // Only the explicit manual command calls this. Never replace an unrelated file.
+    // CreateNew + delete-on-close excludes all other Cerith writers to this grant, including
+    // in other processes. Refuse an existing sidecar rather than following or deleting it.
     internal void Publish(byte[] bytes, Action<byte[]> validateExisting)
     {
-        var replace = true;
-        try { validateExisting(Read()); }
-        catch (FileNotFoundException) { replace = false; }
+        using var guard = CreateExclusive(_file + ".lock", deleteOnClose: true);
+        byte[]? previous;
+        FileInformation original = default;
+        try { previous = Read(out original); }
+        catch (FileNotFoundException) { previous = null; }
+        if (previous is not null) validateExisting(previous);
 
-        var temporary = _file + "." + Guid.NewGuid().ToString("N") + ".tmp";
-        var stream = new FileStream(temporary, FileMode.CreateNew, FileAccess.Write, FileShare.None);
+        using var temporary = CreateExclusive(_file + "." + Guid.NewGuid().ToString("N") + ".tmp", deleteOnClose: false);
         try
         {
-            using (stream)
+            RandomAccess.Write(temporary, bytes, 0);
+            RandomAccess.FlushToDisk(temporary);
+            // FILE_RENAME_INFO: flag, pointer-aligned null RootDirectory, UTF-16 byte count and absolute name.
+            var lengthOffset = IntPtr.Size * 2;
+            var nameOffset = lengthOffset + sizeof(int);
+            var rename = new byte[nameOffset + Encoding.Unicode.GetByteCount(_file) + sizeof(char)];
+            var length = Encoding.Unicode.GetBytes(_file, rename.AsSpan(nameOffset));
+            BinaryPrimitives.WriteInt32LittleEndian(rename.AsSpan(lengthOffset), length);
+            if (previous is not null)
             {
-                stream.Write(bytes);
-                stream.Flush(flushToDisk: true);
+                // Refuse intervening edits even outside the cooperative writer protocol.
+                // Windows rename does not offer a conditional swap against a hostile external writer.
+                var latest = Read(out var current);
+                if (original.FileIndex != current.FileIndex || !latest.AsSpan().SequenceEqual(previous))
+                    throw new InvalidDataException();
+                rename[0] = 1;
             }
-            File.Move(temporary, _file, overwrite: replace);
+            const int fileRenameInfo = 3;
+            if (!SetFileInformationByHandle(temporary, fileRenameInfo, rename, (uint)rename.Length))
+                throw new IOException("Import could not be published.");
         }
         catch
         {
-            File.Delete(temporary);
+            // Operate on the exclusively held object, never delete by a now-reusable name.
+            const int fileDispositionInfo = 4;
+            _ = SetFileInformationByHandle(temporary, fileDispositionInfo, [1], 1);
             throw;
         }
+    }
+
+    private static SafeFileHandle CreateExclusive(string path, bool deleteOnClose)
+    {
+        const uint createNew = 1, openReparsePoint = 0x00200000, deleteAtClose = 0x04000000;
+        const uint genericWrite = 0x40000000, deleteAccess = 0x10000;
+        var handle = CreateFileW(path, genericWrite | deleteAccess, FileShare.None, IntPtr.Zero,
+            createNew, openReparsePoint | (deleteOnClose ? deleteAtClose : 0), IntPtr.Zero);
+        if (!handle.IsInvalid) return handle;
+        handle.Dispose();
+        throw new IOException("Import writer unavailable.");
     }
 
     public void Dispose()
@@ -90,7 +124,9 @@ internal sealed class QuotaImportFile : IDisposable
         for (var index = _directories.Count - 1; index >= 0; index--) _directories[index].Dispose();
     }
 
-    private static SafeFileHandle Open(string path, bool directory)
+    private static SafeFileHandle Open(string path, bool directory) => Open(path, directory, out _);
+
+    private static SafeFileHandle Open(string path, bool directory, out FileInformation info)
     {
         const uint openExisting = 3, openReparsePoint = 0x00200000, backupSemantics = 0x02000000;
         const uint genericRead = 0x80000000, readAttributes = 0x80;
@@ -103,7 +139,7 @@ internal sealed class QuotaImportFile : IDisposable
             if (error is 2 or 3) throw new FileNotFoundException();
             throw new IOException("Import path unavailable.");
         }
-        if (!GetFileInformationByHandle(handle, out var info) ||
+        if (!GetFileInformationByHandle(handle, out info) ||
             (info.Attributes & FileAttributes.ReparsePoint) != 0 ||
             (info.Attributes & FileAttributes.Directory) != (directory ? FileAttributes.Directory : 0) ||
             (!directory && info.Links != 1))
@@ -119,7 +155,11 @@ internal sealed class QuotaImportFile : IDisposable
     {
         [FieldOffset(0)] internal FileAttributes Attributes;
         [FieldOffset(40)] internal uint Links;
+        [FieldOffset(44)] internal ulong FileIndex;
     }
+
+    [DllImport("kernel32.dll", ExactSpelling = true, SetLastError = true)]
+    private static extern bool SetFileInformationByHandle(SafeFileHandle file, int infoClass, byte[] information, uint size);
 
     [DllImport("kernel32.dll", CharSet = CharSet.Unicode, ExactSpelling = true, SetLastError = true)]
     private static extern SafeFileHandle CreateFileW(string path, uint access, FileShare share,
