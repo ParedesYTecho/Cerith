@@ -1,6 +1,6 @@
 # Muse Code and Kimi Code: checking subscription snapshots
 
-**2026-12-13 · Offline projection only.** Both live adapters remain **EVIDENCE_BLOCKED**.
+**2026-12-13 · Imported observations are not live meters.** Both live adapters remain **EVIDENCE_BLOCKED**.
 The [checker](../tools/check_muse_kimi_quota.py) reads one sanitized result from standard input.
 It does not launch a CLI, connect to a session, request inference, discover credentials,
 change a profile, record history or register a Cerith provider. A result is neither current
@@ -37,6 +37,42 @@ and [TypeScript contract](https://github.com/meta-models/muse-code-sdk/blob/98e9
 reads, establish a documented non-mutating session attachment, source version, stable
 owner before and after each read, and behavior on owner switch, disconnect and reset.
 Do not start a session, renew a login or generate activity just to obtain a sample.
+
+### Native Muse import: an observation, not an account connection
+
+The [projection](../src/Cerith.TelemetryService/Providers/AI/Muse/MuseUsageProjection.cs)
+consumes a **field-reduced** MSP v1 `usage/read` result. Never save a raw protocol frame,
+session log or account information in Cerith. For an existing observation, keep only
+the two numeric blocks and `observedAtMs` exactly as supplied; replace `tier` with
+the literal `redacted`. This is a complete synthetic payload:
+
+```json
+{"usage":{"observedAtMs":1797159600000,"tier":"redacted","window":{"usedPercent":23,"windowDurationMins":300,"resetsAtMs":1797170400000},"weekly":{"usedPercent":102,"resetsAtMs":1797246000000}}}
+```
+
+To prepare a payload locally, pipe **only** an existing `usage/read` result, not a
+JSON-RPC envelope, into `python -I -S -B tools/check_muse_kimi_quota.py muse-import`.
+This optional filter reads at most 16 KiB plus one overflow byte. It replaces the
+tier and rejects extra fields. Exit 0 means the payload is structurally usable,
+**not** that it is recent. Exit 1 means no observation (`{}`), 2 invalid input.
+It writes only to stdout and never enables a source.
+
+Use source `muse-import` in the shared import workflow. Its `observedAt` must match
+the host's millisecond timestamp exactly (here `2026-12-13T11:00:00Z`); the fixture
+is for tests, not today's reading. Do not refresh it by editing the time. The shared
+reader enforces a 15-minute limit and an opaque epoch. Start a new epoch on an
+account or workspace change. The epoch separates local observations but does **not**
+prove that they belong to the same person. No registration or live connection is
+made by the projection itself.
+
+- `ai.muse-import.quota.{window,weekly}.used_percent`: reported consumption,
+  including zero and values above 100. No balance or availability is inferred.
+- `ai.muse-import.quota.{window,weekly}.reset`: the matching source instant.
+  Drop both values of that window when it resets, independently of the other.
+- All values are **Stale / Measured** at the original host time. The current
+  window's duration accompanies both metrics in IPC and separates history
+  series. The weekly block has no reported duration. Check the
+  [synthetic IPC and history tests](../tests/Cerith.Telemetry.Tests/Providers/AI/Muse/MuseUsageProjectionTests.cs).
 
 ## Moonshot Kimi Code
 
