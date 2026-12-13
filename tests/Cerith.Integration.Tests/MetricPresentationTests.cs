@@ -150,6 +150,46 @@ public sealed class MetricPresentationTests
     }
 
     [TestMethod]
+    [DataRow("codex", "quota_remaining", "Codex.Usage.ReadOnly.v1", MetricState.Fresh)]
+    [DataRow("github-copilot", "quota_percent_remaining", "GitHubCopilot.GhCli.ReadOnly.v1", MetricState.Stale)]
+    public void NativeQuotaPreviewDoesNotRoundAwayTheLastFraction(string grant, string semantic,
+        string source, MetricState state)
+    {
+        var row = QuotaPreset.Added([], [grant])[0].Composition.Rows[0];
+        var id = new MetricId(row.Id);
+        var descriptor = new MetricDescriptor(id, "Remaining", semantic, MetricValueKind.Double, unit: "%");
+        foreach (var (amount, expected) in new[]
+        {
+            (0d, "0.00 %"), (0.001d, "0.001 %"), (42.348d, "42.35 %"),
+            (99.999d, "99.999 %"), (100d, "100.00 %")
+        })
+        {
+            var sample = new MetricSnapshot(id, MetricValue.From(amount), DateTimeOffset.UnixEpoch, state,
+                MetricConfidence.Measured, source);
+            var reading = MetricPresentation.Create(new(id, row.Format), descriptor, sample);
+            Assert.AreEqual(expected, reading.ValueText);
+            Assert.AreEqual(state, reading.State);
+            Assert.AreEqual(state.ToString(), reading.StateText);
+            Assert.AreEqual("Measured", reading.ConfidenceText);
+        }
+    }
+
+    [TestMethod]
+    public void OnlyQuotaPercentagesOverridePrecisionAtTheBoundary()
+    {
+        var id = new MetricId("ai.example.meter");
+        string Read(string semantic, string? unit, MetricValue value) =>
+            MetricPresentation.Create(new(id, "0.00"), new(id, "Meter", semantic, value.Kind, unit: unit),
+                new(id, value, DateTimeOffset.UnixEpoch, MetricState.Fresh, MetricConfidence.Measured)).ValueText;
+
+        Assert.AreEqual("99.999 %", Read("quota_used", "%", MetricValue.From(99.999d)));
+        Assert.AreEqual("0.000000000000001 %", Read("quota_used_percent", "%", MetricValue.From(0.000000000000001m)));
+        Assert.AreEqual("0.00 Credits", Read("quota_remaining", "Credits", MetricValue.From(0.001d)));
+        Assert.AreEqual("1.00", Read("quota_remaining_count", null, MetricValue.From(1L)));
+        Assert.AreEqual("0.00 %", Read("percentage", "%", MetricValue.From(0.001d)));
+    }
+
+    [TestMethod]
     public void StaleRetainsLastValueAndEstimatedConfidence()
     {
         var result = Present(MetricState.Stale, MetricConfidence.Estimated, MetricValue.From(8d));

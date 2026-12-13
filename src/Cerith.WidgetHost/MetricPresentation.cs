@@ -49,7 +49,7 @@ internal static class MetricPresentation
         var desktop = snapshot.Source == ClaudeDesktopUsage.Source && ClaudeDesktopUsage.Matches(snapshot.MetricId);
         var valueText = snapshot.State switch
         {
-            MetricState.Fresh or MetricState.Stale => FormatValue(snapshot.Value!.Value, spec, descriptor?.Unit, imported || desktop),
+            MetricState.Fresh or MetricState.Stale => FormatValue(snapshot.Value!.Value, spec, descriptor, imported || desktop),
             MetricState.Unlimited => "Unlimited",
             _ => "—"
         };
@@ -121,8 +121,9 @@ internal static class MetricPresentation
     private static string Seconds(TimeSpan value) =>
         (value.Ticks / (decimal)TimeSpan.TicksPerSecond).ToString("0.#######", CultureInfo.InvariantCulture);
 
-    private static string FormatValue(MetricValue value, MetricPresentationSpec spec, string? unit, bool imported)
+    private static string FormatValue(MetricValue value, MetricPresentationSpec spec, MetricDescriptor? descriptor, bool imported)
     {
+        var unit = descriptor?.Unit;
         var text = value.Kind switch
         {
             MetricValueKind.Double => value.AsDouble().ToString(spec.NumberFormat, CultureInfo.InvariantCulture),
@@ -140,7 +141,8 @@ internal static class MetricPresentation
             _ => throw new InvalidDataException("Metric value kind cannot be presented.")
         };
         // Never show an empty or full allowance solely because of the chosen display precision.
-        if (imported && unit == "%" &&
+        if (unit == "%" && (imported || descriptor?.SemanticType is
+            "quota_remaining" or "quota_percent_remaining" or "quota_used" or "quota_used_percent") &&
             int.TryParse(text, NumberStyles.AllowDecimalPoint, CultureInfo.InvariantCulture, out var rounded) &&
             rounded is 0 or 100)
         {
