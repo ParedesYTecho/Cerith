@@ -1,8 +1,10 @@
 #nullable enable
 
 using System;
+using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.Diagnostics;
+using System.IO;
 using System.Linq;
 using System.Net;
 using System.Net.Http;
@@ -12,6 +14,7 @@ using System.Text.Json;
 using System.Threading;
 using System.Threading.Tasks;
 using Cerith.Core;
+using Cerith.Core.History;
 using Cerith.TelemetryService.Providers.AI.Antigravity;
 using Microsoft.VisualStudio.TestTools.UnitTesting;
 
@@ -29,6 +32,103 @@ public sealed class AntigravityQuotaProviderTests
           {"bucketId":"3p-weekly","remainingFraction":0.123456,"resetTime":"2030-01-01T00:00:00Z"}
         ]}]}}
         """;
+
+    [TestMethod]
+    public async Task LegacyGrantCannotDiscoverOrCallTheLanguageServerEvenForLateSubscribers()
+    {
+        // Check the physical boundary first: even a failing regression must not launch discovery.
+        Assert.AreNotSame(typeof(AntigravityQuotaProvider).Assembly, typeof(AntigravityQuotaAcquirer).Assembly);
+        Assert.IsNull(typeof(AntigravityQuotaAcquirer).GetConstructor(Type.EmptyTypes));
+
+        var registry = new MetricRegistry();
+        using var bus = new MetricBus(1);
+        var received = new ConcurrentQueue<MetricSnapshot>();
+        using var tap = bus.Tap(received.Enqueue);
+        using var provider = new AntigravityQuotaProvider(registry, bus);
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(8));
+        var run = provider.RunAsync(timeout.Token);
+        try
+        {
+            await using var late = bus.Subscribe(new MetricId(MetricId), timeout.Token).GetAsyncEnumerator();
+            Assert.IsTrue(await late.MoveNextAsync());
+            Assert.AreEqual("unsupported_internal_rpc", late.Current.ErrorCode);
+            Assert.IsFalse(run.IsCompleted);
+        }
+        finally
+        {
+            await timeout.CancelAsync();
+            await run.WaitAsync(TimeSpan.FromSeconds(3));
+        }
+        var rows = received.ToArray();
+        CollectionAssert.AreEquivalent(AntigravityQuotaParser.MetricIds.ToArray(),
+            rows.Select(row => row.MetricId.Value).Distinct().ToArray());
+        Assert.AreEqual(1, rows.Select(row => row.ObservedAt).Distinct().Count());
+        Assert.IsTrue(rows.Length > 8);
+        foreach (var row in rows)
+        {
+            Assert.IsTrue(registry.TryGet(row.MetricId, out _));
+            Assert.AreEqual(MetricState.Unavailable, row.State);
+            Assert.AreEqual(MetricConfidence.Unknown, row.Confidence);
+            Assert.AreEqual(AntigravityQuotaProvider.Source, row.Source);
+            Assert.AreEqual("unsupported_internal_rpc", row.ErrorCode);
+            Assert.IsNull(row.Value);
+        }
+    }
+
+    [TestMethod]
+    public async Task RetiringTheGrantDoesNotOverwritePriorQuotaOrInsertAZero()
+    {
+        Assert.AreNotSame(typeof(AntigravityQuotaProvider).Assembly, typeof(AntigravityQuotaAcquirer).Assembly);
+        var registry = new MetricRegistry();
+        using var bus = new MetricBus(1);
+        using var provider = new AntigravityQuotaProvider(registry, bus);
+        var unavailable = await PublishOneAsync(provider, bus, MetricId);
+        Assert.AreEqual("unsupported_internal_rpc", unavailable.ErrorCode);
+        var before = unavailable.ObservedAt.AddMinutes(-1);
+        var old = new MetricSnapshot(new MetricId(MetricId), MetricValue.From(37d), before, MetricState.Stale,
+            MetricConfidence.Measured, AntigravityQuotaProvider.Source) { Scope = new MetricScope() };
+        var directory = Directory.CreateTempSubdirectory("cerith-old-series-");
+        try
+        {
+            var path = Path.Combine(directory.FullName, "history.db");
+            long original;
+            using (var writer = HistoryStore.OpenWriter(path, registry))
+            {
+                Assert.AreEqual(1, writer.Append([old]).Written);
+                original = writer.ReadCatalog().Single().SeriesId;
+            }
+            using (var writer = HistoryStore.OpenWriter(path, registry))
+                Assert.AreEqual(2, writer.Append([unavailable, unavailable]).Written);
+            using var reader = HistoryStore.OpenReader(path);
+            var series = reader.ReadCatalog(numericOnly: true).Single();
+            Assert.AreEqual(original, series.SeriesId);
+            Assert.AreEqual("%", series.Unit);
+            var preserved = reader.ReadRaw(old.MetricId, before, unavailable.ObservedAt.AddSeconds(1),
+                seriesId: original).Single();
+            Assert.AreEqual(MetricState.Stale, preserved.State);
+            Assert.AreEqual(37d, preserved.Value!.Value.AsDouble());
+        }
+        finally { directory.Delete(recursive: true); }
+    }
+
+    [TestMethod]
+    public void ExistingGrantStaysValidWithoutEnablingAReplacement()
+    {
+        var directory = Directory.CreateTempSubdirectory("cerith-old-grant-");
+        try
+        {
+            var folder = directory.CreateSubdirectory("Cerith");
+            var file = Path.Combine(folder.FullName, "sources.json");
+            const string original = """{"version":1,"enabled":["antigravity","hardware","history"]}""";
+            File.WriteAllText(file, original);
+            var permissions = SourcePermissions.Load(directory.FullName);
+            Assert.AreEqual(SourcePolicyState.Valid, permissions.State);
+            CollectionAssert.AreEquivalent(new[] { "antigravity", "hardware", "history" },
+                permissions.Enabled.ToArray());
+            Assert.AreEqual(original, File.ReadAllText(file));
+        }
+        finally { directory.Delete(recursive: true); }
+    }
 
     [TestMethod]
     public async Task DisabledBucketClearsPriorQuotaAndResetWithoutDiscardingOtherGroups()

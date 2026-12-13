@@ -98,7 +98,7 @@ public sealed partial class SourceSelector : UserControl
         "kimi-snapshot" => ("Kimi Code import", "Read a local snapshot only. No CLI, account or network access."),
         "codex" => ("Codex", "Read local authorization and request quota from OpenAI."),
         "cursor" => ("Cursor", "Use local sign-in to request usage from Cursor."),
-        "antigravity" => ("Antigravity", "Find the running client and query its local service."),
+        "antigravity" => ("Antigravity (retired method)", "This method no longer reads quota. Choose an Antigravity import separately."),
         "ark-coding-plan" => ("Ark Coding Plan", "Run the local CLI. It may contact the provider."),
         "ark-agent-plan" => ("Ark Agent Plan", "Run the local CLI. It may contact the provider."),
         "zcode" => ("ZCode", "Use the configured API key to request plan limits."),
