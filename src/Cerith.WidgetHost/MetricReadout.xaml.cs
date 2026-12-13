@@ -13,7 +13,8 @@ public sealed partial class MetricReadout : UserControl
     private readonly MetricPresentationSpec _spec;
     private readonly MetricSparklineSequence? _trend;
     private MetricPresentationResult? _lastPresentation;
-    private bool _offerPreview;
+    private readonly bool _offerPreview;
+    private Button? _previewButton;
     private ThresholdPreviewPane? _preview;
     internal event Action? PresentationChanged;
 
@@ -42,10 +43,11 @@ public sealed partial class MetricReadout : UserControl
             DrawTrend();
         // Equal formatted values can still be new observations. Do not skip them in a hold.
         _preview?.Apply(subscription.Descriptor, subscription.Snapshot);
-        if (_offerPreview && ThresholdPreview.Supports(subscription.Descriptor))
+        if (_offerPreview)
         {
-            AddPreviewButton();
-            _offerPreview = false;
+            var supported = subscription.Descriptor?.Id == _spec.MetricId && ThresholdPreview.Supports(subscription.Descriptor);
+            if (supported) _previewButton ??= AddPreviewButton();
+            if (_previewButton is { } button && button.IsEnabled != supported) button.IsEnabled = supported;
         }
         var presentation = MetricPresentation.Create(_spec, subscription);
         var label = subscription.Descriptor?.DisplayName ?? _spec.MetricId.Value;
@@ -74,11 +76,16 @@ public sealed partial class MetricReadout : UserControl
         PresentationChanged?.Invoke();
     }
 
-    private void AddPreviewButton()
+    private Button AddPreviewButton()
     {
         var host = new ContentControl();
         var flyout = new Flyout { Content = host };
-        flyout.Opening += (_, _) => host.Content = _preview = new ThresholdPreviewPane(_spec.MetricId, LabelText.Text);
+        flyout.Opening += async (_, _) =>
+        {
+            var pane = new ThresholdPreviewPane(_spec.MetricId, LabelText.Text);
+            host.Content = _preview = pane;
+            await pane.LoadPresetsAsync(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData));
+        };
         flyout.Closed += (_, _) =>
         {
             _preview?.Stop();
@@ -94,6 +101,7 @@ public sealed partial class MetricReadout : UserControl
         Grid.SetColumnSpan(button, 2);
         ContentLayout.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
         ContentLayout.Children.Add(button);
+        return button;
     }
 
     private void DrawTrend()

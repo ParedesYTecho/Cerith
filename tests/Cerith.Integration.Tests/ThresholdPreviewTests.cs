@@ -124,6 +124,104 @@ public sealed class ThresholdPreviewTests
     }
 
     [TestMethod]
+    public void ChangingOrLosingTheReportedWindowDoesNotCompleteOrExtendAMatch()
+    {
+        string Sample(int s, int? hours) => _preview.Observe(Percent,
+            new(Percent.Id, MetricValue.From(80d), At(s), MetricState.Fresh, MetricConfidence.Measured)
+            {
+                WindowDuration = hours is { } h ? TimeSpan.FromHours(h) : null
+            }, At(s), TimeSpan.FromSeconds(s));
+
+        Sample(0, 5); Sample(2, 5); Sample(4, 5);
+        Assert.AreEqual("Holding. 0 of 5 s.", Sample(5, 168));
+        Sample(7, 168); Sample(9, 168);
+        Assert.AreEqual("Holding. 0 of 5 s.", Sample(10, null));
+        Sample(12, null); Sample(14, null);
+        Assert.AreEqual("Holding. 0 of 5 s.", Sample(15, 5));
+        Sample(17, 5); Sample(19, 5);
+        Assert.AreEqual("Matched. Hold completed.", Sample(20, 5));
+        Assert.AreEqual("Cooling down. 29 s left.", Sample(21, 168));
+    }
+
+    [TestMethod]
+    public void OvernightSilenceChecksBothObservationAndDeliveryInLocalTime()
+    {
+        var plusOne = TimeZoneInfo.CreateCustomTimeZone("Example", TimeSpan.FromHours(1), "Example", "Example");
+        var preview = new ThresholdPreview(Percent.Id, 80, new(new(22, 0), new(7, 30), plusOne));
+        var start = At(21 * 3600);
+        var end = start.AddHours(9.5);
+        string Sample(DateTimeOffset at, int lag = 0) => preview.Observe(Percent,
+            new(Percent.Id, MetricValue.From(80d), at, MetricState.Fresh, MetricConfidence.Measured),
+            at.AddSeconds(lag), at.AddSeconds(lag) - At(0));
+
+        for (int i = -6; i < -1; i++) Assert.StartsWith("Holding.", Sample(start.AddSeconds(i)));
+        // An earlier sample delivered exactly at quiet start cannot finish the hold.
+        Assert.StartsWith("Quiet hours.", Sample(start.AddSeconds(-1), lag: 1));
+        Assert.IsFalse(preview.HasEvidence);
+        Assert.StartsWith("Quiet hours.", Sample(start));
+        Assert.StartsWith("Quiet hours.", Sample(start.AddHours(4)));
+        Assert.StartsWith("Quiet hours.", Sample(end.AddSeconds(-1), lag: 1));
+        Assert.AreEqual("Holding. 0 of 5 s.", Sample(end));
+        for (int i = 1; i < 5; i++) Sample(end.AddSeconds(i));
+        Assert.AreEqual("Matched. Hold completed.", Sample(end.AddSeconds(5)));
+    }
+
+    [TestMethod]
+    public void QuietStartClearsAMatchEvenWithoutFreshInputOrATimelyTick()
+    {
+        foreach (bool tick in new[] { true, false })
+        {
+            var preview = new ThresholdPreview(Percent.Id, 80, new(new(1, 0), new(2, 0), TimeZoneInfo.Utc));
+            string Sample(int s) => preview.Observe(Percent,
+                new(Percent.Id, MetricValue.From(80d), At(s), MetricState.Fresh, MetricConfidence.Measured),
+                At(s), TimeSpan.FromSeconds(s));
+            for (int i = 3594; i < 3599; i++) Sample(i);
+            Assert.StartsWith("Matched.", Sample(3599));
+            if (tick)
+            {
+                Assert.IsTrue(preview.Expire(At(3600), TimeSpan.FromSeconds(3600)));
+                Assert.IsFalse(preview.HasEvidence);
+            }
+            Assert.StartsWith("Quiet hours.", Sample(3600));
+            Assert.IsFalse(preview.HasEvidence);
+            Assert.AreEqual("Holding. 0 of 5 s.", Sample(7200));
+        }
+    }
+
+    [TestMethod]
+    public void LocalQuietHoursApplyToBothRepeatedHoursAndNotToASkippedHour()
+    {
+        // A synthetic time zone: local 02:00 jumps to 03:00 in March, and repeats in October.
+        var rule = TimeZoneInfo.AdjustmentRule.CreateAdjustmentRule(new DateTime(2026, 1, 1),
+            new DateTime(2026, 12, 31), TimeSpan.FromHours(1),
+            TimeZoneInfo.TransitionTime.CreateFixedDateRule(DateTime.MinValue.AddHours(2), 3, 29),
+            TimeZoneInfo.TransitionTime.CreateFixedDateRule(DateTime.MinValue.AddHours(3), 10, 25));
+        var zone = TimeZoneInfo.CreateCustomTimeZone("Example", TimeSpan.FromHours(1),
+            "Example", "Example", "Example DST", [rule]);
+        var preview = new ThresholdPreview(Percent.Id, 80, new(new(2, 0), new(3, 0), zone));
+        string Sample(int m, int d, int h)
+        {
+            var at = new DateTimeOffset(2026, m, d, h, 0, 0, TimeSpan.Zero);
+            return preview.Observe(Percent,
+                new(Percent.Id, MetricValue.From(80d), at, MetricState.Fresh, MetricConfidence.Measured), at, at - At(0));
+        }
+        Assert.StartsWith("Holding.", Sample(3, 29, 0));
+        Assert.StartsWith("Holding.", Sample(3, 29, 1));
+        Assert.StartsWith("Quiet hours.", Sample(10, 25, 0));
+        Assert.StartsWith("Quiet hours.", Sample(10, 25, 1));
+        Assert.StartsWith("Holding.", Sample(10, 25, 2));
+    }
+
+    [TestMethod]
+    public void EqualQuietBoundsAreInvalidAndDisabledSilenceDoesNotSuppressReadings()
+    {
+        Assert.Throws<ArgumentException>(() => new ThresholdPreview(Percent.Id, 80,
+            new(new(8, 0), new(8, 0), TimeZoneInfo.Utc)));
+        for (int i = 0; i < 5; i++) Read(i);
+        Assert.AreEqual("Matched. Hold completed.", Read(5));
+    }
+
+    [TestMethod]
     public void ChecksCompatibilityAndStartsEachNewPreviewEmpty()
     {
         Assert.Throws<ArgumentOutOfRangeException>(() => new ThresholdPreview(Percent.Id, 4));

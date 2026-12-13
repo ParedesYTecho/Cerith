@@ -8,6 +8,7 @@
     <ProjectReference Include="..\..\src\Cerith.TelemetryService\Cerith.TelemetryService.csproj" />
     <Compile Include="..\..\src\Cerith.WidgetHost\ImportedHistory.cs" Link="ImportedHistory.cs" />
     <Compile Include="..\..\src\Cerith.WidgetHost\ThresholdPreview.cs" Link="ThresholdPreview.cs" />
+    <Compile Include="..\..\src\Cerith.WidgetHost\ThresholdPresets.cs" Link="ThresholdPresets.cs" />
     <Compile Include="..\..\src\Cerith.WidgetHost\HistoryChart.cs" Link="HistoryChart.cs" />
     <Compile Include="..\..\src\Cerith.WidgetHost\ChartCsvFile.cs" Link="ChartCsvFile.cs" />
     <Compile Include="..\..\src\Cerith.WidgetHost\ChartCsvConfirmation.cs" Link="ChartCsvConfirmation.cs" />

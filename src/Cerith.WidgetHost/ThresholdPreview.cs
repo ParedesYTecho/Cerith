@@ -12,19 +12,31 @@ internal sealed class ThresholdPreview
     private static readonly TimeSpan Gap = TimeSpan.FromSeconds(2);
     private readonly MetricId _id;
     private readonly int _threshold;
+    private readonly QuietHours? _quiet;
     private string? _source;
+    private TimeSpan? _window;
     private (DateTimeOffset At, TimeSpan Elapsed)? _last, _start;
     private TimeSpan? _matched;
     private bool _active;
 
-    internal ThresholdPreview(MetricId id, int threshold)
+    internal sealed record QuietHours(TimeOnly Start, TimeOnly End, TimeZoneInfo Zone)
+    {
+        internal bool Contains(DateTimeOffset instant) =>
+            TimeOnly.FromDateTime(TimeZoneInfo.ConvertTime(instant, Zone).DateTime).IsBetween(Start, End);
+    }
+
+    internal ThresholdPreview(MetricId id, int threshold, QuietHours? quiet = null)
     {
         if (threshold is < ClearPoints or > 100) throw new ArgumentOutOfRangeException(nameof(threshold));
+        if (quiet is not null && quiet.Start == quiet.End)
+            throw new ArgumentException("Choose different quiet hour boundaries.", nameof(quiet));
         _id = id;
         _threshold = threshold;
+        _quiet = quiet;
     }
 
     internal bool HasEvidence => _last.HasValue;
+    internal bool IsQuiet(DateTimeOffset instant) => _quiet?.Contains(instant) == true;
 
     internal static bool Supports(MetricDescriptor? descriptor) =>
         descriptor is { SemanticType: "percentage", Unit: "%", ValueKind: MetricValueKind.Double };
@@ -33,7 +45,8 @@ internal sealed class ThresholdPreview
     internal bool Expire(DateTimeOffset now, TimeSpan elapsed)
     {
         if (_last is not { } last) return false;
-        if (now >= last.At && now - last.At <= Gap && elapsed >= last.Elapsed && elapsed - last.Elapsed <= Gap)
+        if (now >= last.At && now - last.At <= Gap && elapsed >= last.Elapsed &&
+            elapsed - last.Elapsed <= Gap && !IsQuiet(now))
             return false;
         ResetEvidence();
         return true;
@@ -54,15 +67,18 @@ internal sealed class ThresholdPreview
 
         var at = sample.ObservedAt;
         if (at > now || now - at > Gap) return ResetEvidence("Reading outside the live window.");
+        // A delayed sample cannot cross either boundary of the local schedule.
+        if (IsQuiet(now) || IsQuiet(at)) return ResetEvidence("Quiet hours. Reading skipped.");
         if (_last is { } last)
         {
             if (at <= last.At || elapsed < last.Elapsed) return ResetEvidence("Repeated or out-of-order reading.");
             // Apply the same deadline even if dispatch of the UI timer is delayed.
-            if (_source != sample.Source) ResetEvidence();
+            if (_source != sample.Source || _window != sample.WindowDuration) ResetEvidence();
             else Expire(now, elapsed);
         }
 
         _source = sample.Source;
+        _window = sample.WindowDuration;
         _last = (at, elapsed);
         if (_active && percent > _threshold - ClearPoints) return "Matched. Still above the clear level.";
         _active = false;
@@ -91,6 +107,7 @@ internal sealed class ThresholdPreview
         // Loss of evidence breaks the hold, but does not bypass the cooldown.
         _start = _last = null;
         _source = null;
+        _window = null;
         _active = false;
         return reason;
     }

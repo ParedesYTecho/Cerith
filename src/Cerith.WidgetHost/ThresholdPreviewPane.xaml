@@ -9,9 +9,34 @@
             <Slider x:Name="Level" Minimum="5" Maximum="100" Value="80" StepFrequency="1"
                     AutomationProperties.Name="High threshold in percent" />
             <TextBlock x:Name="Result" Style="{StaticResource CerithLabelTextStyle}" FontWeight="SemiBold" />
-            <TextBlock x:Name="Rule" Style="{StaticResource CerithCaptionTextStyle}" FontSize="12" />
-            <TextBlock Text="Preview only. Closing resets it. No alerts."
+            <CheckBox x:Name="Quiet" IsChecked="False" AutomationProperties.Name="Quiet hours, local time">
+                <TextBlock Text="Quiet hours (local time)" TextWrapping="Wrap" />
+            </CheckBox>
+            <Grid x:Name="QuietRange" ColumnSpacing="8" Visibility="Collapsed">
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="*" />
+                    <ColumnDefinition Width="*" />
+                </Grid.ColumnDefinitions>
+                <ComboBox x:Name="QuietStart" Header="From" HorizontalAlignment="Stretch" MinWidth="0"
+                          AutomationProperties.Name="Quiet hours start, local time" />
+                <ComboBox x:Name="QuietEnd" Grid.Column="1" Header="Until" HorizontalAlignment="Stretch" MinWidth="0"
+                          AutomationProperties.Name="Quiet hours end, local time" />
+            </Grid>
+            <Grid ColumnSpacing="8">
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="*" />
+                    <ColumnDefinition Width="*" />
+                </Grid.ColumnDefinitions>
+                <Button x:Name="SavePreset" Content="Save preset" HorizontalAlignment="Stretch"
+                        AutomationProperties.Name="Save preview preset for this metric" />
+                <Button x:Name="ForgetPreset" Grid.Column="1" Content="Forget" HorizontalAlignment="Stretch"
+                        AutomationProperties.Name="Forget the preset for this metric and reset the preview" />
+            </Grid>
+            <TextBlock x:Name="PresetInfo" Style="{StaticResource CerithCaptionTextStyle}" FontSize="12"
+                       AutomationProperties.LiveSetting="Polite" />
+            <TextBlock Text="Preview only. No alerts. Closing stops evaluation."
                        Style="{StaticResource CerithCaptionTextStyle}" FontSize="12" />
+            <TextBlock x:Name="Rule" Style="{StaticResource CerithCaptionTextStyle}" FontSize="12" />
         </StackPanel>
     </ScrollViewer>
 </UserControl>
