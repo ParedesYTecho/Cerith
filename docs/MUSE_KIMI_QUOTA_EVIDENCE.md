@@ -69,7 +69,9 @@ made by the projection itself.
   including zero and values above 100. No balance or availability is inferred.
 - `ai.muse-import.quota.{window,weekly}.reset`: the matching source instant.
   Drop both values of that window when it resets, independently of the other.
-- All values are **Stale / Measured** at the original host time. The current
+- The projection labels direct readings **Stale / Measured**. Because a manual
+  import cannot verify ownership, the shared reader publishes **Stale / Unknown**
+  ("Unverified") at the original host time. The current
   window's duration accompanies both metrics in IPC and separates history
   series. The weekly block has no reported duration. Check the
   [synthetic IPC and history tests](../tests/Cerith.Telemetry.Tests/Providers/AI/Muse/MuseUsageProjectionTests.cs).
