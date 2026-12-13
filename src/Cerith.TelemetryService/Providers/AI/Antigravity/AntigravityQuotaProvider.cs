@@ -29,9 +29,8 @@ internal sealed class AntigravityQuotaProvider : IDisposable
     private readonly MetricBus _bus;
     private readonly QuotaScope _history = new();
     private readonly MetricDescriptor[] _descriptors;
-    private readonly Func<CancellationToken, Task<AntigravityQuotaAcquisition>> _acquire;
-    private readonly Func<AntigravityOwnerKey, CancellationToken, Task<AntigravityOwnerVerification>> _verifyOwner;
-    private readonly AntigravityQuotaAcquirer? _ownedAcquirer;
+    private readonly Func<CancellationToken, Task<AntigravityQuotaAcquisition>>? _acquire;
+    private readonly Func<AntigravityOwnerKey, CancellationToken, Task<AntigravityOwnerVerification>>? _verifyOwner;
     private readonly TimeProvider _timeProvider;
     private readonly SemaphoreSlim _stateLock = new(1, 1);
     private readonly SemaphoreSlim _pollLock = new(1, 1);
@@ -53,36 +52,29 @@ internal sealed class AntigravityQuotaProvider : IDisposable
     private int _runStarted;
     private int _disposed;
 
+    // Keep an old grant valid, but never discover a process or call a private RPC.
     public AntigravityQuotaProvider(MetricRegistry registry, MetricBus bus)
-        : this(registry, bus, new AntigravityQuotaAcquirer(), TimeProvider.System)
+        : this(registry, bus, TimeProvider.System)
     {
+        _failureCode = "unsupported_internal_rpc";
     }
 
-    private AntigravityQuotaProvider(MetricRegistry registry, MetricBus bus, AntigravityQuotaAcquirer acquirer,
-        TimeProvider timeProvider)
-        : this(registry, bus, acquirer.AcquireOnceAsync, acquirer.VerifyOwnerAsync, timeProvider, acquirer)
-    {
-    }
-
+    // The historical acquisition and owner checks have only injected synthetic fixtures.
     internal AntigravityQuotaProvider(MetricRegistry registry, MetricBus bus,
         Func<CancellationToken, Task<AntigravityQuotaAcquisition>> acquire,
         Func<AntigravityOwnerKey, CancellationToken, Task<AntigravityOwnerVerification>> verifyOwner,
         TimeProvider timeProvider)
-        : this(registry, bus, acquire, verifyOwner, timeProvider, null)
+        : this(registry, bus, timeProvider)
     {
+        _acquire = acquire ?? throw new ArgumentNullException(nameof(acquire));
+        _verifyOwner = verifyOwner ?? throw new ArgumentNullException(nameof(verifyOwner));
     }
 
-    private AntigravityQuotaProvider(MetricRegistry registry, MetricBus bus,
-        Func<CancellationToken, Task<AntigravityQuotaAcquisition>> acquire,
-        Func<AntigravityOwnerKey, CancellationToken, Task<AntigravityOwnerVerification>> verifyOwner,
-        TimeProvider timeProvider, AntigravityQuotaAcquirer? ownedAcquirer)
+    private AntigravityQuotaProvider(MetricRegistry registry, MetricBus bus, TimeProvider timeProvider)
     {
         ArgumentNullException.ThrowIfNull(registry);
         _bus = bus ?? throw new ArgumentNullException(nameof(bus));
-        _acquire = acquire ?? throw new ArgumentNullException(nameof(acquire));
-        _verifyOwner = verifyOwner ?? throw new ArgumentNullException(nameof(verifyOwner));
         _timeProvider = timeProvider ?? throw new ArgumentNullException(nameof(timeProvider));
-        _ownedAcquirer = ownedAcquirer;
         _failureObservedAt = _timeProvider.GetUtcNow();
 
         var names = BucketNames.Concat(BucketNames).Select((bucket, index) =>
@@ -106,6 +98,28 @@ internal sealed class AntigravityQuotaProvider : IDisposable
             throw new InvalidOperationException("Antigravity quota provider is already running.");
 
         using var stop = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, _shutdown.Token);
+        if (_acquire is null)
+        {
+            // MetricBus does not replay. Repeat only the same fixed unavailable observation for
+            // late IPC subscribers, without a poll, a new observation time or a stopped value.
+            var unavailable = _descriptors.Select(descriptor => new MetricSnapshot(descriptor.Id, null,
+                _failureObservedAt, MetricState.Unavailable, MetricConfidence.Unknown, Source, _failureCode)).ToArray();
+            using var timer = new PeriodicTimer(PublishInterval, _timeProvider);
+            try
+            {
+                do
+                {
+                    foreach (var snapshot in unavailable)
+                    {
+                        stop.Token.ThrowIfCancellationRequested();
+                        await _bus.PublishAsync(snapshot, stop.Token).ConfigureAwait(false);
+                    }
+                } while (await timer.WaitForNextTickAsync(stop.Token).ConfigureAwait(false));
+            }
+            catch (OperationCanceledException) when (stop.IsCancellationRequested) { }
+            return;
+        }
+
         var workers = new Task[4];
         ExceptionDispatchInfo? workerFailure = null;
         try
@@ -159,6 +173,7 @@ internal sealed class AntigravityQuotaProvider : IDisposable
     internal async Task PollOnceAsync(CancellationToken cancellationToken = default)
     {
         ObjectDisposedException.ThrowIf(Volatile.Read(ref _disposed) != 0, this);
+        if (_acquire is null) return;
         using var admission = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, _shutdown.Token);
         await _pollLock.WaitAsync(admission.Token).ConfigureAwait(false);
         CancellationTokenSource? requestStop = null;
@@ -298,6 +313,7 @@ internal sealed class AntigravityQuotaProvider : IDisposable
 
     internal async Task VerifyOwnerOnceAsync(CancellationToken cancellationToken = default)
     {
+        if (_verifyOwner is null) return;
         AntigravityOwnerKey? expected;
         await _stateLock.WaitAsync(cancellationToken).ConfigureAwait(false);
         try
@@ -369,7 +385,6 @@ internal sealed class AntigravityQuotaProvider : IDisposable
         if (Interlocked.Exchange(ref _disposed, 1) != 0)
             return;
         _shutdown.Cancel();
-        _ownedAcquirer?.Dispose();
         if (_stateLock.Wait(TimeSpan.FromMilliseconds(250)))
         {
             try

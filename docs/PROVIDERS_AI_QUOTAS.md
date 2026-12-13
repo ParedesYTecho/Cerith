@@ -467,9 +467,13 @@ The percentages are used values and are not inverted into remaining. Missing fie
 
 Missing values remain unavailable; malformed values are errors. Values are not rounded or clamped, and account/profile transitions fail closed before publication. No direct API request, account creation, login, credential mutation, or paid usage was performed.
 
-## CER-M3-004 — Antigravity first integration wave
+## CER-M3-004 — Antigravity internal RPC retired
 
-The accepted provider consumes the local Antigravity language server's observed `RetrieveUserQuotaSummary` response after verifying the current-user process, session generation, listener, and account owner. It does not treat this internal HTTPS loopback RPC as a supported public API. A sanitized bounded local-RPC observation recognized four quota buckets and a stable before/after status identity. This establishes source RPC shape and identity only; production parser-to-MetricSnapshot agreement, installed-version validation, backend-cache behavior, and UI comparison remain unverified, so full live validation remains NOT RUN.
+The legacy `antigravity` grant remains valid so older settings do not disable unrelated sources. It now publishes only `Unavailable` / `unsupported_internal_rpc` for the eight existing IDs, without discovering processes, inspecting credentials or contacting a server. Late subscribers receive the same fixed observation. Historical series retain their old identities. No permissions are transferred to other sources.
+
+[Google's FAQ](https://antigravity.google/docs/faq/) describes supported interfaces. A [project collaborator](https://github.com/google-antigravity/antigravity-cli/issues/2053#issuecomment-7276575602) specifically advises against internal language-server requests or credential reads and recommends the local [statusLine](https://antigravity.google/docs/cli/statusline/) during interactive sessions. It can contain private session data: only a separately authorized, field-reduced observation may be imported. Do not configure hooks automatically or poll the usage command.
+
+The following table describes **historical** values, not a supported acquisition route.
 
 | MetricId | Kind / unit / semantic type | Exact source field |
 | --- | --- | --- |
@@ -482,15 +486,9 @@ The accepted provider consumes the local Antigravity language server's observed 
 | `ai.antigravity.quota.gemini-weekly.reset` | DateTimeOffset / timestamp | `resetTime` for `gemini-weekly`. |
 | `ai.antigravity.quota.gemini-5h.reset` | DateTimeOffset / timestamp | `resetTime` for `gemini-5h`. |
 
-`remainingFraction` must be finite and in 0–1; conversion to percent is exact. Missing fractions/resets are Unavailable; malformed values are valueless Error. `resetTime` must include an explicit UTC or numeric offset. An elapsed reset invalidates both remaining and reset values for that bucket. Each bucket is keyed independently; do not clone a shared group value into per-model quotas. Valid returned quota values are Stale/Measured because the local RPC exposes no authoritative backend observation time and may serve backend-cached data. Do not relabel them Fresh.
-
-The provider checks ownership every five seconds, polls every five minutes, bounds each source request to eight seconds and the response to 1 MiB, and expires cache after 15 minutes or at reset. Profile-verification uncertainty remains distinct from a positively observed account/session change. During positive Retry-After when ownership cannot be reverified, cached and pending quota publications are cleared; an immutable MetricBus sample already buffered before the transition cannot be retracted.
-
-Both ownership checks and the summary reject duplicate JSON properties. Reset timestamps require a complete ISO date, time through seconds and explicit `Z` or `±HH:MM`; do not fill in today's date or assume a local zone. If a bucket carries an explicit `disabled: true`, neither value survives the next poll. A non-boolean flag is an error for that bucket only. This is a conservative guard, not a claim that all local server versions supply the flag. Google documents it on the separate [CLI status line](https://antigravity.google/docs/cli/statusline/).
+Historical values are Stale/Measured, not proof of backend freshness. The old wire checks now run only with injected test fixtures. An absent value must never become an available balance or a zero.
 
 Google's [quota panel](https://antigravity.google/docs/cli/commands/usage/) describes model **groups** sharing weekly and five-hour limits. [Entitlements vary by plan](https://antigravity.google/docs/plans/); a weekly-only account need not have a five-hour bucket. Model availability, [AI credit overages](https://antigravity.google/docs/cli/commands/credits/) and a personal API key's project limits are not subscription quota. Never derive the shorter window from the longer one, sum them, or split them by model.
-
-Live validation remains NOT RUN. Before claiming it, verify the actual installed Antigravity version, current response schema, and backend-cache freshness behavior against the official local language server.
 
 ## UI contract
 

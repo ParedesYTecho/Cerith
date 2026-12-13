@@ -40,7 +40,7 @@ arbitrary external editors. Stop both processes before editing manually.
 | `hardware` | Local hardware discovery and sensor readings. |
 | `gaming` | PresentMon and selected application activity, including foreground detection unless a PID is specified. |
 | `codex`, `cursor`, `zcode`, `opencode-go`, `command-code` | Each name independently permits the corresponding client's local authorization lookup and authenticated quota requests. |
-| `antigravity` | Local process discovery and authenticated requests to the running client. |
+| `antigravity` | Retired grant. No process discovery, credentials or requests. Existing IDs report unavailable; no replacement is enabled. |
 | `ark-coding-plan`, `ark-agent-plan`, `github-copilot`, `kiro`, `qoder-cn` | Each independently permits its CLI integration, which may contact the provider. |
 | `opencode-activity` | Local activity database reads, independent of OpenCode Go quota access. |
 | `history` | Open or upgrade the history writer and record **all** enabled sources; never turns on another source. |
