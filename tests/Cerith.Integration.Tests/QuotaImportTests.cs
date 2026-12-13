@@ -351,10 +351,14 @@ public sealed class QuotaImportTests
             a.Publish("replace"u8.ToArray(), _ => File.WriteAllText(path, "new")));
         Assert.AreEqual("new", File.ReadAllText(path));
         Assert.AreEqual(1, Directory.GetFiles(Imports).Length);
-        var copy = Path.Combine(_local, "other.txt");
-        File.WriteAllText(copy, "new");
+        // A path-based move conflicts with the directory pin. Recreate the disposable file
+        // with identical bytes to exercise the identity recheck, not the content check.
         Assert.ThrowsExactly<InvalidDataException>(() =>
-            a.Publish("replace"u8.ToArray(), _ => File.Move(copy, path, overwrite: true)));
+            a.Publish("replace"u8.ToArray(), _ =>
+            {
+                File.Delete(path);
+                File.WriteAllText(path, "new");
+            }));
         Assert.AreEqual("new", File.ReadAllText(path));
         File.WriteAllText(path + ".lock", "canary");
         Assert.ThrowsExactly<IOException>(() => a.Publish("replace"u8.ToArray(), _ => Assert.Fail()));
