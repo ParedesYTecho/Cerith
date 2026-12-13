@@ -6,14 +6,14 @@ Rewritten 2026-12-13. Direction and release gates are in [ROADMAP](../docs/ROADM
 
 - Native Windows .NET 10, GPL-3.0-or-later with the Windows exception. Public source, developer build only. No signed installer or stable binary release.
 - WidgetHost owns tray, live and compact views, configuration and one on-demand History window. It supervises a separate user-context TelemetryService. Start with Windows is optional. No service installation, elevation, driver or browser UI.
-- Providers publish by MetricId through MetricBus to bounded local IPC and the history recorder. The SQLite writer on main (v4) records observations, numeric aggregates, gaming sessions and observed OpenCode activity. Live diagnostics report dropped and rejected samples. Keep a backup before upgrade for older readers. No retrospective recovery of already discarded detail.
-- M0–M4 foundation delivered with documented limits. M5 and M6 implementation available. A real day of use including a game is still required. M7 started with the numeric History window, sample statistics and recent sessions. Session and AI drill-down, export and retention controls remain open.
-- AI coverage and qualification limits are in AI_TELEMETRY.md and PROVIDERS_AI_QUOTAS.md. An installed client alone does not establish a safe quota route. The sole local activity reader observes the latest eligible OpenCode message and can miss intervening events.
+- Providers publish by MetricId through MetricBus to bounded local IPC and the history recorder. The local SQLite v5 catalog separates source, units, quota windows and opaque identity. It records observations, numeric aggregates, gaming sessions and observed OpenCode activity. Live diagnostics report dropped and rejected samples. Keep a backup before upgrade for older readers. No retrospective recovery of already discarded detail.
+- M0–M4 foundation delivered with documented limits. M5 and M6 implementation available. A real day of use including a game is still required. M7 has a native session picker, statistics, keyboard navigation and a bounded preview of numeric history. Export to file, retention settings and complete AI drill-down remain open.
+- AI coverage and qualification limits are in AI_TELEMETRY.md and PROVIDERS_AI_QUOTAS.md. An installed client alone does not establish a safe quota route. The sole local activity reader observes the latest eligible OpenCode message and can miss intervening events. #126 adds four separate manual, unverified local quota imports to the source selector, widget and limited history view; see [route coverage](../docs/QUOTA_IMPORT_COVERAGE.md).
 - PR #107 (D-038) is on main. A writer lease covers migration, recovery and disposal. Desktop control is scoped by account, session and protocol. Stop older pairs across all sessions before upgrading.
 
-## Pending integration
+## Recent integration
 
-- CER-M5-005 on local branch `fix/cer-m5-005` introduces the v5 history catalog (D-039). Do not start CER-M5-006 against HistoryStore until this change is integrated. Preserve data: only test migrations on synthetic copies.
+- #108–#112 integrated sample freshness, catalog v5, sanitized diagnostics, per-source opt-in and SQLite failure handling. Hardware identity and physical recovery still need disposable Windows validation.
 
 ## Verification limits
 
