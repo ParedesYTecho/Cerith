@@ -52,8 +52,10 @@ confirm its source and capture time.
 
 Each slot under `ai.kimi-snapshot.quota.` has a decimal `used_percent`
 and an optional timestamp `reset`. The reader passes in the original time
-and opaque history scope. Every value is **Stale**, never Fresh. Measured
-means the number came from the supplied data; it does not attest its owner.
+and opaque history scope. The mapper preserves each supplied figure as
+Stale/Measured. Before publication the common import reader always changes
+confidence to **Unknown**. The UI shows an **unverified manual import**,
+never fresh account data. Values are not included in live statistics.
 
 | Input | Slot | Meaning |
 | --- | --- | --- |
