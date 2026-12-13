@@ -41,7 +41,7 @@ internal static class KiroQuotaParser
         NumberStyles.AllowDecimalPoint | NumberStyles.AllowExponent;
 
     public static KiroParseResult Parse(ReadOnlyMemory<byte> payload, ReadOnlySpan<byte> identityKey,
-        DateTimeOffset observedAt)
+        DateTimeOffset observedAt, ReadOnlySpan<byte> expectedUser)
     {
         if (payload.Length is 0 or > KiroAcpUsageClient.MaxResponseBytes || identityKey.Length != 32)
             return KiroParseResult.Error("schema_invalid");
@@ -52,7 +52,7 @@ internal static class KiroQuotaParser
                 new JsonDocumentOptions { MaxDepth = 32, AllowDuplicateProperties = false });
             var root = document.RootElement;
             if (root.ValueKind != JsonValueKind.Object) return KiroParseResult.Error("schema_invalid");
-            var identity = ReadIdentityFingerprint(root, identityKey);
+            var identity = ReadIdentityFingerprint(root, identityKey, expectedUser);
             if (identity is null) return KiroParseResult.Error("identity_unavailable");
 
             var reset = ReadReset(root, observedAt);
@@ -67,22 +67,35 @@ internal static class KiroQuotaParser
         catch (InvalidOperationException) { return KiroParseResult.Error("schema_invalid"); }
     }
 
-    private static byte[]? ReadIdentityFingerprint(JsonElement root, ReadOnlySpan<byte> identityKey)
+    private static byte[]? ReadIdentityFingerprint(JsonElement root, ReadOnlySpan<byte> identityKey,
+        ReadOnlySpan<byte> expectedUser)
     {
         JsonElement identityObject = root;
         if (TryGetAlias(root, "userInfo", "user_info", out var userInfo, out var duplicate))
         {
-            if (duplicate || userInfo.ValueKind != JsonValueKind.Object) return null;
+            // Never ignore part of a series identity split between the root and userInfo.
+            if (duplicate || userInfo.ValueKind != JsonValueKind.Object ||
+                TryGetAlias(root, "userId", "user_id", out _, out _) ||
+                TryGetAlias(root, "accountId", "account_id", out _, out _) ||
+                TryGetAlias(root, "profileArn", "profile_arn", out _, out _)) return null;
             identityObject = userInfo;
         }
 
         var userId = ReadOptionalIdentifier(identityObject, "userId", "user_id", out var userInvalid);
         var accountId = ReadOptionalIdentifier(identityObject, "accountId", "account_id", out var accountInvalid);
         var profileArn = ReadOptionalIdentifier(identityObject, "profileArn", "profile_arn", out var profileInvalid);
-        if (userInvalid || accountInvalid || profileInvalid) return null;
+        if (userInvalid || accountInvalid || profileInvalid || userId is null || expectedUser.Length != 32)
+            return null;
 
-        if (userId is null && profileArn is null) return null;
+        // A stable whoami bracket alone cannot rule out usage returned for a different user.
+        var usageUser = KiroAcpUsageClient.UserFingerprint(userId, identityKey);
+        try
+        {
+            if (!CryptographicOperations.FixedTimeEquals(usageUser, expectedUser)) return null;
+        }
+        finally { CryptographicOperations.ZeroMemory(usageUser); }
 
+        // The compound series identity must still distinguish accounts and profiles of that user.
         using var hmac = IncrementalHash.CreateHMAC(HashAlgorithmName.SHA256, identityKey);
         AppendIdentityPart(hmac, "user", userId);
         AppendIdentityPart(hmac, "account", accountId);
