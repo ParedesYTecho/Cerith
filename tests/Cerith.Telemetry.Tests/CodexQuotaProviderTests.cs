@@ -321,6 +321,8 @@ public sealed class CodexQuotaProviderTests
             }
 
             await Publish(harness.Fixture);
+            // A model endpoint change is not a switch of the ChatGPT quota owner.
+            File.WriteAllText(Path.Combine(harness.Home, "config.toml"), "openai_base_url = 'https://inference.invalid/v1'");
             harness.WriteAuth("synthetic-access-B", "synthetic-account-primary", "synthetic-subject-A", "synthetic-user-A");
             await Publish(harness.Fixture);
             await Publish(harness.Fixture.Replace("18000", "86400", StringComparison.Ordinal));
@@ -369,15 +371,20 @@ public sealed class CodexQuotaProviderTests
     }
 
     [TestMethod]
-    public async Task SendsOnlyTheFixedReadOnlyRequestAndPublishesWindowsAndPermission()
+    [DataRow("")]
+    [DataRow("features = { shell_tool = true }")]
+    [DataRow("openai_base_url = \"https://route.invalid\"\n")]
+    [DataRow("model = 'example'\nopenai_base_url = 'http://127.0.0.1:8080/v1' # inference\n[windows]\nsandbox = 'elevated'")]
+    public async Task SendsOnlyTheFixedReadOnlyRequestAndPublishesWindowsAndPermission(string config)
     {
         using var harness = new Harness();
+        if (config.Length > 0) File.WriteAllText(Path.Combine(harness.Home, "config.toml"), config);
         harness.Handler.EnqueueJson(harness.Fixture);
         await ReadAllAfterPublishAsync(harness);
 
         var request = harness.Handler.Requests.Single();
         Assert.AreEqual(HttpMethod.Get, request.Method);
-        Assert.AreEqual(CodexQuotaProvider.UsageEndpoint, request.Uri);
+        Assert.AreEqual(new Uri("https://chatgpt.com/backend-api/wham/usage"), request.Uri);
         Assert.AreEqual("Bearer", request.AuthorizationScheme);
         Assert.AreEqual("synthetic-access-A", request.AccessToken);
         Assert.AreEqual("synthetic-account-primary", request.AccountId);
@@ -385,6 +392,10 @@ public sealed class CodexQuotaProviderTests
         Assert.IsNull(request.ContentType);
         Assert.AreEqual(MetricState.Fresh, harness.ReadSnapshots[0].State);
         Assert.AreEqual(62.75, harness.ReadSnapshots[0].Value!.Value.AsDouble(), 0.000001);
+        Assert.AreEqual(87.5, harness.ReadSnapshots[1].Value!.Value.AsDouble(), 0.000001);
+        Assert.AreEqual(TimeSpan.FromHours(5), harness.ReadSnapshots[0].WindowDuration);
+        Assert.AreEqual(TimeSpan.FromDays(7), harness.ReadSnapshots[1].WindowDuration);
+        Assert.IsFalse(harness.ReadSnapshots[6].Value!.Value.AsBoolean());
         Assert.AreEqual(MetricValueKind.Double, harness.ReadSnapshots[1].Value!.Value.Kind);
         Assert.AreEqual(MetricValueKind.DateTimeOffset, harness.ReadSnapshots[2].Value!.Value.Kind);
         Assert.AreEqual(MetricValueKind.TimeSpan, harness.ReadSnapshots[4].Value!.Value.Kind);
@@ -807,9 +818,12 @@ public sealed class CodexQuotaProviderTests
     }
 
     [TestMethod]
-    public async Task ResponseIdentityMismatchAndRedirectFailClosed()
+    [DataRow(false)]
+    [DataRow(true)]
+    public async Task ResponseIdentityMismatchAndRedirectFailClosed(bool customModel)
     {
         using var harness = new Harness();
+        if (customModel) File.WriteAllText(Path.Combine(harness.Home, "config.toml"), "openai_base_url = 'https://inference.invalid'");
         harness.Handler.EnqueueJson("{\"account_id\":\"other-account\",\"rate_limit\":{}}");
         await harness.Provider.PollOnceAsync();
         var mismatch = await ReadAllAsync(harness);
@@ -1514,10 +1528,38 @@ public sealed class CodexQuotaProviderTests
     }
 
     [TestMethod]
-    public async Task NonstandardConfiguredRouteDoesNotIssueARequest()
+    [DataRow("chatgpt_base_url = 'https://route.invalid'")]
+    [DataRow("usage_url = 'https://route.invalid'")]
+    [DataRow("openai_base_url = 'https://another.invalid'")]
+    [DataRow("openai_base_url. = 'https://route.invalid'")]
+    [DataRow("openai_base_url.path = 'https://route.invalid'")]
+    [DataRow("\"openai_base_url\" = 'https://route.invalid'")]
+    [DataRow("\"\\u006fpenai_base_url\" = 'https://route.invalid'")]
+    [DataRow("[profile.test]")]
+    [DataRow("[profiles.test]")]
+    [DataRow("[model_providers.test]\nusage_url = 'https://route.invalid'")]
+    [DataRow("model_provider = 'custom'")]
+    [DataRow("forced_chatgpt_workspace_id = 'another'")]
+    [DataRow("forced_login_method = 'api'")]
+    [DataRow("allowed_chatgpt_workspaces = ['another']")]
+    [DataRow("cli_auth_credentials_store = 'keyring'")]
+    [DataRow("features = { network_proxy = true }")]
+    [DataRow("[features]\ncredential_masking = true")]
+    [DataRow("[features.network_proxy]\ncredential_broker = true")]
+    [DataRow("[features]\nnetwork_proxy = true")]
+    [DataRow("[permissions.demo.network]\ncredential_broker = true")]
+    [DataRow("[permissions]\ndemo = {network = {credential_broker = true}}")]
+    [DataRow("[features]\nnetwork_proxy = {credentials = {}}")]
+    [DataRow("features.credential_masking = true")]
+    [DataRow("[features.runtime_agent_instances]\nenabled = true\nmode = 'assertion_only'")]
+    [DataRow("features.runtime_agent_instances.enabled = true")]
+    [DataRow("[features]\n\"runtime_agent_instances\" = true")]
+    [DataRow("features.\"runtime_agent_\\u0069nstances\" = {enabled = true}")]
+    [DataRow("features = { runtime_agent_instances = { enabled = true, mode = 'assertion_only' } }")]
+    public async Task ModelEndpointDoesNotOverrideAnUnsupportedRoute(string blocked)
     {
         using var harness = new Harness();
-        File.WriteAllText(Path.Combine(harness.Home, "config.toml"), "openai_base_url = \"https://route.invalid\"\n");
+        File.WriteAllText(Path.Combine(harness.Home, "config.toml"), "openai_base_url = 'https://inference.invalid'\n" + blocked);
         await harness.Provider.PollOnceAsync();
 
         Assert.AreEqual(0, harness.Handler.Requests.Length);
@@ -1527,12 +1569,91 @@ public sealed class CodexQuotaProviderTests
     }
 
     [TestMethod]
+    [DataRow(false, "route_unsupported")]
+    [DataRow(true, "config_unavailable")]
+    public async Task WindowsRequirementsOverrideOrUnreadablePolicyBlocksAccountLookup(bool failure, string code)
+    {
+        using var harness = new Harness(() => failure ? throw new UnauthorizedAccessException("policy-canary") : ["requirementspath"]);
+        File.WriteAllText(Path.Combine(harness.Home, "config.toml"), "openai_base_url = 'https://inference.invalid'");
+        File.WriteAllText(Path.Combine(harness.Home, "auth.json"), "{}");
+        var points = await ReadAllAfterPublishAsync(harness);
+        Assert.AreEqual(0, harness.Handler.Requests.Length);
+        Assert.IsTrue(points.All(s => s.State == MetricState.Error && s.Value is null && s.ErrorCode == code));
+    }
+
+    [TestMethod, DoNotParallelize]
+    [DataRow("OPENAI_BASE_URL")]
+    [DataRow("CHATGPT_BASE_URL")]
+    [DataRow("managed_config.toml")]
+    public async Task ModelEndpointCannotOptIntoManagedOrEnvironmentRouting(string overrideName)
+    {
+        using var harness = new Harness();
+        File.WriteAllText(Path.Combine(harness.Home, "config.toml"), "openai_base_url = 'https://inference.invalid'");
+        var managed = overrideName == "managed_config.toml";
+        var original = managed ? null : Environment.GetEnvironmentVariable(overrideName);
+        try
+        {
+            if (managed) File.WriteAllText(Path.Combine(harness.Home, overrideName), "");
+            else Environment.SetEnvironmentVariable(overrideName, "https://route.invalid", EnvironmentVariableTarget.Process);
+            await harness.Provider.PollOnceAsync();
+            Assert.AreEqual(0, harness.Handler.Requests.Length);
+            Assert.AreEqual("route_unsupported", (await ReadOneAsync(harness, Ids[0])).ErrorCode);
+        }
+        finally
+        {
+            if (!managed) Environment.SetEnvironmentVariable(overrideName, original, EnvironmentVariableTarget.Process);
+        }
+    }
+
+    [TestMethod]
+    [DataRow("chatgpt_base_url = 'https://other.invalid'")]
+    [DataRow("[features.runtime_agent_instances]\nenabled = true\nmode = 'assertion_only'")]
+    public async Task AccountRouteChangeDuringModelOverrideDiscardsPendingResponseAndCache(string changedPolicy)
+    {
+        using var harness = new Harness();
+        var path = Path.Combine(harness.Home, "config.toml");
+        const string model = "openai_base_url = 'https://inference.invalid'\n";
+        File.WriteAllText(path, model);
+        harness.Handler.EnqueueJson(harness.Fixture);
+        Assert.IsTrue((await ReadAllAfterPublishAsync(harness)).All(s => s.State == MetricState.Fresh));
+        harness.Time.Advance(CodexQuotaProvider.PollInterval);
+        harness.Handler.Enqueue((_, _) =>
+        {
+            File.WriteAllText(path, model + changedPolicy);
+            return Task.FromResult(JsonResponse(harness.Fixture));
+        });
+        var points = await ReadAllAfterPublishAsync(harness);
+        Assert.IsTrue(points.All(s => s.State == MetricState.Error && s.Value is null && s.ErrorCode == "route_unsupported"));
+        harness.Time.Advance(CodexQuotaProvider.PollInterval);
+        await harness.Provider.PollOnceAsync();
+        Assert.HasCount(2, harness.Handler.Requests);
+        Assert.IsTrue(harness.Handler.Requests.All(r => r.Uri == new Uri("https://chatgpt.com/backend-api/wham/usage")));
+    }
+
+    [TestMethod]
     public async Task EscapedAndMalformedRoutingConfigFailsClosed()
     {
         var escapedKey = "\"" + '\\' + "u0063hatgpt_base_url\" = \"https://route.invalid\"";
         foreach (var config in new[]
         {
             escapedKey,
+            "chatgpt_base_url = 'https://route.invalid'",
+            "usage_url = 'https://route.invalid'",
+            "features.network_proxy = true\nopenai_base_url = 'https://inference.invalid'",
+            "forced_login_method = 'api'",
+            "[features.runtime_agent_instances]\nenabled = true\nmode = 'assertion_only'",
+            "features = { runtime_agent_instances = true }",
+            "features = { \"runtime_agent_\\u0069nstances\" = true }",
+            "[plugins.example]\nopenai_base_url = 'https://route.invalid'",
+            "openai_base_url. = 'https://route.invalid'",
+            "\"openai_base_url\" = 'https://route.invalid'",
+            "openai_base_url = ['https://route.invalid']",
+            "openai_base_url = 'https://route.invalid' 'other'",
+            "openai_base_url = 'not a URL'",
+            "openai_base_url = 'file:///unrelated'",
+            "openai_base_url = 'https://user@route.invalid'",
+            "openai_base_url = 'https://route.invalid?key=canary'",
+            "openai_base_url = \"https://route.invalid\\u002Fv1\"",
             "\"unterminated = \"https://route.invalid\"",
             "not a TOML assignment",
             "model = \"unterminated",
@@ -1645,7 +1766,7 @@ public sealed class CodexQuotaProviderTests
         public CodexQuotaProvider Provider { get; }
         public MetricSnapshot[] ReadSnapshots { get; set; } = [];
 
-        public Harness()
+        public Harness(Func<string[]>? readPolicyNames = null)
         {
             Directory.CreateDirectory(Home);
             WriteAuth("synthetic-access-A", "synthetic-account-primary", "synthetic-subject-A", "synthetic-user-A");
@@ -1654,7 +1775,7 @@ public sealed class CodexQuotaProviderTests
                 var key = new byte[32];
                 Array.Fill(key, (byte)0x53);
                 return key;
-            });
+            }, readPolicyNames ?? (static () => []));
             Client = new HttpClient(Handler) { Timeout = Timeout.InfiniteTimeSpan };
             Provider = new CodexQuotaProvider(Registry, Bus, AuthReader, Client, Time, static _ => 0);
         }
