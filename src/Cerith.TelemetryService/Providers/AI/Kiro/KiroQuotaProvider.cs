@@ -554,8 +554,16 @@ internal sealed class KiroQuotaProvider : IDisposable
     private void ApplyFailure(MetricState state, string? errorCode, DateTimeOffset observedAt)
     {
         CancellationTokenSource? cancelPublication;
+        var invalidate = errorCode is "protocol_invalid" or "schema_invalid" or "identity_unavailable";
         lock (_gate)
         {
+            if (invalidate)
+            {
+                if (_identityFingerprint is not null) CryptographicOperations.ZeroMemory(_identityFingerprint);
+                _identityFingerprint = null;
+                Array.Clear(_cache);
+                _cacheVersion++;
+            }
             var point = state == MetricState.Unavailable
                 ? KiroMetricPoint.Unavailable(errorCode)
                 : KiroMetricPoint.Error(errorCode ?? "usage_query_failed");
@@ -567,6 +575,7 @@ internal sealed class KiroQuotaProvider : IDisposable
         }
 
         TryCancel(cancelPublication);
+        if (invalidate) SignalValidityChanged();
         SignalPublish();
     }
 

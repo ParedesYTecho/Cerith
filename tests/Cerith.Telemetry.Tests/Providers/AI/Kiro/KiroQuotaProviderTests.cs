@@ -496,6 +496,50 @@ public sealed class KiroQuotaProviderTests
     }
 
     [TestMethod]
+    [DataRow("protocol_invalid")]
+    [DataRow("schema_invalid")]
+    [DataRow("identity_unavailable")]
+    public async Task InvalidResponseEvictsTheOwnerCacheBeforeTimeoutAndRecovery(string reason)
+    {
+        using var bus = new MetricBus(8);
+        var time = new MutableTimeProvider(ObservedAt);
+        var valid = CompleteUsage("synthetic-user", "synthetic-account");
+        var invalid = reason switch
+        {
+            "schema_invalid" => Ready("""{"userInfo":{"userId":"\uD800"}}"""),
+            "identity_unavailable" => Ready("""{"userInfo":{}}"""),
+            _ => KiroAcquisition.Error("protocol_invalid")
+        };
+        var readings = new Queue<KiroAcquisition>(
+            [Ready(valid), invalid, KiroAcquisition.Error("request_timeout"), Ready(valid)]);
+        using var provider = CreateProvider(new MetricRegistry(), bus, _ => Task.FromResult(readings.Dequeue()), time);
+        await using var readers = SubscribeAll(bus);
+        readers.Start();
+
+        async Task<MetricSnapshot[]> PollAsync()
+        {
+            await provider.PollOnceAsync();
+            await provider.PublishOnceAsync();
+            return await readers.ReadNextBatchAsync();
+        }
+
+        var first = await PollAsync();
+        Assert.IsTrue(first.All(static item => item.State == MetricState.Fresh));
+        foreach (var code in new[] { reason, "request_timeout" })
+        {
+            time.Advance(TimeSpan.FromMinutes(1));
+            var failed = await PollAsync();
+            Assert.IsTrue(failed.All(item => item.State == MetricState.Error && item.ErrorCode == code &&
+                item.Value is null && item.ObservedAt == time.GetUtcNow()));
+        }
+
+        time.Advance(TimeSpan.FromMinutes(1));
+        var recovered = await PollAsync();
+        Assert.IsTrue(recovered.All(item => item.State == MetricState.Fresh && item.ObservedAt == time.GetUtcNow()));
+        Assert.AreEqual(87.25m, Decimal(recovered[0]));
+    }
+
+    [TestMethod]
     public async Task ProviderPublishesCliUnavailableWithoutFabricatingValues()
     {
         using var bus = new MetricBus(8);
