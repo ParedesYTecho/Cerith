@@ -11,7 +11,7 @@ Launching WidgetHost can start the local TelemetryService in the signed-in user'
 
 ## Choose sources before starting
 
-**Upgrade change:** the developer build now starts with live hardware only, even if an older
+**Upgrade change:** without a settings file, only live hardware starts, even if an older
 build recorded history or used a signed-in client. Neither an installed client, an existing
 database nor `--pid` grants permission. Only enable sources you want to use.
 
@@ -43,9 +43,12 @@ source should remain live-only. For easier recovery, stop both processes and bac
 database and sidecars before enabling recording after an upgrade.
 
 The file is limited to 4096 bytes. Names are case-sensitive. Unknown fields or names,
-duplicates, malformed content and unsupported versions invalidate the entire file. A missing,
-unreadable or invalid file falls back to **hardware only**, not the previous list. A service
-console reports granted names, not successful acquisition. These controls are preferences
+duplicates, malformed content and unsupported versions invalidate the entire file.
+A **missing** file enables hardware only. An **unreadable or invalid** file disables
+all sources, including hardware, while the local pipe remains available. Repair the file
+and restart to restore collection. To keep everything off, use an empty list rather
+than deleting the file. The service console reports grants, not successful acquisition.
+These controls are preferences
 for this user, not a security boundary against other processes running as that user.
 
 ## Secrets

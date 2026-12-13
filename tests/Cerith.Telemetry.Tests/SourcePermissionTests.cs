@@ -71,11 +71,11 @@ public sealed class SourcePermissionTests
     [DataRow("""{"version":2,"enabled":["codex"]}""")]
     [DataRow("""{"enabled":["codex"]}""")]
     [DataRow("""{"version":1,"enabled":["codex"]""")]
-    public async Task RejectsEntireInvalidPolicyAndPreservesHardware(string json)
+    public async Task InvalidPolicyStartsNoCollectors(string json)
     {
         Directory.CreateDirectory(Path.GetDirectoryName(SettingsPath)!);
         File.WriteAllText(SettingsPath, json);
-        CollectionAssert.AreEqual(new[] { "hardware" }, await Start());
+        CollectionAssert.AreEqual(Array.Empty<string>(), await Start());
         Assert.AreEqual(json, File.ReadAllText(SettingsPath));
     }
 
@@ -85,10 +85,21 @@ public sealed class SourcePermissionTests
         Directory.CreateDirectory(Path.GetDirectoryName(SettingsPath)!);
         const string grant = """{"version":1,"enabled":["history","codex"]}""";
         File.WriteAllText(SettingsPath, grant.PadRight(4097));
-        CollectionAssert.AreEqual(new[] { "hardware" }, await Start());
+        CollectionAssert.AreEqual(Array.Empty<string>(), await Start());
         File.WriteAllText(SettingsPath, grant);
         using var locked = File.Open(SettingsPath, FileMode.Open, FileAccess.ReadWrite, FileShare.None);
-        CollectionAssert.AreEqual(new[] { "hardware" }, await Start());
+        CollectionAssert.AreEqual(Array.Empty<string>(), await Start());
+    }
+
+    [TestMethod]
+    public async Task CorruptSettingsNeverReactivatePreviouslyDisabledHardware()
+    {
+        Directory.CreateDirectory(Path.GetDirectoryName(SettingsPath)!);
+        File.WriteAllText(SettingsPath, """{"version":1,"enabled":["cursor"]}""");
+        CollectionAssert.AreEqual(new[] { "cursor" }, await Start());
+
+        File.WriteAllText(SettingsPath, """{"version":1,"enabled":["hardware","codex"]""");
+        CollectionAssert.AreEqual(Array.Empty<string>(), await Start());
     }
 
     private async Task<string[]> Start()

@@ -35,6 +35,15 @@ internal static class SourcePermissions
         {
             if (!Path.IsPathFullyQualified(localAppData)) throw new InvalidDataException();
             var path = Path.Combine(localAppData, "Cerith", "sources.json");
+            // Only confirmed absence permits the first-run default. Once a file is
+            // present, even a failed open during replacement must not restore hardware.
+            try { _ = File.GetAttributes(path); }
+            catch (Exception error) when (error is FileNotFoundException or DirectoryNotFoundException)
+            {
+                Console.WriteLine("No Cerith sources.json; hardware only.");
+                return new HashSet<string>(StringComparer.Ordinal) { "hardware" };
+            }
+
             using var input = File.OpenRead(path);
             if (input.Length > 4096) throw new InvalidDataException();
             var settings = JsonSerializer.Deserialize<Settings>(input, Options);
@@ -48,14 +57,10 @@ internal static class SourcePermissions
             }
             return enabled;
         }
-        catch (Exception error) when (error is FileNotFoundException or DirectoryNotFoundException)
-        {
-            Console.WriteLine("No Cerith sources.json; hardware only.");
-        }
         catch (Exception error) when (error is IOException or UnauthorizedAccessException or InvalidDataException or JsonException)
         {
-            Console.Error.WriteLine("Invalid or unreadable Cerith sources.json; hardware only.");
+            Console.Error.WriteLine("Invalid or unreadable Cerith sources.json; all sources disabled.");
+            return new HashSet<string>(StringComparer.Ordinal);
         }
-        return new HashSet<string>(StringComparer.Ordinal) { "hardware" };
     }
 }
