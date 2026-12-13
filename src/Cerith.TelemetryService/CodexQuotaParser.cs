@@ -66,6 +66,9 @@ internal static class CodexQuotaParser
 
             var primary = hasLimit ? ParseWindow(rateLimit, "primary_window", observedAt, requestDuration) : Window.Missing;
             var secondary = hasLimit ? ParseWindow(rateLimit, "secondary_window", observedAt, requestDuration) : Window.Missing;
+            var allowed = hasLimit ? ReadOrdinaryUsageAllowed(rateLimit, verifiedOwner) : CodexQuotaPoint.Unavailable();
+            if (allowed.State == MetricState.Fresh && (primary == Window.Elapsed || secondary == Window.Elapsed))
+                allowed = CodexQuotaPoint.Unavailable("reset_elapsed");
             return new CodexQuotaReading(
             [
                 primary.Remaining,
@@ -74,7 +77,7 @@ internal static class CodexQuotaParser
                 secondary.Reset,
                 primary.Duration,
                 secondary.Duration,
-                hasLimit ? ReadOrdinaryUsageAllowed(rateLimit, verifiedOwner) : CodexQuotaPoint.Unavailable(),
+                allowed,
                 ReadBankedResets(root, verifiedOwner)
             ]);
         }

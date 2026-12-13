@@ -193,6 +193,30 @@ public sealed class CodexQuotaProviderTests
     }
 
     [TestMethod]
+    [DataRow("1893456000", 0, true)]
+    [DataRow("1894060800", 1, false)]
+    public async Task ResponseAtResetCannotReinstateOrdinaryAccess(string boundary, int expiredSlot, bool allowed)
+    {
+        using var harness = new Harness();
+        var reset = InitialUtc.ToUnixTimeSeconds().ToString(System.Globalization.CultureInfo.InvariantCulture);
+        var payload = harness.Fixture.Replace(boundary, reset, StringComparison.Ordinal)
+            .Replace("\"allowed\": false", allowed ? "\"allowed\": true" : "\"allowed\": false", StringComparison.Ordinal);
+        harness.Handler.EnqueueJson(payload);
+        var reading = await ReadAllAfterPublishAsync(harness);
+        Assert.AreEqual("reset_elapsed", reading[expiredSlot].ErrorCode);
+        Assert.AreEqual(MetricState.Fresh, reading[1 - expiredSlot].State);
+        Assert.AreEqual(3L, reading[7].Value!.Value.AsInt64());
+        Assert.AreEqual(MetricState.Unavailable, reading[6].State);
+        Assert.AreEqual("reset_elapsed", reading[6].ErrorCode);
+        Assert.IsNull(reading[6].Value);
+
+        harness.Time.Advance(CodexQuotaProvider.PollInterval);
+        harness.Handler.EnqueueJson(harness.Fixture);
+        var recovered = await ReadAllAfterPublishAsync(harness);
+        Assert.IsFalse(recovered[6].Value!.Value.AsBoolean());
+    }
+
+    [TestMethod]
     public async Task StandaloneOrdinaryUsageFlagAlsoExpiresWithoutWindowMetadata()
     {
         using var harness = new Harness();
@@ -663,6 +687,68 @@ public sealed class CodexQuotaProviderTests
             var switched = await ReadAllAsync(harness);
             Assert.IsTrue(switched.All(snapshot => snapshot.State == MetricState.Unavailable && snapshot.Value is null));
         }
+    }
+
+    [TestMethod]
+    [DataRow(-3600, false)]
+    [DataRow(3600, true)]
+    public async Task ClockCorrectionDuringPollCannotRestoreInvalidatedQuota(int shift, bool observedDuringRead)
+    {
+        using var harness = new Harness();
+        harness.Handler.EnqueueJson(harness.Fixture);
+        await harness.Provider.PollOnceAsync();
+        harness.Time.Advance(CodexQuotaProvider.PollInterval);
+        harness.Handler.Enqueue(async (_, _) =>
+        {
+            harness.Time.ShiftUtcOnly(TimeSpan.FromSeconds(shift));
+            if (observedDuringRead) await harness.Provider.ObserveLocalStateAsync();
+            return JsonResponse(harness.Fixture);
+        });
+        var invalidated = await ReadAllAfterPublishAsync(harness);
+        Assert.IsTrue(invalidated.All(point => point.State == MetricState.Unavailable && point.Value is null));
+        harness.Time.Advance(CodexQuotaProvider.PollInterval);
+        harness.Handler.EnqueueJson(harness.Fixture);
+        var recovered = await ReadAllAfterPublishAsync(harness);
+        Assert.IsTrue(recovered.All(point => point.State == MetricState.Fresh &&
+            point.ObservedAt == harness.Time.GetUtcNow()));
+    }
+
+    [TestMethod]
+    [DataRow(HttpStatusCode.Unauthorized, "auth_required")]
+    [DataRow(HttpStatusCode.TooManyRequests, "rate_limited")]
+    public async Task ClockCorrectionDoesNotBypassARefusal(HttpStatusCode status, string errorCode)
+    {
+        using var harness = new Harness();
+        harness.Handler.Enqueue((_, _) =>
+        {
+            harness.Time.ShiftUtcOnly(TimeSpan.FromHours(-1));
+            var response = new HttpResponseMessage(status);
+            if (status == HttpStatusCode.TooManyRequests)
+                response.Headers.RetryAfter = new RetryConditionHeaderValue(TimeSpan.FromMinutes(5));
+            return Task.FromResult(response);
+        });
+        var denied = await ReadAllAfterPublishAsync(harness);
+        Assert.IsTrue(denied.All(point => point.State == MetricState.Error && point.ErrorCode == errorCode));
+        harness.Time.Advance(CodexQuotaProvider.PollInterval);
+        await harness.Provider.PollOnceAsync();
+        Assert.AreEqual(1, harness.Handler.Requests.Length);
+    }
+
+    [TestMethod]
+    public async Task DeadlineAtBodyCompletionDoesNotRenewAnOldObservation()
+    {
+        using var harness = new Harness();
+        harness.Handler.EnqueueJson(harness.Fixture);
+        await harness.Provider.PollOnceAsync();
+        harness.Time.Advance(CodexQuotaProvider.PollInterval);
+        harness.Handler.Enqueue(new HttpResponseMessage(HttpStatusCode.OK)
+        {
+            Content = new StreamContent(new LateEofStream(Encoding.UTF8.GetBytes(harness.Fixture),
+                () => harness.Time.Advance(CodexQuotaProvider.RequestTimeout)))
+        });
+        var delayed = await ReadAllAfterPublishAsync(harness);
+        Assert.IsTrue(delayed.All(point => point.State == MetricState.Stale &&
+            point.ErrorCode == "timeout" && point.ObservedAt == InitialUtc));
     }
 
     [TestMethod]
@@ -1648,6 +1734,16 @@ public sealed class CodexQuotaProviderTests
 
     private sealed record RequestObservation(HttpMethod Method, Uri Uri, string? AuthorizationScheme,
         string? AccessToken, string? AccountId, string UserAgent, string? ContentType);
+
+    private sealed class LateEofStream(byte[] bytes, Action onEnd) : MemoryStream(bytes, writable: false)
+    {
+        public override ValueTask<int> ReadAsync(Memory<byte> buffer, CancellationToken cancellationToken = default)
+        {
+            var count = Read(buffer.Span);
+            if (count == 0) onEnd();
+            return ValueTask.FromResult(count);
+        }
+    }
 
     private sealed class UnknownLengthContent(byte[] bytes) : HttpContent
     {
