@@ -69,17 +69,28 @@ dotnet restore Cerith.sln
 dotnet build Cerith.sln --configuration Release --no-restore
 ```
 
-Run all tests and create a local, framework-dependent x64 build. Use the .NET 10 runtime and Windows App Runtime compatible with the [WinUI project](src/Cerith.WidgetHost/Cerith.WidgetHost.csproj).
+Run the tests and publish a local x64 build:
 
 ```powershell
 dotnet test Cerith.sln -c Release --no-build
 ./publish.ps1
-./publish/Cerith.WidgetHost.exe
 ```
 
 Use a path that does not exist yet, for example `./publish.ps1 -Output ./tmp/new-build`. The script rebuilds both projects without shipping local debug paths or symbols, then renames a sibling staging directory into place. It never replaces an existing destination, even an empty one. An interrupted `cerith-*.tmp` directory is not a runnable build.
 
 To check the package without launching it, run `pwsh -NoProfile -File ./tools/tests/test_publish.ps1` on Windows. The test keeps its output in `artifacts` for inspection.
+
+### Run the local build
+
+The [unpackaged, framework-dependent build](https://learn.microsoft.com/en-us/windows/apps/windows-app-sdk/deploy-unpackaged-apps) does not install its prerequisites. Check the target PC for:
+
+- [.NET Runtime 10 x64](https://dotnet.microsoft.com/en-us/download/dotnet/10.0). Both processes request `Microsoft.NETCore.App` `10.0.0`; use the latest 10.0.x patch.
+- [Windows App Runtime x64](https://learn.microsoft.com/en-us/windows/apps/windows-app-sdk/downloads), stable 2.7, framework version 2.7.2.0 or later in that line. Windows must allow deployment of the runtime's MSIX packages.
+- [Visual C++ v14 Redistributable x64](https://learn.microsoft.com/en-us/cpp/windows/latest-supported-vc-redist?view=msvc-170).
+
+Start `./publish/Cerith.WidgetHost.exe`. Missing runtimes can prevent startup; the Windows App SDK bootstrapper may show a prompt if it finds no matching framework. PresentMon is optional: only its loader ships, not the service needed for game metrics.
+
+The [WinUI project](src/Cerith.WidgetHost/Cerith.WidgetHost.csproj) targets Windows build 19041. That is not a tested support matrix. [Release checks](PUBLIC_READINESS_CHECKLIST.md) still include a clean Windows VM with a standard user, signing and licence review.
 
 The app starts TelemetryService with all collection off unless you have opted in. Open [Sources](docs/SECURITY_PRIVACY.md#choose-sources-in-the-widget) beside History to allow individual readings and optional recording. Start with Windows is optional. Configure the widget with exact [metric IDs](docs/METRICS.md). Open History from the widget or tray.
 
