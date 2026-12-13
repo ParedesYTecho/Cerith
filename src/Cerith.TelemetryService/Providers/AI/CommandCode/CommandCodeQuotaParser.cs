@@ -152,9 +152,14 @@ internal static class CommandCodeQuotaParser
     {
         if (!source.TryGetProperty("status", out var status) || status.ValueKind == JsonValueKind.Null)
             return CommandCodeParsedPoint.Unavailable("subscription_status_missing");
-        if (status.ValueKind != JsonValueKind.String || !TrySafeToken(status.GetString(), out var value))
+        var value = status.ValueKind == JsonValueKind.String ? status.GetString() : null;
+        if (!IsStatusToken(value))
             return CommandCodeParsedPoint.Error("invalid_subscription_status");
-        return CommandCodeParsedPoint.Fresh(MetricValue.From(value));
+
+        // A well-formed token can still be an account alias. Publish only verified labels.
+        return value == "active"
+            ? CommandCodeParsedPoint.Fresh(MetricValue.From("active"))
+            : CommandCodeParsedPoint.Unavailable("subscription_status_unknown");
     }
 
     private static CommandCodeParsedPoint ParsePlan(JsonElement source)
@@ -187,14 +192,12 @@ internal static class CommandCodeQuotaParser
         return label.Length > 0;
     }
 
-    private static bool TrySafeToken(string? value, out string safe)
+    private static bool IsStatusToken(string? value)
     {
-        safe = string.Empty;
         if (string.IsNullOrWhiteSpace(value) || value.Length > 64) return false;
         foreach (var character in value)
             if (!(character is >= 'a' and <= 'z' or >= 'A' and <= 'Z' or >= '0' and <= '9' or '_' or '-'))
                 return false;
-        safe = value;
         return true;
     }
 
