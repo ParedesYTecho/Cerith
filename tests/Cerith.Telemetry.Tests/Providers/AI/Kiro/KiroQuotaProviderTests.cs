@@ -47,6 +47,52 @@ public sealed class KiroQuotaProviderTests
     }
 
     [TestMethod]
+    [DataRow("""{"userInfo":{"userId":"first","userId":"last"}}""")]
+    [DataRow("""{"userInfo":{"userId":"test"},"addOnMetadata":{"addOnTotalLimit":1,"addOnTotalLimit":10,"addOnTotalUsage":1}}""")]
+    [DataRow("""{"userInfo":{"userId":"\uD800"}}""")]
+    public void ParserRejectsAmbiguousOrUndecodableUsage(string json)
+    {
+        var parsed = Parse(json);
+
+        Assert.IsNull(parsed.Reading);
+        Assert.AreEqual("schema_invalid", parsed.ErrorCode);
+    }
+
+    [TestMethod]
+    [DataRow("""{"account":null,"account":{"userId":"test"}}""")]
+    [DataRow("""{"account":{"userId":"first","user\u0049d":"last"}}""")]
+    [DataRow("""{"account":{"userId":"\uD800"}}""")]
+    public void IdentityRejectsAmbiguousOrUndecodablePrincipals(string json)
+    {
+        var identity = KiroAcpUsageClient.ParseIdentity(Encoding.UTF8.GetBytes(json), IdentityKey);
+
+        Assert.AreEqual(KiroIdentityStatus.Unavailable, identity.Status);
+        Assert.IsNull(identity.Fingerprint);
+    }
+
+    [TestMethod]
+    public async Task AcpClientRejectsAmbiguousEnvelopeBeforeHandingOffUsage()
+    {
+        const string script = """
+            @echo off
+            set /p "initialize="
+            echo {"jsonrpc":"2.0","id":1,"result":{"agentCapabilities":{"_meta":{"kiro":{"extensionMethods":["_kiro/account/getUsage"]}}}}}
+            set /p "usage="
+            echo {"jsonrpc":"2.0","id":17,"id":2,"result":{"synthetic":true}}
+            """;
+        var (startInfo, scriptPath) = CreateCommandStartInfo(script);
+        try
+        {
+            var acquisition = await KiroAcpUsageClient.ReadAsync(TimeProvider.System, CancellationToken.None,
+                startInfo, TimeSpan.FromSeconds(10));
+            Assert.AreEqual(KiroAcquisitionStatus.Error, acquisition.Status);
+            Assert.AreEqual("protocol_invalid", acquisition.ErrorCode);
+            Assert.IsNull(acquisition.Payload);
+        }
+        finally { File.Delete(scriptPath); }
+    }
+
+    [TestMethod]
     public void ParserRejectsAmbiguousIncludedCreditPools()
     {
         var json = CompleteUsage("synthetic-user-a", "synthetic-account-a")
@@ -182,7 +228,7 @@ public sealed class KiroQuotaProviderTests
         var startInfo = KiroAcpUsageClient.CreateStartInfo();
         var identityStartInfo = KiroAcpUsageClient.CreateIdentityStartInfo();
 
-        CollectionAssert.AreEqual(new[] { "acp", "--agent-engine=v3", "--auth-method=cli" },
+        CollectionAssert.AreEqual(new[] { "acp", "--agent-engine=v3", "--auth-method=cli", "--workspace-trust=untrusted" },
             startInfo.ArgumentList.ToArray());
         CollectionAssert.AreEqual(new[] { "whoami", "--format", "json" },
             identityStartInfo.ArgumentList.ToArray());
@@ -325,6 +371,64 @@ public sealed class KiroQuotaProviderTests
     }
 
     [TestMethod]
+    public async Task AcpChildReceivesOnlyAnEmptyAgentScanDirectoryAndCleansItAfterExit()
+    {
+        const string script = """
+            $dir = $env:KIRO_AGENT_CONFIG_DIR
+            if (!$dir -or $dir -eq 'synthetic-inherited') { exit 21 }
+            if (![IO.Directory]::Exists($dir) -or [IO.Directory]::GetFileSystemEntries($dir).Length) { exit 22 }
+            $null = [Console]::In.ReadLine()
+            [Console]::WriteLine('{"jsonrpc":"2.0","id":1,"result":{"agentCapabilities":{"_meta":{"kiro":{"extensionMethods":["_kiro/account/getUsage"]}}}}}')
+            $null = [Console]::In.ReadLine()
+            [Console]::WriteLine('{"jsonrpc":"2.0","id":2,"result":{"synthetic":true}}')
+            """;
+        var startInfo = CreatePowerShellStartInfo(script);
+        startInfo.Environment["KIRO_AGENT_CONFIG_DIR"] = "synthetic-inherited";
+
+        var acquisition = await KiroAcpUsageClient.ReadAsync(TimeProvider.System, CancellationToken.None,
+            startInfo, TimeSpan.FromSeconds(10));
+
+        Assert.AreEqual(KiroAcquisitionStatus.Ready, acquisition.Status);
+        Assert.IsFalse(Directory.Exists(startInfo.Environment["KIRO_AGENT_CONFIG_DIR"]));
+    }
+
+    [TestMethod]
+    [DataRow("""{"jsonrpc":"2.0","method":"_kiro/error/rate_limit","params":{}}""", "rate_limit_timing_unknown")]
+    [DataRow("""{"jsonrpc":"2.0","id":2,"id":2,"result":{}}""", "protocol_invalid")]
+    public async Task NonemptyAgentDirectoryDoesNotMaskAcpResult(string response, string expectedCode)
+    {
+        const string script = """
+            $dir = $env:KIRO_AGENT_CONFIG_DIR
+            if (!$dir -or ![IO.Path]::GetFileName($dir).StartsWith('CerithKiro-')) { exit 21 }
+            [IO.File]::WriteAllText([IO.Path]::Combine($dir, 'synthetic.marker'), 'canary')
+            $null = [Console]::In.ReadLine()
+            [Console]::WriteLine('{"jsonrpc":"2.0","id":1,"result":{"agentCapabilities":{"_meta":{"kiro":{"extensionMethods":["_kiro/account/getUsage"]}}}}}')
+            $null = [Console]::In.ReadLine()
+            [Console]::WriteLine($env:SYNTHETIC_ACP_RESPONSE)
+            """;
+        var startInfo = CreatePowerShellStartInfo(script);
+        startInfo.Environment["KIRO_AGENT_CONFIG_DIR"] = null;
+        startInfo.Environment["SYNTHETIC_ACP_RESPONSE"] = response;
+        var acquisition = await KiroAcpUsageClient.ReadAsync(TimeProvider.System, CancellationToken.None,
+            startInfo, TimeSpan.FromSeconds(10));
+        var directory = startInfo.Environment["KIRO_AGENT_CONFIG_DIR"]!;
+        StringAssert.StartsWith(directory, Path.Combine(Path.GetTempPath(), "CerithKiro-"));
+        var marker = Path.Combine(directory, "synthetic.marker");
+        try
+        {
+            Assert.AreEqual("canary", File.ReadAllText(marker));
+            Assert.AreEqual(expectedCode, acquisition.ErrorCode);
+            Assert.AreEqual(expectedCode == "protocol_invalid" ? KiroAcquisitionStatus.Error :
+                KiroAcquisitionStatus.RetrySuppressed, acquisition.Status);
+        }
+        finally
+        {
+            File.Delete(marker);
+            Directory.Delete(directory, recursive: false);
+        }
+    }
+
+    [TestMethod]
     public async Task AcpClientMapsMissingCliToUnavailableWithoutStartingAnInference()
     {
         var startInfo = new ProcessStartInfo(Path.Combine(Path.GetTempPath(), $"missing-kiro-{Guid.NewGuid():N}.exe"));
@@ -334,6 +438,7 @@ public sealed class KiroQuotaProviderTests
 
         Assert.AreEqual(KiroAcquisitionStatus.Unavailable, acquisition.Status);
         Assert.AreEqual("cli_unavailable", acquisition.ErrorCode);
+        Assert.IsFalse(Directory.Exists(startInfo.Environment["KIRO_AGENT_CONFIG_DIR"]));
     }
 
     [TestMethod]
@@ -424,6 +529,50 @@ public sealed class KiroQuotaProviderTests
         Assert.IsNull(afterIdentityChange[0].Value);
         Assert.AreEqual(MetricState.Unavailable, afterIdentityChange[2].State);
         Assert.AreEqual(MetricState.Unavailable, afterIdentityChange[3].State);
+    }
+
+    [TestMethod]
+    [DataRow("protocol_invalid")]
+    [DataRow("schema_invalid")]
+    [DataRow("identity_unavailable")]
+    public async Task InvalidResponseEvictsTheOwnerCacheBeforeTimeoutAndRecovery(string reason)
+    {
+        using var bus = new MetricBus(8);
+        var time = new MutableTimeProvider(ObservedAt);
+        var valid = CompleteUsage("synthetic-user", "synthetic-account");
+        var invalid = reason switch
+        {
+            "schema_invalid" => Ready("""{"userInfo":{"userId":"\uD800"}}"""),
+            "identity_unavailable" => Ready("""{"userInfo":{}}"""),
+            _ => KiroAcquisition.Error("protocol_invalid")
+        };
+        var readings = new Queue<KiroAcquisition>(
+            [Ready(valid), invalid, KiroAcquisition.Error("request_timeout"), Ready(valid)]);
+        using var provider = CreateProvider(new MetricRegistry(), bus, _ => Task.FromResult(readings.Dequeue()), time);
+        await using var readers = SubscribeAll(bus);
+        readers.Start();
+
+        async Task<MetricSnapshot[]> PollAsync()
+        {
+            await provider.PollOnceAsync();
+            await provider.PublishOnceAsync();
+            return await readers.ReadNextBatchAsync();
+        }
+
+        var first = await PollAsync();
+        Assert.IsTrue(first.All(static item => item.State == MetricState.Fresh));
+        foreach (var code in new[] { reason, "request_timeout" })
+        {
+            time.Advance(TimeSpan.FromMinutes(1));
+            var failed = await PollAsync();
+            Assert.IsTrue(failed.All(item => item.State == MetricState.Error && item.ErrorCode == code &&
+                item.Value is null && item.ObservedAt == time.GetUtcNow()));
+        }
+
+        time.Advance(TimeSpan.FromMinutes(1));
+        var recovered = await PollAsync();
+        Assert.IsTrue(recovered.All(item => item.State == MetricState.Fresh && item.ObservedAt == time.GetUtcNow()));
+        Assert.AreEqual(87.25m, Decimal(recovered[0]));
     }
 
     [TestMethod]

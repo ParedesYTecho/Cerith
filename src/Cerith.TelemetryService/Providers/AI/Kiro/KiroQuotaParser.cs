@@ -46,12 +46,10 @@ internal static class KiroQuotaParser
         if (payload.Length is 0 or > KiroAcpUsageClient.MaxResponseBytes || identityKey.Length != 32)
             return KiroParseResult.Error("schema_invalid");
 
-        JsonDocument document;
-        try { document = JsonDocument.Parse(payload, new JsonDocumentOptions { MaxDepth = 32 }); }
-        catch (JsonException) { return KiroParseResult.Error("schema_invalid"); }
-
-        using (document)
+        try
         {
+            using var document = JsonDocument.Parse(payload,
+                new JsonDocumentOptions { MaxDepth = 32, AllowDuplicateProperties = false });
             var root = document.RootElement;
             if (root.ValueKind != JsonValueKind.Object) return KiroParseResult.Error("schema_invalid");
             var identity = ReadIdentityFingerprint(root, identityKey);
@@ -65,6 +63,8 @@ internal static class KiroQuotaParser
             return KiroParseResult.Ready(new KiroUsageReading(identity, observedAt, included, reset,
                 addOn, bonus, allocations));
         }
+        catch (JsonException) { return KiroParseResult.Error("schema_invalid"); }
+        catch (InvalidOperationException) { return KiroParseResult.Error("schema_invalid"); }
     }
 
     private static byte[]? ReadIdentityFingerprint(JsonElement root, ReadOnlySpan<byte> identityKey)

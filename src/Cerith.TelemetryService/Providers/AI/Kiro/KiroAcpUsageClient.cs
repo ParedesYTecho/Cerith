@@ -72,6 +72,7 @@ internal static class KiroAcpUsageClient
         startInfo.ArgumentList.Add("acp");
         startInfo.ArgumentList.Add("--agent-engine=v3");
         startInfo.ArgumentList.Add("--auth-method=cli");
+        startInfo.ArgumentList.Add("--workspace-trust=untrusted");
         return startInfo;
     }
 
@@ -107,6 +108,40 @@ internal static class KiroAcpUsageClient
         ArgumentNullException.ThrowIfNull(timeProvider);
         ArgumentNullException.ThrowIfNull(startInfo);
         ArgumentOutOfRangeException.ThrowIfLessThanOrEqual(requestTimeout, TimeSpan.Zero);
+        cancellationToken.ThrowIfCancellationRequested();
+
+        // ACP V3 can rewrite V2 agents at startup, before it receives any RPC.
+        // Redirect just that scan, not the CLI's login or settings directory.
+        DirectoryInfo agents;
+        try
+        {
+            agents = Directory.CreateTempSubdirectory("CerithKiro-");
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            return KiroAcquisition.Unavailable("acp_isolation_failed");
+        }
+
+        try
+        {
+            startInfo.Environment["KIRO_AGENT_CONFIG_DIR"] = agents.FullName;
+            return await ReadProcessAsync(timeProvider, cancellationToken, startInfo, requestTimeout)
+                .ConfigureAwait(false);
+        }
+        finally
+        {
+            // Never remove child-created files or mask the ACP result, failure or cancellation.
+            try { agents.Delete(recursive: false); }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            {
+                Debug.WriteLine("Kiro ACP agent directory cleanup skipped.");
+            }
+        }
+    }
+
+    private static async Task<KiroAcquisition> ReadProcessAsync(TimeProvider timeProvider,
+        CancellationToken cancellationToken, ProcessStartInfo startInfo, TimeSpan requestTimeout)
+    {
         startInfo.UseShellExecute = false;
         startInfo.CreateNoWindow = true;
         startInfo.RedirectStandardInput = true;
@@ -258,7 +293,8 @@ internal static class KiroAcpUsageClient
 
         try
         {
-            using var document = JsonDocument.Parse(payload, new JsonDocumentOptions { MaxDepth = 32 });
+            using var document = JsonDocument.Parse(payload,
+                new JsonDocumentOptions { MaxDepth = 32, AllowDuplicateProperties = false });
             var root = document.RootElement;
             if (root.ValueKind != JsonValueKind.Object || !root.TryGetProperty("account", out var account))
                 return KiroIdentityObservation.Unavailable();
@@ -274,6 +310,7 @@ internal static class KiroAcpUsageClient
             return KiroIdentityObservation.Ready(hmac.GetHashAndReset());
         }
         catch (JsonException) { return KiroIdentityObservation.Unavailable(); }
+        catch (InvalidOperationException) { return KiroIdentityObservation.Unavailable(); }
     }
 
     private static string? ReadAccountIdentifier(JsonElement account, string camelName, string snakeName,
@@ -391,7 +428,8 @@ internal static class KiroAcpUsageClient
         {
             var line = await reader.ReadLineAsync(cancellationToken).ConfigureAwait(false);
             if (line is null) throw new IOException("ACP process closed its output.");
-            using var document = JsonDocument.Parse(line, new JsonDocumentOptions { MaxDepth = 32 });
+            using var document = JsonDocument.Parse(line,
+                new JsonDocumentOptions { MaxDepth = 32, AllowDuplicateProperties = false });
             var root = document.RootElement;
             if (root.ValueKind != JsonValueKind.Object ||
                 !root.TryGetProperty("jsonrpc", out var version) || version.ValueKind != JsonValueKind.String ||
