@@ -322,18 +322,20 @@ The accepted provider reuses the official GitHub CLI owner for bounded read-only
 
 ## CER-M3-004 — OpenCode Go quota
 
-The accepted provider reads the official OpenCode Go static API-key owner and makes bounded read-only requests to `https://opencode.ai/zen/go/v1/usage`. A non-empty `OPENCODE_AUTH_CONTENT` is the selected source; otherwise the reader uses `XDG_DATA_HOME/opencode/auth.json` or its built-in user-profile store. An invalid selected source fails closed without falling back to an older store. Only the API-key auth type is supported. A source or key change clears incompatible cache and cancels in-flight acquisition and pending publication. Setup and live-account validation remain pending; no MFA was encountered.
+The provider makes bounded bearer GET requests only to `https://opencode.ai/inference/go/v1/usage`, the [official Go usage API](https://github.com/anomalyco/opencode/blob/7aceb4b1c581962b247f9696f409ca2eb7726dd8/services/site/src/docs/content/console/go.mdx) checked 2026-12-13. It does not follow redirects or try the earlier `/zen` path. A non-empty `OPENCODE_AUTH_CONTENT` is the selected source; otherwise the reader uses `XDG_DATA_HOME/opencode/auth.json` or its built-in user-profile store. An invalid selected source, including a document with duplicate JSON properties, fails closed without selecting the last key or falling back to an older store. Only the API-key auth type is supported. A source or key change clears incompatible cache and cancels in-flight acquisition and pending publication. Setup and live-account validation remain pending; no MFA was encountered.
 
 | MetricId | Kind / unit / semantic type | Source meaning |
 | --- | --- | --- |
-| `ai.opencode-go.quota.rolling.used` | double / % / quota_used | Direct rolling-window `usage.rolling.percent`; used percentage. |
+| `ai.opencode-go.quota.rolling.used` | double / % / quota_used | 5-hour `usage.rolling.percent`; used percentage. |
 | `ai.opencode-go.quota.weekly.used` | double / % / quota_used | Direct weekly `usage.weekly.percent`; used percentage. |
 | `ai.opencode-go.quota.monthly.used` | double / % / quota_used | Direct monthly `usage.monthly.percent`; used percentage. |
-| `ai.opencode-go.quota.rolling.reset` | DateTimeOffset / timestamp | Explicit-offset rolling `resetsAt`. |
+| `ai.opencode-go.quota.rolling.reset` | DateTimeOffset / timestamp | Reported 5-hour `resetsAt`, including before first use. |
 | `ai.opencode-go.quota.weekly.reset` | DateTimeOffset / timestamp | Explicit-offset weekly `resetsAt`. |
 | `ai.opencode-go.quota.monthly.reset` | DateTimeOffset / timestamp | Explicit-offset monthly `resetsAt`. |
 
-Used percentages are not inverted into remaining capacity. Missing values remain Unavailable; malformed values fail independently as valueless Error. Balance, billing, and service-status fields do not become quota metrics.
+This API reports whole percentages used against each shared limit, not a balance per model. The reader preserves bounded fractional measurements for compatibility without rounding or inverting them. Go and Go Plus admit covered personal or service keys; Go Teams uses a member key. A key does not establish a plan, a workspace-wide pool, or permission to read other members' usage. Only source reset instants are shown; the five-hour window begins on first use, so its reported pre-use reset can move. Do not extrapolate resets or model availability from these values.
+
+Missing fields stay Unavailable and malformed fields fail independently. Duplicate JSON properties or unreadable strings during decoding invalidate the response, evict its cached values and leave the next scheduled poll eligible. Balance, billing, and service-status fields do not become quota metrics. Verification uses a synthetic transport, not a signed-in account.
 
 ## CER-M3-004 — Kiro credits
 

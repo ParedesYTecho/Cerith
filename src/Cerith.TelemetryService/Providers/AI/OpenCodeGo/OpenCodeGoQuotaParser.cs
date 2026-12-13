@@ -40,12 +40,10 @@ internal static class OpenCodeGoQuotaParser
 
     public static OpenCodeGoQuotaReading Parse(ReadOnlyMemory<byte> payload, DateTimeOffset observedAt)
     {
-        JsonDocument document;
-        try { document = JsonDocument.Parse(payload, new JsonDocumentOptions { MaxDepth = 16 }); }
-        catch (JsonException) { return OpenCodeGoQuotaReading.Failure("schema_invalid"); }
-
-        using (document)
+        try
         {
+            using var document = JsonDocument.Parse(payload,
+                new JsonDocumentOptions { MaxDepth = 16, AllowDuplicateProperties = false });
             var root = document.RootElement;
             if (root.ValueKind != JsonValueKind.Object)
                 return OpenCodeGoQuotaReading.Failure("schema_invalid");
@@ -62,6 +60,11 @@ internal static class OpenCodeGoQuotaParser
                 points[i + WindowNames.Length] = window.Reset;
             }
             return new OpenCodeGoQuotaReading(points);
+        }
+        catch (Exception ex) when (ex is JsonException or InvalidOperationException)
+        {
+            // Escaped invalid Unicode may fail on access after the document was parsed.
+            return OpenCodeGoQuotaReading.Failure("schema_invalid");
         }
     }
 

@@ -16,7 +16,7 @@ namespace Cerith.TelemetryService;
 
 internal sealed class OpenCodeGoQuotaProvider : IDisposable
 {
-    internal static readonly Uri UsageEndpoint = new("https://opencode.ai/zen/go/v1/usage");
+    private static readonly Uri UsageEndpoint = new("https://opencode.ai/inference/go/v1/usage");
     internal static readonly TimeSpan PollInterval = TimeSpan.FromSeconds(60);
     internal static readonly TimeSpan RequestTimeout = TimeSpan.FromSeconds(10);
     internal static readonly TimeSpan StaleAfter = TimeSpan.FromSeconds(120);
@@ -29,10 +29,10 @@ internal sealed class OpenCodeGoQuotaProvider : IDisposable
 
     private static readonly (string Id, string Name, string SemanticType, MetricValueKind Kind, string? Unit)[] Definitions =
     [
-        ("ai.opencode-go.quota.rolling.used", "Rolling Usage", "quota_used", MetricValueKind.Double, "%"),
+        ("ai.opencode-go.quota.rolling.used", "5h Usage", "quota_used", MetricValueKind.Double, "%"),
         ("ai.opencode-go.quota.weekly.used", "Weekly Usage", "quota_used", MetricValueKind.Double, "%"),
         ("ai.opencode-go.quota.monthly.used", "Monthly Usage", "quota_used", MetricValueKind.Double, "%"),
-        ("ai.opencode-go.quota.rolling.reset", "Rolling Reset At", "timestamp", MetricValueKind.DateTimeOffset, null),
+        ("ai.opencode-go.quota.rolling.reset", "5h Reset At", "timestamp", MetricValueKind.DateTimeOffset, null),
         ("ai.opencode-go.quota.weekly.reset", "Weekly Reset At", "timestamp", MetricValueKind.DateTimeOffset, null),
         ("ai.opencode-go.quota.monthly.reset", "Monthly Reset At", "timestamp", MetricValueKind.DateTimeOffset, null)
     ];

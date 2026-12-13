@@ -48,6 +48,8 @@ public sealed class OpenCodeGoQuotaProviderTests
                 MetricValueKind.DateTimeOffset, MetricValueKind.Double,
                 MetricValueKind.DateTimeOffset, MetricValueKind.Double
             }, descriptors.Select(item => item.ValueKind).ToArray());
+        Assert.AreEqual("OpenCode Go 5h Usage", descriptors.Single(item => item.Id.Value == MetricIds[0]).DisplayName);
+        Assert.AreEqual("OpenCode Go 5h Reset At", descriptors.Single(item => item.Id.Value == MetricIds[3]).DisplayName);
         Assert.IsTrue(descriptors.Where(item => item.SemanticType == "quota_used")
             .All(item => item.Unit == "%"));
         Assert.IsTrue(descriptors.Where(item => item.SemanticType == "timestamp")
@@ -116,6 +118,35 @@ public sealed class OpenCodeGoQuotaProviderTests
 
         harness.WriteAuth("synthetic-oauth-value", "oauth");
         Assert.AreEqual(OpenCodeGoAuthStatus.Unsupported, harness.AuthReader.Read().Status);
+    }
+
+    [TestMethod]
+    [DataRow("""{"opencode-go":{"type":"api","key":"first","k\u0065y":"second"}}""")]
+    [DataRow("""{"opencode-go":{"type":"oauth"},"opencode-go":{"type":"api","key":"second"}}""")]
+    public async Task AmbiguousAuthCannotSelectAKeyOrReuseCachedQuota(string ambiguous)
+    {
+        var selected = AuthJson("synthetic-original");
+        var authReader = new OpenCodeGoAuthReader(getEnvironmentVariable: name =>
+            name == "OPENCODE_AUTH_CONTENT" ? selected : null);
+        using var harness = new Harness(writeAuth: false, authReader: authReader);
+        harness.Handler.EnqueueJson(UsageJson);
+        await harness.Provider.PollOnceAsync();
+        selected = ambiguous;
+        harness.Time.Advance(OpenCodeGoQuotaProvider.PollInterval);
+        harness.Handler.EnqueueJson(UsageJson);
+        await harness.Provider.PollOnceAsync();
+
+        Assert.AreEqual(1, harness.Handler.Requests.Length);
+        Assert.IsTrue((await PublishAndReadAllAsync(harness)).All(snapshot =>
+            snapshot.State == MetricState.Error && snapshot.Value is null &&
+            snapshot.ErrorCode == "auth_file_invalid"));
+
+        selected = AuthJson("synthetic-replacement");
+        harness.Time.Advance(OpenCodeGoQuotaProvider.PollInterval);
+        await harness.Provider.PollOnceAsync();
+        Assert.AreEqual(2, harness.Handler.Requests.Length);
+        Assert.AreEqual("synthetic-replacement", harness.Handler.Requests[^1].AuthorizationParameter);
+        Assert.IsTrue((await PublishAndReadAllAsync(harness)).All(snapshot => snapshot.State == MetricState.Fresh));
     }
 
     [TestMethod]
@@ -201,7 +232,7 @@ public sealed class OpenCodeGoQuotaProviderTests
 
         var request = harness.Handler.Requests.Single();
         Assert.AreEqual(HttpMethod.Get, request.Method);
-        Assert.AreEqual(OpenCodeGoQuotaProvider.UsageEndpoint, request.Uri);
+        Assert.AreEqual(new Uri("https://opencode.ai/inference/go/v1/usage"), request.Uri);
         Assert.AreEqual("Bearer", request.AuthorizationScheme);
         Assert.AreEqual("synthetic-opencode-go-key", request.AuthorizationParameter);
         Assert.IsNull(request.ContentType);
@@ -411,6 +442,37 @@ public sealed class OpenCodeGoQuotaProviderTests
         Assert.IsTrue(await blocked.Reader.MoveNextAsync());
         await blocked.Pending.WaitAsync(TimeSpan.FromSeconds(2));
         await blocked.Reader.DisposeAsync();
+    }
+
+    [TestMethod]
+    [DataRow("""{"usage":{"rolling":{"percent":100,"per\u0063ent":12}}}""")]
+    [DataRow("""{"usage":{"weekly":{"percent":95},"weekly":{"percent":3}}}""")]
+    [DataRow("""{"usage":null,"usage":{"monthly":{"percent":1}}}""")]
+    [DataRow("""{"usage":{"monthly":{"resetsAt":"\uD800"}}}""")]
+    public async Task AmbiguousOrUnreadableUsageClearsTheCacheAndNextPollRecovers(string invalid)
+    {
+        using var harness = new Harness();
+        harness.Handler.EnqueueJson(UsageJson);
+        await harness.Provider.PollOnceAsync();
+        harness.Time.Advance(OpenCodeGoQuotaProvider.PollInterval);
+        harness.Handler.EnqueueJson(invalid);
+        await harness.Provider.PollOnceAsync();
+        var failed = await PublishAndReadAllAsync(harness);
+        Assert.IsTrue(failed.All(snapshot => snapshot.State == MetricState.Error &&
+            snapshot.Value is null && snapshot.ErrorCode == "schema_invalid"));
+
+        harness.Time.Advance(OpenCodeGoQuotaProvider.PollInterval);
+        harness.Handler.EnqueueStatus(HttpStatusCode.ServiceUnavailable);
+        await harness.Provider.PollOnceAsync();
+        Assert.IsTrue((await PublishAndReadAllAsync(harness)).All(snapshot => snapshot.Value is null));
+
+        harness.Time.Advance(OpenCodeGoQuotaProvider.PollInterval);
+        harness.Handler.EnqueueJson(UsageJson);
+        var recovered = await PollAndReadAllAsync(harness);
+        Assert.IsTrue(recovered.All(snapshot => snapshot.State == MetricState.Fresh &&
+            snapshot.ObservedAt == harness.Time.GetUtcNow()));
+        Assert.AreEqual(100d, recovered[0].Value!.Value.AsDouble());
+        Assert.AreEqual(4, harness.Handler.Requests.Length);
     }
 
     [TestMethod]

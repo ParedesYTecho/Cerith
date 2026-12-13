@@ -228,7 +228,8 @@ internal sealed class OpenCodeGoAuthReader
     {
         try
         {
-            using var document = JsonDocument.Parse(contents, new JsonDocumentOptions { MaxDepth = 16 });
+            using var document = JsonDocument.Parse(contents,
+                new JsonDocumentOptions { MaxDepth = 16, AllowDuplicateProperties = false });
             var root = document.RootElement;
             if (root.ValueKind != JsonValueKind.Object)
                 return OpenCodeGoAuthRead.Error("auth_file_invalid", sourceFingerprint);
