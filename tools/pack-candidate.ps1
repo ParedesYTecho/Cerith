@@ -49,16 +49,22 @@ foreach ($prefix in '', 'notices/') {
         if ($item.PSIsContainer -or -not $expected.ContainsKey($name)) { throw 'Unexpected file in publish.' }
         if ($item.Length -eq 0) { throw "Empty package file: $name" }
         if ($cerith -ccontains $name) {
-            $version = $item.VersionInfo.ProductVersion
+            $info = $item.VersionInfo
+            $version = $info.ProductVersion
             if ($version -cnotlike "*+$revision" -or ($product -and $version -cne $product)) {
                 throw "Wrong source revision: $name"
             }
             $product = $version
-        }
-        if ($cerith -ccontains $name -and $item.Extension -eq '.dll') {
+            $managed = $item.Extension -ceq '.dll'
             $pe = [System.Reflection.PortableExecutable.PEReader]::new($item.OpenRead())
             try {
-                if ($pe.ReadDebugDirectory().Type -contains 'CodeView') { throw "$name contains a debug path." }
+                # The native apphost copies the managed assembly's version resource, including OriginalFilename.
+                if ($info.OriginalFilename -cne ($item.BaseName + '.dll') -or $pe.HasMetadata -ne $managed) {
+                    throw "Wrong Cerith component: $name"
+                }
+                if ($managed -and $pe.ReadDebugDirectory().Type -contains 'CodeView') {
+                    throw "$name contains a debug path."
+                }
             } finally { $pe.Dispose() }
         }
         $digest = (Get-FileHash -LiteralPath $item.FullName).Hash.ToLowerInvariant()

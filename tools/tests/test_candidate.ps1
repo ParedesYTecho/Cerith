@@ -51,6 +51,13 @@ Assert-Copy $new
 [IO.File]::AppendAllText((Join-Path $new 'App.xbf'), 'copy failure')
 Assert-Rejected { Assert-Copy $new } 'Copy differs from package.'
 $failed = Join-Path $fixture 'failed'
+[IO.File]::Copy((Join-Path $old 'App.xbf'), (Join-Path $new 'App.xbf'), $true)
+$hostExe = Join-Path $new 'Cerith.WidgetHost.exe'
+foreach ($wrong in 'Cerith.TelemetryService.exe', 'Cerith.WidgetHost.dll') {
+    [IO.File]::Copy((Join-Path $old $wrong), $hostExe, $true)
+    Assert-Rejected { & $pack -Source $new -Output $failed } 'Wrong Cerith component: Cerith.WidgetHost.exe'
+}
+[IO.File]::Copy((Join-Path $old 'Cerith.WidgetHost.exe'), $hostExe, $true)
 $dll = Join-Path $new 'HidSharp.dll'
 $hostDll = Join-Path $new 'Cerith.WidgetHost.dll'
 [IO.File]::Copy($dll, $hostDll, $true)
