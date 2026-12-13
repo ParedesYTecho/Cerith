@@ -59,7 +59,7 @@ def preview(data):
         key = f"{prefix}-reset"
         if key in headers:
             instant = headers.pop(key)
-            if not re.fullmatch(r"[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}"
+            if not re.fullmatch(r"[0-9]{4}-[0-9]{2}-[0-9]{2}T(?:[01][0-9]|2[0-3]):[0-9]{2}:[0-9]{2}"
                                 r"(?:\.[0-9]{1,9})?(?:Z|[+-](?:[01][0-9]|2[0-3]):[0-5][0-9])", instant):
                 raise ValueError("expected RFC 3339 reset")
             try:

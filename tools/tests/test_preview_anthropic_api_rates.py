@@ -44,6 +44,17 @@ class ApiRateTests(unittest.TestCase):
         self.assertEqual(row, {"limit": 1700, "remaining": 2000, "remaining_resolution": 1000,
                                "replenishes_at": "2030-07-14T08:30:45.123456789Z"})
 
+    def test_replenishment_uses_rfc3339_hours_and_a_real_calendar_date(self):
+        for instant in ("2030-01-01T24:00:00Z", "2030-01-01T24:00:00+02:00",
+                        "2030-01-01T23:59:59+24:00", "2030-01-01T23:59:59-01:60",
+                        "2030-02-29T00:00:00Z"):
+            data = json.dumps({"anthropic-ratelimit-requests-reset": instant}).encode()
+            with self.subTest(instant=instant), self.assertRaises(ValueError):
+                preview(data)
+        for instant in ("2032-02-29T23:59:59Z", "2030-01-01T00:00:00-03:30"):
+            data = json.dumps({"anthropic-ratelimit-requests-reset": instant}).encode()
+            self.assertEqual(preview(data)["rates"]["requests"]["replenishes_at"], instant)
+
     def test_absence_does_not_invent_zero_or_replenishment(self):
         self.assertEqual(preview(b'{}'), {"rates": {}})
         self.assertEqual(preview(b'{"retry-after":"11"}'), {"rates": {}, "retry_after_seconds": 11})
