@@ -4,7 +4,10 @@ param([string]$Output = (Join-Path $PSScriptRoot "../../artifacts/publish-test-$
 $ErrorActionPreference = 'Stop'
 $root = Join-Path $PSScriptRoot '../..'
 $publish = Join-Path $root 'publish.ps1'
-$fixture = New-Item -ItemType Directory -Path $Output
+. (Join-Path $PSScriptRoot '../candidate-path.ps1')
+$target = Get-CandidateDirectory $Output -New -AllowMissingParents
+if ($target.Attributes -ne -1) { throw 'Expected a new test directory.' }
+$fixture = New-Item -ItemType Directory -Path $target.FullName
 $package = Join-Path $fixture.FullName 'publish'
 $licences = @('LICENSE', 'LICENSE-EXCEPTION.md', 'THIRD-PARTY-NOTICES.md')
 $notices = @('SHA256SUMS', 'HidSharp-2.6.4.txt', 'MPL-2.0.txt', 'PawnIO.Modules-0.2.2.txt')
@@ -77,36 +80,5 @@ try {
     if ($_.Exception.Message -notlike 'Publish requires a new directory*') { throw }
 }
 
-$included = Get-ChildItem -LiteralPath (Join-Path $package 'notices') -Force
-if (Compare-Object $notices @($included.Name) -CaseSensitive) { throw 'Unexpected notice set.' }
-foreach ($name in $notices) {
-    $expected = Get-FileHash -LiteralPath (Join-Path $root "notices/$name")
-    $actual = Get-FileHash -LiteralPath (Join-Path $package "notices/$name")
-    if ($expected.Hash -ne $actual.Hash) { throw "Packaged notice differs: $name" }
-}
-$required = $licences + @('Cerith.WidgetHost.exe', 'Cerith.TelemetryService.exe', 'Cerith.WidgetHost.pri',
-    'PresentMonAPI2Loader.LICENSE.txt')
-$expectedXbf = Get-ChildItem -LiteralPath (Join-Path $root 'src/Cerith.WidgetHost') -Filter '*.xaml' |
-    ForEach-Object { $_.BaseName + '.xbf' }
-$actualXbf = @(Get-ChildItem -LiteralPath $package -Filter '*.xbf' -File -Recurse)
-if (Compare-Object -ReferenceObject $expectedXbf -DifferenceObject @($actualXbf.Name)) {
-    throw 'Published XAML resources do not match the project.'
-}
-foreach ($name in ($required + $expectedXbf)) {
-    if ((Get-Item -LiteralPath (Join-Path $package $name)).Length -le 0) { throw "Empty file: $name" }
-}
-foreach ($name in 'Cerith.Core', 'Cerith.TelemetryService', 'Cerith.WidgetHost') {
-    $stream = [IO.File]::OpenRead((Join-Path $package "$name.dll"))
-    $pe = [System.Reflection.PortableExecutable.PEReader]::new($stream)
-    try {
-        if ($pe.ReadDebugDirectory().Type -contains 'CodeView') { throw "$name contains a debug path." }
-    } finally { $pe.Dispose() }
-}
-foreach ($name in 'Cerith.*.pdb', 'Mono.Posix*.dll', 'PresentMonAPI2.dll') {
-    if (Get-ChildItem -LiteralPath $package -Recurse -File -Filter $name) { throw "Unexpected file: $name" }
-}
-$loader = Get-FileHash -LiteralPath (Join-Path $package 'PresentMonAPI2Loader.dll')
-if ($loader.Hash -ne 'BA5863F35687F0A1E3A98C5E22535313CB5A37E7DDAFAF8861477BF390FF43BE') {
-    throw 'Unexpected PresentMon API2 loader; check its provenance and notice.'
-}
+$null = & (Join-Path $PSScriptRoot '../pack-candidate.ps1') -Source $package
 Write-Host "Package checks passed."
