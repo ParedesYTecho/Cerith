@@ -1,0 +1,97 @@
+#nullable enable
+
+using System;
+using Cerith.Core;
+
+namespace Cerith.WidgetHost;
+
+// Session-only evaluation of one live percentage. No persisted rule or alert.
+internal sealed class ThresholdPreview
+{
+    internal const int HoldSeconds = 5, CooldownSeconds = 30, ClearPoints = 5;
+    private static readonly TimeSpan Gap = TimeSpan.FromSeconds(2);
+    private readonly MetricId _id;
+    private readonly int _threshold;
+    private string? _source;
+    private (DateTimeOffset At, TimeSpan Elapsed)? _last, _start;
+    private TimeSpan? _matched;
+    private bool _active;
+
+    internal ThresholdPreview(MetricId id, int threshold)
+    {
+        if (threshold is < ClearPoints or > 100) throw new ArgumentOutOfRangeException(nameof(threshold));
+        _id = id;
+        _threshold = threshold;
+    }
+
+    internal bool HasEvidence => _last.HasValue;
+
+    internal static bool Supports(MetricDescriptor? descriptor) =>
+        descriptor is { SemanticType: "percentage", Unit: "%", ValueKind: MetricValueKind.Double };
+
+    // Expiry can remove evidence, never turn a silent stream into a match.
+    internal bool Expire(DateTimeOffset now, TimeSpan elapsed)
+    {
+        if (_last is not { } last) return false;
+        if (now >= last.At && now - last.At <= Gap && elapsed >= last.Elapsed && elapsed - last.Elapsed <= Gap)
+            return false;
+        ResetEvidence();
+        return true;
+    }
+
+    internal string Observe(MetricDescriptor? descriptor, MetricSnapshot? sample, DateTimeOffset now, TimeSpan elapsed)
+    {
+        if (sample is null) return ResetEvidence("Waiting for a reading.");
+        if (descriptor?.Id != _id || !Supports(descriptor) || sample.MetricId != _id)
+            return ResetEvidence("Incompatible metric.");
+        if (sample.State != MetricState.Fresh)
+            return ResetEvidence($"{sample.State}. Waiting for fresh data.");
+        if (sample.Confidence != MetricConfidence.Measured)
+            return ResetEvidence($"{sample.Confidence}. Needs measured readings.");
+        if (sample.Value is not { Kind: MetricValueKind.Double } value) return ResetEvidence("Invalid percentage.");
+        var percent = value.AsDouble();
+        if (!double.IsFinite(percent) || percent is < 0 or > 100) return ResetEvidence("Invalid percentage.");
+
+        var at = sample.ObservedAt;
+        if (at > now || now - at > Gap) return ResetEvidence("Reading outside the live window.");
+        if (_last is { } last)
+        {
+            if (at <= last.At || elapsed < last.Elapsed) return ResetEvidence("Repeated or out-of-order reading.");
+            // Apply the same deadline even if dispatch of the UI timer is delayed.
+            if (_source != sample.Source) ResetEvidence();
+            else Expire(now, elapsed);
+        }
+
+        _source = sample.Source;
+        _last = (at, elapsed);
+        if (_active && percent > _threshold - ClearPoints) return "Matched. Still above the clear level.";
+        _active = false;
+        if (_matched is { } matched && elapsed - matched < TimeSpan.FromSeconds(CooldownSeconds))
+            return $"Cooling down. {CooldownSeconds - (int)(elapsed - matched).TotalSeconds} s left.";
+        if (percent < _threshold)
+        {
+            _start = null;
+            return "Ready. Below the threshold.";
+        }
+
+        // Require both observation span and real elapsed time. A backlog delivered in a
+        // burst, repeated frame or forward wall-clock change cannot complete the hold.
+        _start ??= _last;
+        var start = _start.Value;
+        var seconds = Math.Min((at - start.At).TotalSeconds, (elapsed - start.Elapsed).TotalSeconds);
+        if (seconds < HoldSeconds) return $"Holding. {(int)seconds} of {HoldSeconds} s.";
+        _active = true;
+        _matched = elapsed;
+        _start = null;
+        return "Matched. Hold completed.";
+    }
+
+    private string ResetEvidence(string reason = "")
+    {
+        // Loss of evidence breaks the hold, but does not bypass the cooldown.
+        _start = _last = null;
+        _source = null;
+        _active = false;
+        return reason;
+    }
+}

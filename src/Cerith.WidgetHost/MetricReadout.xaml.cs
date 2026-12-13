@@ -13,11 +13,14 @@ public sealed partial class MetricReadout : UserControl
     private readonly MetricPresentationSpec _spec;
     private readonly MetricSparklineSequence? _trend;
     private MetricPresentationResult? _lastPresentation;
+    private bool _offerPreview;
+    private ThresholdPreviewPane? _preview;
     internal event Action? PresentationChanged;
 
-    internal MetricReadout(MetricPresentationSpec spec, bool separator = true, bool overview = false)
+    internal MetricReadout(MetricPresentationSpec spec, bool separator = true, bool overview = false, bool offerPreview = false)
     {
         _spec = spec;
+        _offerPreview = offerPreview;
         InitializeComponent();
         if (!separator) Separator.Visibility = Visibility.Collapsed;
         if (overview)
@@ -37,6 +40,13 @@ public sealed partial class MetricReadout : UserControl
     {
         if (_trend is not null && _trend.Apply(subscription.Descriptor, subscription.Snapshot) && IsLoaded)
             DrawTrend();
+        // Equal formatted values can still be new observations. Do not skip them in a hold.
+        _preview?.Apply(subscription.Descriptor, subscription.Snapshot);
+        if (_offerPreview && ThresholdPreview.Supports(subscription.Descriptor))
+        {
+            AddPreviewButton();
+            _offerPreview = false;
+        }
         var presentation = MetricPresentation.Create(_spec, subscription);
         var label = subscription.Descriptor?.DisplayName ?? _spec.MetricId.Value;
         if (_lastPresentation == presentation && LabelText.Text == label) return;
@@ -62,6 +72,28 @@ public sealed partial class MetricReadout : UserControl
         AutomationProperties.SetName(this,
             $"{label}, {presentation.ValueText}, {presentation.StateText}, {presentation.ConfidenceText}");
         PresentationChanged?.Invoke();
+    }
+
+    private void AddPreviewButton()
+    {
+        var host = new ContentControl();
+        var flyout = new Flyout { Content = host };
+        flyout.Opening += (_, _) => host.Content = _preview = new ThresholdPreviewPane(_spec.MetricId, LabelText.Text);
+        flyout.Closed += (_, _) =>
+        {
+            _preview?.Stop();
+            _preview = null;
+            host.Content = null;
+        };
+        var button = new Button
+        {
+            Content = "Preview threshold", Flyout = flyout, FontSize = 12, Margin = new Thickness(0, 4, 0, 0)
+        };
+        AutomationProperties.SetName(button, $"Preview threshold for {_spec.MetricId.Value}");
+        Grid.SetRow(button, ContentLayout.RowDefinitions.Count);
+        Grid.SetColumnSpan(button, 2);
+        ContentLayout.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+        ContentLayout.Children.Add(button);
     }
 
     private void DrawTrend()

@@ -120,7 +120,7 @@ public sealed partial class MainWindow : Window
             Action<MetricSubscription> apply;
             if (row.Kind == CompositionKind.Text)
             {
-                var readout = new MetricReadout(spec);
+                var readout = new MetricReadout(spec, offerPreview: true);
                 element = readout;
                 apply = readout.Apply;
             }
