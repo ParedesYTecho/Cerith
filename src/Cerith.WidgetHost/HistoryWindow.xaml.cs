@@ -24,6 +24,10 @@ public sealed partial class HistoryWindow : Window
     private DateTimeOffset _from;
     private TimeSpan _duration;
     private bool _reading;
+    private bool _pending;
+    private bool _updating;
+    private HistorySessionHeader[] _games = [];
+    private HistorySessionHeader? _selectedGame;
     private bool _closed;
     private string _summary = "";
 
@@ -54,6 +58,7 @@ public sealed partial class HistoryWindow : Window
         };
         Metric.SelectionChanged += OnSelection;
         Span.SelectionChanged += OnSelection;
+        Session.SelectionChanged += OnSelection;
     }
 
     private void OnRootChanged(XamlRoot sender, XamlRootChangedEventArgs args) => SetMinimum();
@@ -69,63 +74,115 @@ public sealed partial class HistoryWindow : Window
     private void OnRefresh(object sender, RoutedEventArgs args) => Reload();
     private void OnSelection(object sender, SelectionChangedEventArgs args)
     {
-        if (!_reading) DispatcherQueue.TryEnqueue(Reload);
+        if (_updating) return;
+        if (Equals(sender, Session))
+        {
+            if (Session.SelectedIndex < 0) return;
+            _selectedGame = Session.SelectedIndex == 0 ? null : _games[Session.SelectedIndex - 1];
+        }
+        Reload();
     }
 
-    private sealed record ReportData(string[] Names, string? Selected, HistorySeries? Series, IReadOnlyList<HistorySession> Games);
+    private sealed record ReportData(string[] Names, string? Selected, HistorySeries? Series, HistorySessionHeader[] Games,
+        HistorySessionSeries? Detail, bool RollingP1);
+
+    private static string GameLabel(HistorySessionHeader game) =>
+        $"#{game.Id}  {game.Label}    ·    {game.Start.ToLocalTime():d MMM HH:mm:ss zzz}" +
+        (game.IsOpen ? "    ·    Open record" : "");
 
     private static string Label(HistoryMetric metric)
     {
         var name = $"#{metric.SeriesId}  {metric.MetricId.Value}";
         if (metric.IsLegacy) return name + "  (legacy: identity unknown)";
-        var unit = metric.Unit is null ? "" : $"  ({metric.Unit})";
+        var unit = metric.Unit is null ? "  (unit unknown)" : $"  ({metric.Unit})";
         var window = metric.WindowDuration is { } duration ? $"  [{duration:c}]" : "";
         return $"{name}{unit}{window}  {metric.Source ?? "source unknown"}";
     }
 
-    private static ReportData Read(string? selected, DateTimeOffset from, DateTimeOffset to)
+    private static ReportData Read(string? selected, HistorySessionHeader? game, DateTimeOffset from, DateTimeOffset to)
     {
         using var store = HistoryStore.OpenReader(HistoryStore.DefaultPath);
         var catalog = store.ReadCatalog(numericOnly: true);
         var names = catalog.Select(Label).ToArray();
+        var games = store.ReadRecentSessions(from, to, 5).ToArray();
         var index = Array.IndexOf(names, selected);
-        if (index < 0) index = Math.Max(0, catalog.ToList().FindIndex(m => m.MetricId.Value == "cpu.total.usage"));
-        if (catalog.Count == 0) return new(names, null, null, store.ReadSessions(from, to));
+        if (selected is null) index = Math.Max(0, catalog.ToList().FindIndex(m => m.MetricId.Value == "cpu.total.usage"));
+        if (index < 0 || index >= catalog.Count) return new(names, null, null, games, null, false);
+
         var metric = catalog[index];
-        return new(names, names[index], store.ReadSeries(metric.MetricId, from, to, metric.SeriesId), store.ReadSessions(from, to));
+        var detail = game is null ? null : store.ReadSessionSeries(game, metric, from, to);
+        if (detail is not null)
+        {
+            var match = Array.FindIndex(games, item => item.Id == detail.Session.Id);
+            if (match >= 0) games[match] = detail.Session;
+            else games = [.. games.Take(4), detail.Session];
+        }
+        var series = game is null ? store.ReadSeries(metric.MetricId, from, to, metric.SeriesId) : detail?.Series;
+        return new(names, names[index], series, games, detail, metric.MetricId.Value == "game.fps.display.p01");
     }
 
     private async void Reload()
     {
-        if (_closed || _reading || Span.SelectedIndex < 0) return;
+        if (_closed || Span.SelectedIndex < 0) return;
+        if (_reading)
+        {
+            _pending = true;
+            return;
+        }
         _reading = true;
-        Metric.IsEnabled = Span.IsEnabled = Refresh.IsEnabled = false;
         _chart = null;
         Trace.Data = Envelope.Data = null;
-        Report.Visibility = Activity.Visibility = Marker.Visibility = Visibility.Collapsed;
+        Report.Visibility = Marker.Visibility = Visibility.Collapsed;
+        Interval.Text = "";
         Message.Text = "Reading history…";
         Message.Visibility = Visibility.Visible;
         var selected = Metric.SelectedItem as string;
+        var game = _selectedGame;
         var to = DateTimeOffset.UtcNow;
         _duration = TimeSpan.FromHours(Hours[Span.SelectedIndex]);
         _from = to - _duration;
         try
         {
-            var data = await Task.Run(() => Read(selected, _from, to));
-            if (_closed) return;
-            Metric.ItemsSource = data.Names;
-            Metric.SelectedItem = data.Selected;
-            Activity.Visibility = Visibility.Visible;
-            Sessions.Text = data.Games.Count == 0 ? "No gaming sessions recorded in this range." :
-                string.Join(Environment.NewLine, data.Games.Take(5).Select(game =>
-                    $"{game.Label}    ·    {game.Start.ToLocalTime():g}   —   {game.End?.ToLocalTime().ToString("g") ?? "Open"}")) +
-                (data.Games.Count > 5 ? $"\nShowing the newest 5 of {data.Games.Count}." : "");
-            if (data.Selected is null || data.Series is not { Points.Count: > 0 } series)
+            var data = await Task.Run(() => Read(selected, game, _from, to));
+            if (_closed || _pending) return;
+            _updating = true;
+            try
             {
-                Message.Text = data.Selected is null ? "No numeric readings recorded yet. Refresh after the service collects samples."
-                    : "No fresh readings in this range. Try a longer interval.";
+                if (Metric.ItemsSource is not string[] names || !names.SequenceEqual(data.Names))
+                    Metric.ItemsSource = data.Names;
+                Metric.SelectedItem = data.Selected;
+                _games = data.Games;
+                string[] choices = ["Entire time range", .. _games.Select(GameLabel)];
+                if (Session.ItemsSource is not string[] previous || !previous.SequenceEqual(choices))
+                    Session.ItemsSource = choices;
+                Session.SelectedIndex = game is null ? 0 : data.Detail is null ? -1 :
+                    1 + Array.FindIndex(_games, item => item.Id == data.Detail.Session.Id);
+            }
+            finally { _updating = false; }
+
+            if (game is not null && data.Selected is not null && data.Detail is null)
+            {
+                Message.Text = "Session unavailable, outside this range or overlapping another record. Choose a session or the entire range.";
                 return;
             }
+            if (data.Detail is { } detail)
+            {
+                _selectedGame = detail.Session;
+                _from = detail.From;
+                to = detail.ToExclusive;
+                _duration = to - _from;
+                Interval.Text = $"Session window: {_from.ToLocalTime():d MMM HH:mm:ss.fff zzz} to {to.ToLocalTime():d MMM HH:mm:ss.fff zzz} (exclusive)." +
+                    (detail.Session.IsOpen ? " Open record, not proof the game is still running." : "");
+            }
+            else Interval.Text = _games.Length == 0 ? "No gaming sessions recorded in this range." :
+                "Choose from up to five recent gaming sessions to narrow the chart.";
+            if (data.Selected is null || data.Series is not { Points.Count: > 0 } series)
+            {
+                Message.Text = data.Selected is null ? "No matching numeric series. Choose a recorded metric or refresh."
+                    : "No retained fresh readings in this window. Try another metric or time range.";
+                return;
+            }
+            Explanation.Visibility = data.RollingP1 ? Visibility.Visible : Visibility.Collapsed;
             Heading.Text = data.Selected;
             var chart = _chart = new HistoryChart(series);
             Average.Text = Format(chart.Mean);
@@ -134,7 +191,7 @@ public sealed partial class HistoryWindow : Window
             High.Text = chart.Minimum == chart.Maximum ? "" : Maximum.Text;
             Low.Text = chart.Minimum == chart.Maximum ? "" : Minimum.Text;
             Middle.Text = Format(chart.Minimum / 2 + chart.Maximum / 2);
-            var pattern = _duration.TotalHours >= 24 ? "d MMM HH:mm" : "HH:mm";
+            var pattern = _duration.TotalHours >= 24 ? "d MMM HH:mm" : _duration.TotalMinutes < 5 ? "HH:mm:ss" : "HH:mm";
             StartTime.Text = _from.ToLocalTime().ToString(pattern);
             MidTime.Text = (_from + _duration / 2).ToLocalTime().ToString(pattern);
             EndTime.Text = to.ToLocalTime().ToString(pattern);
@@ -144,7 +201,8 @@ public sealed partial class HistoryWindow : Window
                 HistoryResolution.Minute => "Minute means with range",
                 _ => "Hourly means with range"
             };
-            Caption.Text = _summary = $"{chart.Count:N0} samples    ·    {resolution}    ·    Local time";
+            Caption.Text = _summary = $"{chart.Count:N0} samples    ·    {resolution}    ·    Local time" +
+                (chart.Segments.Count > 1 ? $"    ·    {chart.Segments.Count - 1} gaps" : "");
             Message.Visibility = Visibility.Collapsed;
             Report.Visibility = Visibility.Visible;
             Draw();
@@ -159,7 +217,11 @@ public sealed partial class HistoryWindow : Window
         finally
         {
             _reading = false;
-            if (!_closed) Metric.IsEnabled = Span.IsEnabled = Refresh.IsEnabled = true;
+            if (_pending && !_closed)
+            {
+                _pending = false;
+                Reload();
+            }
         }
     }
 
@@ -170,7 +232,7 @@ public sealed partial class HistoryWindow : Window
 
     private void OnWindowSizeChanged(object sender, SizeChangedEventArgs args)
     {
-        if (Chart is not null) Chart.Height = Math.Clamp(args.NewSize.Height - 415, 110, 340);
+        if (Chart is not null) Chart.Height = Math.Clamp(args.NewSize.Height - 465, 110, 340);
     }
 
     private void OnPlotSizeChanged(object sender, SizeChangedEventArgs args) => Draw();
