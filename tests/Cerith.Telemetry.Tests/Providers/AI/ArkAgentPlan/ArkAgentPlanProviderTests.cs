@@ -11,6 +11,7 @@ using System.Text.Json;
 using System.Threading;
 using System.Threading.Tasks;
 using Cerith.Core;
+using Cerith.Core.History;
 using Cerith.TelemetryService.Providers.AI.ArkAgentPlan;
 using Microsoft.VisualStudio.TestTools.UnitTesting;
 
@@ -61,11 +62,13 @@ public sealed class ArkAgentPlanProviderTests
               "items": [
                 {
                   "product": "agent-plan-team",
+                  "error": "private-team-canary",
                   "subscribed": true,
                   "periods": [{"label": "weekly", "used": 900, "total": 1000, "percent": 90}]
                 },
                 {
                   "product": "agent-plan",
+                  "edition": "personal",
                   "tier": "medium",
                   "subscribed": true,
                   "periods": [
@@ -541,9 +544,8 @@ public sealed class ArkAgentPlanProviderTests
               ]}]
             }
             """);
-        var identity = ArkAgentPlanParser.Parse(usagePayload).Identity!;
         using var harness = new Harness(_ => Task.FromResult(ArkCliResult.Success(
-            usagePayload, null, "cli_failed", false, CreateUsagePayload(identity))));
+            usagePayload, null, "cli_failed", false, usagePayload)));
 
         var snapshots = await ReadAfterPollAsync(harness);
 
@@ -555,6 +557,97 @@ public sealed class ArkAgentPlanProviderTests
         Assert.AreEqual(8m, snapshots[8].Value!.Value.AsDecimal());
         Assert.AreEqual(MetricState.Fresh, snapshots[12].State);
         Assert.AreEqual(18m, snapshots[12].Value!.Value.AsDecimal());
+    }
+
+    [TestMethod]
+    public async Task PublishesTheLastVerifiedPlanWithoutReplayingEarlierWindows()
+    {
+        var identity = new ArkAgentPlanIdentity("sso", false, "user-A", "account-A", "cn-beijing",
+            "default", "profile-A");
+        var initial = CreateUsagePayload(identity);
+        var latest = CreateUsagePayload(identity, used: 6);
+        using var harness = new Harness(_ => Task.FromResult(ArkCliResult.SuccessWithDaily(
+            initial, CreateDailyPayload())), _ => latest);
+
+        var snapshots = await ReadAfterPollAsync(harness);
+        Assert.AreEqual(6m, snapshots[0].Value!.Value.AsDecimal());
+        Assert.AreEqual(60m, snapshots[2].Value!.Value.AsDecimal());
+        Assert.AreEqual(22.5m, snapshots[4].Value!.Value.AsDecimal());
+
+        using var missing = new Harness(_ => Task.FromResult(ArkCliResult.Success(initial)),
+            _ => CreateUsagePayload(identity, used: null));
+        Assert.IsTrue((await ReadAfterPollAsync(missing)).All(snapshot =>
+            snapshot.State == MetricState.Unavailable && snapshot.Value is null));
+    }
+
+    [TestMethod]
+    [DataRow("\"error\":\"private-canary\"")]
+    [DataRow("\"edition\":\"team\"")]
+    [DataRow("\"seat_id\":\"private-canary\"")]
+    [DataRow("\"subscr\\u0069bed\":false")]
+    public async Task NeverPublishesFailedTeamOrAmbiguousPersonalBuckets(string field)
+    {
+        var identity = new ArkAgentPlanIdentity("sso", false, "user-A", "account-A", "cn-beijing",
+            "default", "profile-A");
+        var valid = CreateUsagePayload(identity);
+        var invalid = Encoding.UTF8.GetBytes(Encoding.UTF8.GetString(valid).Replace(
+            "\"subscribed\":", field + ",\"subscribed\":", StringComparison.Ordinal));
+        foreach (var (first, last) in new[] { (invalid, valid), (valid, invalid) })
+        {
+            using var harness = new Harness(_ => Task.FromResult(ArkCliResult.SuccessWithDaily(
+                first, CreateDailyPayload())), _ => last);
+            var snapshots = await ReadAfterPollAsync(harness);
+            Assert.IsTrue(snapshots.All(snapshot => snapshot.State == MetricState.Error &&
+                snapshot.Value is null && snapshot.ErrorCode is
+                    "identity_unverified" or "source_error" or "scope_unsupported" or "schema_invalid"));
+        }
+    }
+
+    [TestMethod]
+    public async Task TenantChangesInvalidateInFlightReadAndSplitOpaqueHistoryScope()
+    {
+        var identity = new ArkAgentPlanIdentity("sso", false, "user-A", "account-A", "cn-beijing",
+            "default", "profile-A");
+        var a = CreateUsagePayload(identity with { Tenant = "tenant-A" });
+        var b = CreateUsagePayload(identity with { Tenant = "tenant-B" });
+        var response = ArkCliResult.Success(a, a);
+        using var harness = new Harness(_ => Task.FromResult(response));
+        var first = await ReadAfterPollAsync(harness);
+        response = ArkCliResult.Success(a, b);
+        var crossed = await ReadAfterPollAsync(harness);
+        Assert.IsTrue(crossed.All(snapshot => snapshot.State == MetricState.Error &&
+            snapshot.ErrorCode == "identity_changed" && snapshot.Value is null));
+        response = ArkCliResult.Success(b, b);
+        var second = await ReadAfterPollAsync(harness);
+        Assert.AreEqual(MetricState.Fresh, first[0].State);
+        Assert.AreEqual(MetricState.Fresh, second[0].State);
+        var directory = Directory.CreateTempSubdirectory("cerith-agent-plan-");
+        try
+        {
+            var path = Path.Combine(directory.FullName, "history.db");
+            using (var store = HistoryStore.OpenWriter(path, harness.Registry))
+            {
+                store.Append([first[0], second[0]]);
+                Assert.AreEqual(2, store.ReadCatalog().Count);
+            }
+            Assert.IsFalse(Encoding.UTF8.GetString(File.ReadAllBytes(path)).Contains("tenant-", StringComparison.Ordinal));
+        }
+        finally { directory.Delete(recursive: true); }
+    }
+
+    [TestMethod]
+    public async Task DuplicateDailyQuotaIsNotAllowedToOverrideTheReportedAmount()
+    {
+        var identity = new ArkAgentPlanIdentity("sso", false, "user-A", "account-A", "cn-beijing",
+            "default", "profile-A");
+        var daily = Encoding.UTF8.GetBytes(Encoding.UTF8.GetString(CreateDailyPayload()).Replace(
+            "\"Quota\":", "\"Quota\":\"50\",\"Quota\":", StringComparison.Ordinal));
+        using var harness = new Harness(_ => Task.FromResult(ArkCliResult.SuccessWithDaily(
+            CreateUsagePayload(identity), daily)));
+        var snapshots = await ReadAfterPollAsync(harness);
+        Assert.AreEqual(2m, snapshots[0].Value!.Value.AsDecimal());
+        Assert.IsTrue(snapshots.Skip(4).Take(4).All(snapshot => snapshot.State == MetricState.Error &&
+            snapshot.ErrorCode == "schema_invalid" && snapshot.Value is null));
     }
 
     [TestMethod]
@@ -791,7 +884,7 @@ public sealed class ArkAgentPlanProviderTests
     }
 
     private static byte[] CreateUsagePayload(ArkAgentPlanIdentity identity, string? tier = "medium",
-        bool subscribed = true) =>
+        bool subscribed = true, int? used = 2) =>
         JsonSerializer.SerializeToUtf8Bytes(new
         {
             viewer = new
@@ -800,6 +893,7 @@ public sealed class ArkAgentPlanProviderTests
                 is_root = identity.IsRoot,
                 user_id = identity.UserId,
                 account_id = identity.AccountId,
+                tenant = identity.Tenant,
                 profile = identity.Profile,
                 region = identity.Region,
                 project_name = identity.ProjectName
@@ -811,7 +905,7 @@ public sealed class ArkAgentPlanProviderTests
                     product = "agent-plan",
                     tier,
                     subscribed,
-                    periods = new[] { new { label = "5h", used = 2, total = 10, percent = 20 } }
+                    periods = used is null ? null : new[] { new { label = "5h", used, total = 10, percent = used * 10 } }
                 }
             }
         });

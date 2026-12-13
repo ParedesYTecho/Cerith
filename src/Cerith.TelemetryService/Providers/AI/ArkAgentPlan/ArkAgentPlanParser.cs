@@ -23,7 +23,8 @@ internal sealed record ArkAgentPlanIdentity(
     string? AccountId,
     string? Region,
     string? ProjectName,
-    string? Profile = null)
+    string? Profile = null,
+    string? Tenant = null)
 {
     public override string ToString() => nameof(ArkAgentPlanIdentity);
 
@@ -32,7 +33,8 @@ internal sealed record ArkAgentPlanIdentity(
         (UserId is null) == (current.UserId is null) &&
         (Region is null) == (current.Region is null) &&
         (ProjectName is null) == (current.ProjectName is null) &&
-        (Profile is null) == (current.Profile is null);
+        (Profile is null) == (current.Profile is null) &&
+        (Tenant is null) == (current.Tenant is null);
 
     public bool MatchesCurrent(ArkAgentPlanIdentity current) =>
         StringComparer.Ordinal.Equals(AuthMethod, current.AuthMethod) &&
@@ -41,7 +43,8 @@ internal sealed record ArkAgentPlanIdentity(
         StringComparer.Ordinal.Equals(UserId, current.UserId) &&
         StringComparer.Ordinal.Equals(Region, current.Region) &&
         StringComparer.Ordinal.Equals(ProjectName, current.ProjectName) &&
-        StringComparer.Ordinal.Equals(Profile, current.Profile);
+        StringComparer.Ordinal.Equals(Profile, current.Profile) &&
+        StringComparer.Ordinal.Equals(Tenant, current.Tenant);
 }
 
 internal sealed record ArkAgentPlanReading(
@@ -66,6 +69,11 @@ internal sealed record ArkAgentPlanReading(
 internal static class ArkAgentPlanParser
 {
     internal const int MaxPayloadBytes = 1024 * 1024;
+    private static readonly JsonDocumentOptions DocumentOptions = new()
+    {
+        MaxDepth = 32,
+        AllowDuplicateProperties = false
+    };
     private static readonly Regex OffsetTimestamp = new(
         @"^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:\d{2})$",
         RegexOptions.CultureInvariant | RegexOptions.Compiled);
@@ -75,7 +83,7 @@ internal static class ArkAgentPlanParser
         if (payload.Length > MaxPayloadBytes) return ArkAgentPlanReading.Failure("response_too_large");
 
         JsonDocument document;
-        try { document = JsonDocument.Parse(payload, new JsonDocumentOptions { MaxDepth = 32 }); }
+        try { document = JsonDocument.Parse(payload, DocumentOptions); }
         catch (JsonException) { return ArkAgentPlanReading.Failure("schema_invalid"); }
 
         using (document)
@@ -106,6 +114,12 @@ internal static class ArkAgentPlanParser
             }
 
             if (!found) return ArkAgentPlanReading.Missing(identity);
+            if (selected.TryGetProperty("error", out var error) && error.ValueKind != JsonValueKind.Null)
+                return ArkAgentPlanReading.Failure("source_error");
+            if ((selected.TryGetProperty("edition", out var edition) &&
+                 (edition.ValueKind != JsonValueKind.String || !edition.ValueEquals("personal"))) ||
+                (selected.TryGetProperty("seat_id", out var seat) && seat.ValueKind != JsonValueKind.Null))
+                return ArkAgentPlanReading.Failure("scope_unsupported");
             if (!selected.TryGetProperty("subscribed", out var subscribed) ||
                 subscribed.ValueKind is not (JsonValueKind.True or JsonValueKind.False))
                 return ArkAgentPlanReading.Failure("schema_invalid");
@@ -145,7 +159,7 @@ internal static class ArkAgentPlanParser
         if (payload.Length > MaxPayloadBytes) return DailyFailure("response_too_large");
 
         JsonDocument document;
-        try { document = JsonDocument.Parse(payload, new JsonDocumentOptions { MaxDepth = 32 }); }
+        try { document = JsonDocument.Parse(payload, DocumentOptions); }
         catch (JsonException) { return DailyFailure("schema_invalid"); }
 
         using (document)
@@ -204,7 +218,8 @@ internal static class ArkAgentPlanParser
             !TryReadRequiredString(viewer, "account_id", out var accountId) ||
             !TryReadOptionalString(viewer, "region", out var region) ||
             !TryReadOptionalString(viewer, "project_name", out var projectName) ||
-            !TryReadOptionalString(viewer, "profile", out var profile))
+            !TryReadOptionalString(viewer, "profile", out var profile) ||
+            !TryReadOptionalString(viewer, "tenant", out var tenant))
             return false;
 
         var hasUser = !string.IsNullOrWhiteSpace(userId);
@@ -212,7 +227,7 @@ internal static class ArkAgentPlanParser
             !isRoot && !hasUser)
             return false;
 
-        identity = new ArkAgentPlanIdentity(authMethod, isRoot, userId, accountId, region, projectName, profile);
+        identity = new ArkAgentPlanIdentity(authMethod, isRoot, userId, accountId, region, projectName, profile, tenant);
         return true;
     }
 

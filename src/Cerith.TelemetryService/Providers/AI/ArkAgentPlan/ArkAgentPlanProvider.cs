@@ -100,10 +100,12 @@ internal sealed class ArkAgentPlanProvider : IDisposable
                              reading.IsSubscribed != currentReading.IsSubscribed ||
                              !StringComparer.Ordinal.Equals(reading.Tier, currentReading.Tier))
                         reading = ArkAgentPlanReading.Failure("identity_changed");
+                    else
+                        reading = currentReading;
                 }
                 if (reading.Identity is { } owner)
                     scope = _history.ForVerifiedOwner(owner.AuthMethod, owner.IsRoot.ToString(), owner.UserId,
-                        owner.AccountId, owner.Region, owner.ProjectName, owner.Profile);
+                        owner.AccountId, owner.Region, owner.ProjectName, owner.Profile, owner.Tenant);
                 points = reading.Points;
                 if (reading.Identity is not null && reading.IsSubscribed && !reading.HasDailyPeriod)
                 {
