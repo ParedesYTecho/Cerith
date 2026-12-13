@@ -333,13 +333,14 @@ public sealed class KiroQuotaProviderTests
     {
         const string script = """
             @echo off
+            setlocal EnableDelayedExpansion
             set /p "initialize="
-            echo %initialize% | findstr /C:initialize >nul
-            if errorlevel 1 exit /b 21
+            if not defined initialize exit /b 21
+            if "!initialize:initialize=!"=="!initialize!" exit /b 21
             echo {"jsonrpc":"2.0","id":1,"result":{"agentCapabilities":{"_meta":{"kiro":{"extensionMethods":["_kiro/account/getUsage"]}}}}}
             set /p "usage="
-            echo %usage% | findstr /C:getUsage >nul
-            if errorlevel 1 exit /b 22
+            if not defined usage exit /b 22
+            if "!usage:getUsage=!"=="!usage!" exit /b 22
             echo {"jsonrpc":"2.0","method":"_kiro/error/rate_limit","params":{"opaque":true}}
             """;
 
@@ -365,13 +366,14 @@ public sealed class KiroQuotaProviderTests
     {
         const string script = """
             @echo off
+            setlocal EnableDelayedExpansion
             set /p "initialize="
-            echo %initialize% | findstr /C:initialize >nul
-            if errorlevel 1 exit /b 21
+            if not defined initialize exit /b 21
+            if "!initialize:initialize=!"=="!initialize!" exit /b 21
             echo {"jsonrpc":"2.0","id":1,"result":{"agentCapabilities":{"_meta":{"kiro":{"extensionMethods":["_kiro/account/getUsage"]}}}}}
             set /p "usage="
-            echo %usage% | findstr /C:getUsage >nul
-            if errorlevel 1 exit /b 22
+            if not defined usage exit /b 22
+            if "!usage:getUsage=!"=="!usage!" exit /b 22
             echo {"jsonrpc":"2.0","id":2,"result":{"synthetic":true}}
             """;
 
@@ -1405,7 +1407,8 @@ public sealed class KiroQuotaProviderTests
             if not "%leaf:~0,11%"=="CerithKiro-" exit /b 22
             if /i not "%KIRO_AGENT_CONFIG_DIR%"=="%TEMP%%leaf%" exit /b 23
             if not exist "%KIRO_AGENT_CONFIG_DIR%\." exit /b 24
-            for /f "eol=| delims=" %%F in ('dir /a /b "%KIRO_AGENT_CONFIG_DIR%" 2^>nul') do exit /b 25
+            dir /a /b "%KIRO_AGENT_CONFIG_DIR%" >inventory.txt 2>nul
+            for %%F in (inventory.txt) do if not "%%~zF"=="0" exit /b 25
             if defined SYNTHETIC_MARKER echo canary>"%KIRO_AGENT_CONFIG_DIR%\synthetic.marker"
             set /p "initialize="
             if not defined initialize exit /b 26
@@ -1414,9 +1417,13 @@ public sealed class KiroQuotaProviderTests
             if not defined usage exit /b 27
             echo %SYNTHETIC_ACP_RESPONSE%
             """;
-        var (startInfo, scriptPath) = CreateCommandStartInfo(script);
+        // A valid temp path can contain shell syntax even without spaces.
+        var fixture = Directory.CreateTempSubdirectory("CerithAcp&Fixture-");
+        var (startInfo, scriptPath) = CreateCommandStartInfo(script, fixture.FullName);
         try
         {
+            Assert.AreEqual(fixture.FullName, startInfo.WorkingDirectory);
+            Assert.AreEqual(Path.GetFileName(scriptPath), startInfo.ArgumentList[^1]);
             startInfo.Environment["KIRO_AGENT_CONFIG_DIR"] = leaveMarker ? null : "synthetic-inherited";
             startInfo.Environment["SYNTHETIC_MARKER"] = leaveMarker ? "1" : null;
             startInfo.Environment["SYNTHETIC_ACP_RESPONSE"] = response;
@@ -1431,6 +1438,8 @@ public sealed class KiroQuotaProviderTests
         finally
         {
             File.Delete(scriptPath);
+            File.Delete(Path.Combine(fixture.FullName, "inventory.txt"));
+            fixture.Delete(recursive: false);
         }
     }
 
@@ -1453,25 +1462,28 @@ public sealed class KiroQuotaProviderTests
         return startInfo;
     }
 
-    private static (ProcessStartInfo StartInfo, string ScriptPath) CreateCommandStartInfo(string script)
+    private static (ProcessStartInfo StartInfo, string ScriptPath) CreateCommandStartInfo(string script,
+        string? workingDirectory = null)
     {
         var windows = Environment.GetFolderPath(Environment.SpecialFolder.Windows);
-        var scriptPath = Path.Combine(Path.GetTempPath(), $"cerith-kiro-acp-{Guid.NewGuid():N}.cmd");
+        workingDirectory ??= Path.GetTempPath();
+        var scriptName = $"cerith-kiro-acp-{Guid.NewGuid():N}.cmd";
+        var scriptPath = Path.Combine(workingDirectory, scriptName);
         var command = script.Replace("\r\n", "\n", StringComparison.Ordinal)
             .Replace("\n", "\r\n", StringComparison.Ordinal);
         File.WriteAllText(scriptPath, command, new UTF8Encoding(encoderShouldEmitUTF8Identifier: false));
 
         var startInfo = new ProcessStartInfo(Path.Combine(windows, "System32", "cmd.exe"));
+        startInfo.WorkingDirectory = workingDirectory;
         startInfo.ArgumentList.Add("/D");
         startInfo.ArgumentList.Add("/Q");
         startInfo.ArgumentList.Add("/C");
-        startInfo.ArgumentList.Add(scriptPath);
+        startInfo.ArgumentList.Add(scriptName);
         startInfo.Environment.Clear();
         startInfo.Environment["SystemRoot"] = windows;
         startInfo.Environment["WINDIR"] = windows;
         startInfo.Environment["TEMP"] = Path.GetTempPath();
         startInfo.Environment["TMP"] = Path.GetTempPath();
-        startInfo.Environment["PATH"] = Environment.GetEnvironmentVariable("PATH") ?? string.Empty;
         return (startInfo, scriptPath);
     }
 
