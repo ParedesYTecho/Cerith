@@ -5,6 +5,7 @@ using System.IO;
 using System.IO.Pipes;
 using System.Linq;
 using System.Threading;
+using System.Threading.Channels;
 using System.Threading.Tasks;
 using Cerith.Core;
 using Cerith.WidgetHost;
@@ -316,6 +317,131 @@ public sealed class MetricSubscriptionTests
             subscription.Updated -= onWaiting;
         }
         finally { stop.Cancel(); await run.WaitAsync(TimeSpan.FromSeconds(5)); }
+    }
+
+    [TestMethod]
+    [DataRow("game.fps.display", "rate", "FPS")]
+    [DataRow("game.frametime.display", "duration", "ms")]
+    [DataRow("game.fps.display.p01", "rate", "FPS")]
+    public async Task SilentMeasuredFrameClearsBothConsumersAndRecoversOnTheSamePipe(
+        string metric, string semantic, string unit)
+    {
+        using var stop = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+        var clock = new FrameClock();
+        var id = new MetricId(metric);
+        var name = Name();
+        using var peer = Peer(name);
+        var accepted = Accept(peer, new(id, "Frames", semantic, MetricValueKind.Double, unit: unit), stop.Token);
+        var subscription = new MetricSubscription(id, new(), name, clock);
+        var spec = new MetricPresentationSpec(id, "0");
+        var trend = new MetricSparklineSequence(new(spec, 0, 100));
+        var updates = Channel.CreateUnbounded<MetricPresentationResult>();
+        subscription.Updated += row =>
+        {
+            trend.Apply(row.Descriptor, row.Snapshot);
+            // Time spent painting counts against the same budget.
+            if (row.Snapshot?.Value?.AsDouble() == 42) clock.Advance(TimeSpan.FromMilliseconds(100));
+        };
+        subscription.Updated += row => updates.Writer.TryWrite(MetricPresentation.Create(spec, row));
+        var run = subscription.RunAsync(stop.Token);
+        Task Send(double amount) => MetricIpcProtocol.WriteSnapshotAsync(peer,
+            new(id, MetricValue.From(amount), DateTimeOffset.UnixEpoch, MetricState.Fresh,
+                MetricConfidence.Measured, "PresentMon"), stop.Token);
+        try
+        {
+            Assert.AreEqual(id, await accepted.WaitAsync(stop.Token));
+            Assert.AreEqual("Waiting", (await updates.Reader.ReadAsync(stop.Token)).StateText);
+            Assert.IsFalse(clock.HasTimer);
+            await Send(41);
+            var first = await clock.Next(stop.Token);
+            Assert.AreEqual(TimeSpan.FromSeconds(2), first.Due);
+            Assert.AreEqual("41 " + unit, (await updates.Reader.ReadAsync(stop.Token)).ValueText);
+            clock.Advance(TimeSpan.FromMilliseconds(500));
+            await Send(42);
+            var next = await clock.Next(stop.Token);
+            await first.Disposed.WaitAsync(stop.Token);
+            Assert.AreEqual(TimeSpan.FromMilliseconds(1900), next.Due);
+            Assert.AreEqual("42 " + unit, (await updates.Reader.ReadAsync(stop.Token)).ValueText);
+            Assert.AreNotEqual(0, trend.Samples.Count);
+            clock.Advance(next.Due);
+            next.Fire();
+            var cleared = await updates.Reader.ReadAsync(stop.Token);
+            Assert.AreEqual("Waiting", cleared.StateText);
+            Assert.AreEqual(MetricState.Unavailable, cleared.State);
+            Assert.AreEqual("—", cleared.ValueText);
+            Assert.AreEqual(0, trend.Samples.Count);
+            Assert.IsNull(subscription.Snapshot);
+            Assert.AreEqual(id, subscription.Descriptor?.Id);
+            Assert.IsFalse(clock.HasTimer);
+
+            await Send(43);
+            var recovered = await clock.Next(stop.Token);
+            Assert.AreEqual("43 " + unit, (await updates.Reader.ReadAsync(stop.Token)).ValueText);
+            Assert.AreEqual(1, trend.Samples.Count);
+
+            // A suspended dispatcher can resume with data before the timer callback runs.
+            clock.Advance(TimeSpan.FromSeconds(3));
+            await Send(44);
+            var resumed = await clock.Next(stop.Token);
+            await recovered.Disposed.WaitAsync(stop.Token);
+            Assert.AreEqual("Waiting", (await updates.Reader.ReadAsync(stop.Token)).StateText);
+            Assert.AreEqual("44 " + unit, (await updates.Reader.ReadAsync(stop.Token)).ValueText);
+            Assert.AreEqual(1, trend.Samples.Count);
+            stop.Cancel();
+            await run.WaitAsync(TimeSpan.FromSeconds(5));
+            await resumed.Disposed.WaitAsync(TimeSpan.FromSeconds(5));
+            Assert.IsFalse(updates.Reader.TryRead(out _));
+        }
+        finally { stop.Cancel(); await run.WaitAsync(TimeSpan.FromSeconds(5)); }
+    }
+
+    [TestMethod]
+    [DataRow("ai.codex.quota.primary.remaining", "Codex.Usage.ReadOnly.v1", MetricState.Fresh, MetricConfidence.Measured)]
+    [DataRow("game.fps.display.extra", "PresentMon", MetricState.Fresh, MetricConfidence.Measured)]
+    [DataRow("game.fps.display", "example", MetricState.Fresh, MetricConfidence.Measured)]
+    [DataRow("game.fps.display", "PresentMon", MetricState.Stale, MetricConfidence.Measured)]
+    [DataRow("game.fps.display", "PresentMon", MetricState.Fresh, MetricConfidence.Estimated)]
+    public void FrameDeadlineDoesNotApplyToOtherMetricsOrStates(
+        string id, string source, MetricState state, MetricConfidence confidence)
+    {
+        Assert.IsFalse(MetricSubscription.IsMeasuredFrame(new(new(id), MetricValue.From(50d),
+            DateTimeOffset.UnixEpoch, state, confidence, source)));
+    }
+
+    private sealed class FrameClock : TimeProvider
+    {
+        private readonly Channel<Deadline> _timers = Channel.CreateUnbounded<Deadline>();
+        private long _ticks;
+        public override long TimestampFrequency => TimeSpan.TicksPerSecond;
+        public override long GetTimestamp() => Interlocked.Read(ref _ticks);
+        public override DateTimeOffset GetUtcNow() => throw new InvalidOperationException("Use monotonic time only.");
+        public void Advance(TimeSpan amount) => Interlocked.Add(ref _ticks, amount.Ticks);
+        public bool HasTimer => _timers.Reader.TryPeek(out _);
+        public ValueTask<Deadline> Next(CancellationToken token) => _timers.Reader.ReadAsync(token);
+
+        public override ITimer CreateTimer(TimerCallback callback, object? state, TimeSpan dueTime, TimeSpan period)
+        {
+            if (period != Timeout.InfiniteTimeSpan) throw new InvalidOperationException("Expected a one-shot deadline.");
+            var timer = new Deadline(callback, state, dueTime);
+            _timers.Writer.TryWrite(timer);
+            return timer;
+        }
+
+        internal sealed class Deadline(TimerCallback callback, object? state, TimeSpan due) : ITimer
+        {
+            private TimerCallback? _callback = callback;
+            public TimeSpan Due { get; } = due;
+            private readonly TaskCompletionSource _disposed = Signal();
+            public Task Disposed => _disposed.Task;
+            public void Fire() => Interlocked.Exchange(ref _callback, null)?.Invoke(state);
+            public void Dispose()
+            {
+                Interlocked.Exchange(ref _callback, null);
+                _disposed.TrySetResult();
+            }
+            public ValueTask DisposeAsync() { Dispose(); return ValueTask.CompletedTask; }
+            public bool Change(TimeSpan dueTime, TimeSpan period) => throw new NotSupportedException();
+        }
     }
 
     [TestMethod]

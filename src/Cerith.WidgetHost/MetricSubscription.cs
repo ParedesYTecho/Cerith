@@ -14,8 +14,11 @@ namespace Cerith.WidgetHost;
 internal enum MetricConnectionState { Connecting, Waiting, Connected, Unavailable }
 
 // State and consumer registration stay on the caller's context (the WinUI thread in production).
-internal sealed class MetricSubscription(MetricId metricId, MetricConnectionAttempt connectionAttempt, string pipeName)
+internal sealed class MetricSubscription(MetricId metricId, MetricConnectionAttempt connectionAttempt, string pipeName,
+    TimeProvider? frameClock = null)
 {
+    private static readonly TimeSpan FrameSilence = TimeSpan.FromSeconds(2);
+    private readonly TimeProvider _clock = frameClock ?? TimeProvider.System;
     private int _running;
 
     public MetricId MetricId { get; } = metricId ?? throw new ArgumentNullException(nameof(metricId));
@@ -55,11 +58,19 @@ internal sealed class MetricSubscription(MetricId metricId, MetricConnectionAtte
                     ConnectionState = MetricConnectionState.Waiting;
                     Notify();
 
-                    await foreach (var snapshot in client.ReadSnapshotsAsync(cancellationToken))
+                    await using var frames = client.ReadSnapshotsAsync(cancellationToken).GetAsyncEnumerator();
+                    long? frameArrival = null;
+                    while (true)
                     {
+                        var next = frames.MoveNextAsync();
+                        bool received = frameArrival is long arrival
+                            ? await WaitForFrameAsync(next.AsTask(), arrival, cancellationToken)
+                            : await next;
+                        if (!received) break;
                         cancellationToken.ThrowIfCancellationRequested();
                         Descriptor = client.Descriptor;
-                        Snapshot = snapshot;
+                        Snapshot = frames.Current;
+                        frameArrival = IsMeasuredFrame(Snapshot) ? _clock.GetTimestamp() : null;
                         ConnectionState = MetricConnectionState.Connected;
                         Notify();
                     }
@@ -87,6 +98,37 @@ internal sealed class MetricSubscription(MetricId metricId, MetricConnectionAtte
             ConnectionState = MetricConnectionState.Unavailable;
             Volatile.Write(ref _running, 0);
         }
+    }
+
+    internal static bool IsMeasuredFrame(MetricSnapshot sample) => sample is
+    {
+        Source: "PresentMon", State: MetricState.Fresh, Confidence: MetricConfidence.Measured,
+        Value: { Kind: MetricValueKind.Double },
+        MetricId.Value: "game.fps.display" or "game.frametime.display" or "game.fps.display.p01"
+    };
+
+    private async ValueTask<bool> WaitForFrameAsync(Task<bool> next, long arrival, CancellationToken stop)
+    {
+        var elapsed = _clock.GetElapsedTime(arrival);
+        if (elapsed >= TimeSpan.Zero && elapsed < FrameSilence)
+        {
+            try
+            {
+                var received = await next.WaitAsync(FrameSilence - elapsed, _clock);
+                // After a pause the pipe can win the race with a delayed timer callback.
+                if (!received || _clock.GetElapsedTime(arrival) < FrameSilence) return received;
+            }
+            catch (TimeoutException) { }
+        }
+        // Expire only the display. Keep the descriptor, the pipe and the pending read.
+        // A subsequent frame can recover without a new subscription or a fabricated sample.
+        if (!stop.IsCancellationRequested)
+        {
+            Snapshot = null;
+            ConnectionState = MetricConnectionState.Waiting;
+            Notify();
+        }
+        return await next;
     }
 
     private void Notify()
