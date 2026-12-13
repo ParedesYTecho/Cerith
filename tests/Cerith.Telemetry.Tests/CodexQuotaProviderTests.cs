@@ -1245,6 +1245,53 @@ public sealed class CodexQuotaProviderTests
     }
 
     [TestMethod]
+    [DataRow("true", "route_unsupported")]
+    [DataRow("null", "auth_identity_invalid")]
+    [DataRow("\"false\"", "auth_identity_invalid")]
+    [DataRow("true,\"chatgpt_account_is_fedramp\":false", "auth_identity_invalid")]
+    public async Task RestrictedOrAmbiguousWorkspaceCannotSendOrdinaryUsageRequest(string claim, string errorCode)
+    {
+        using var harness = new Harness();
+        harness.WriteAuth("canary-access", "canary-account", "canary-subject", "canary-user", claim);
+        var auth = harness.AuthReader.Read();
+        Assert.IsNull(auth.Identity);
+        Assert.IsFalse(auth.ToString().Contains("canary", StringComparison.Ordinal));
+        await harness.Provider.PollOnceAsync();
+        Assert.AreEqual(0, harness.Handler.Requests.Length);
+        Assert.IsTrue((await ReadAllAsync(harness)).All(snapshot =>
+            snapshot.Value is null && snapshot.State == MetricState.Error && snapshot.ErrorCode == errorCode));
+    }
+
+    [TestMethod]
+    public async Task DuplicateAuthEnvelopeCannotSelectAWorkspace()
+    {
+        using var harness = new Harness();
+        var file = Path.Combine(harness.Home, "auth.json");
+        var ambiguous = File.ReadAllText(file).Insert(1, "\"tokens\":{},");
+        File.WriteAllText(file, ambiguous);
+        await harness.Provider.PollOnceAsync();
+        Assert.AreEqual(0, harness.Handler.Requests.Length);
+        Assert.AreEqual("auth_file_invalid", (await ReadOneAsync(harness, Ids[0])).ErrorCode);
+    }
+
+    [TestMethod]
+    public async Task SwitchingToRestrictedRoutingClearsPreviousUsageWithoutSendingAgain()
+    {
+        using var harness = new Harness();
+        harness.WriteAuth("synthetic-access-A", "synthetic-account-primary", "synthetic-subject-A", "synthetic-user-A", "false");
+        harness.Handler.EnqueueJson(harness.Fixture);
+        await harness.Provider.PollOnceAsync();
+        Assert.AreEqual(MetricState.Fresh, (await ReadOneAsync(harness, Ids[0])).State);
+
+        harness.WriteAuth("synthetic-access-B", "synthetic-account-primary", "synthetic-subject-A", "synthetic-user-A", "true");
+        harness.Time.Advance(CodexQuotaProvider.PollInterval);
+        await harness.Provider.PollOnceAsync();
+        Assert.AreEqual(1, harness.Handler.Requests.Length);
+        Assert.IsTrue((await ReadAllAsync(harness)).All(snapshot =>
+            snapshot.Value is null && snapshot.State == MetricState.Error && snapshot.ErrorCode == "route_unsupported"));
+    }
+
+    [TestMethod]
     public async Task NonstandardConfiguredRouteDoesNotIssueARequest()
     {
         using var harness = new Harness();
@@ -1390,7 +1437,7 @@ public sealed class CodexQuotaProviderTests
             Provider = new CodexQuotaProvider(Registry, Bus, AuthReader, Client, Time, static _ => 0);
         }
 
-        public void WriteAuth(string token, string accountId, string subject, string userId)
+        public void WriteAuth(string token, string accountId, string subject, string userId, string? routingClaim = null)
         {
             var claim = JsonSerializer.Serialize(new Dictionary<string, object>
             {
@@ -1401,6 +1448,9 @@ public sealed class CodexQuotaProviderTests
                     chatgpt_account_id = accountId
                 }
             });
+            if (routingClaim is not null)
+                claim = claim.Replace("\"chatgpt_account_id\":", $"\"chatgpt_account_is_fedramp\":{routingClaim},\"chatgpt_account_id\":",
+                    StringComparison.Ordinal);
             var claimBytes = Encoding.UTF8.GetBytes(claim);
             var encoded = Convert.ToBase64String(claimBytes).TrimEnd('=').Replace('+', '-').Replace('/', '_');
             var idToken = "synthetic." + encoded + ".signature";

@@ -68,7 +68,7 @@ internal sealed class CodexQuotaAuthReader
             var bytes = ReadBounded(authPath);
             try
             {
-                using var document = JsonDocument.Parse(bytes, new JsonDocumentOptions { MaxDepth = 16 });
+                using var document = JsonDocument.Parse(bytes, new JsonDocumentOptions { MaxDepth = 16, AllowDuplicateProperties = false });
                 var root = document.RootElement;
                 if (root.ValueKind != JsonValueKind.Object ||
                     !root.TryGetProperty("auth_mode", out var mode) || mode.ValueKind != JsonValueKind.String ||
@@ -82,9 +82,10 @@ internal sealed class CodexQuotaAuthReader
                     !IsSafeHeaderValue(accessToken) || !IsSafeHeaderValue(accountId))
                     return CodexAuthRead.Error("auth_file_invalid");
 
-                if (!TryReadIdentityClaims(idToken, out var subject, out var userId, out var claimAccountId) ||
+                if (!TryReadIdentityClaims(idToken, out var subject, out var userId, out var claimAccountId, out var fedRamp) ||
                     !StringComparer.Ordinal.Equals(accountId, claimAccountId))
                     return CodexAuthRead.Error("auth_identity_invalid");
+                if (fedRamp) return CodexAuthRead.Unsupported("route_unsupported");
 
                 var key = _loadIdentityKey();
                 try
@@ -375,9 +376,10 @@ internal sealed class CodexQuotaAuthReader
     }
 
     private static bool TryReadIdentityClaims(string token, out string subject, out string userId,
-        out string accountId)
+        out string accountId, out bool fedRamp)
     {
         subject = userId = accountId = string.Empty;
+        fedRamp = false;
         var segments = token.Split('.');
         if (segments.Length != 3 || segments[1].Length is 0 or > 48 * 1024) return false;
         byte[]? bytes = null;
@@ -386,13 +388,18 @@ internal sealed class CodexQuotaAuthReader
             var payload = segments[1].Replace('-', '+').Replace('_', '/');
             payload = payload.PadRight((payload.Length + 3) / 4 * 4, '=');
             bytes = Convert.FromBase64String(payload);
-            using var document = JsonDocument.Parse(bytes, new JsonDocumentOptions { MaxDepth = 16 });
+            using var document = JsonDocument.Parse(bytes, new JsonDocumentOptions { MaxDepth = 16, AllowDuplicateProperties = false });
             var root = document.RootElement;
             if (!root.TryGetProperty("sub", out var sub) || sub.ValueKind != JsonValueKind.String ||
                 string.IsNullOrWhiteSpace(sub.GetString()) ||
                 !root.TryGetProperty("https://api.openai.com/auth", out var auth) || auth.ValueKind != JsonValueKind.Object ||
                 !TryGetBoundedString(auth, "chatgpt_user_id", 1024, out userId) ||
                 !TryGetBoundedString(auth, "chatgpt_account_id", 1024, out accountId)) return false;
+            if (auth.TryGetProperty("chatgpt_account_is_fedramp", out var route))
+            {
+                if (route.ValueKind is not (JsonValueKind.True or JsonValueKind.False)) return false;
+                fedRamp = route.GetBoolean();
+            }
             subject = sub.GetString()!;
             return subject.Length <= 4096;
         }
