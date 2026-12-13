@@ -393,6 +393,42 @@ public sealed class KiroQuotaProviderTests
     }
 
     [TestMethod]
+    [DataRow("""{"jsonrpc":"2.0","method":"_kiro/error/rate_limit","params":{}}""", "rate_limit_timing_unknown")]
+    [DataRow("""{"jsonrpc":"2.0","id":2,"id":2,"result":{}}""", "protocol_invalid")]
+    public async Task NonemptyAgentDirectoryDoesNotMaskAcpResult(string response, string expectedCode)
+    {
+        const string script = """
+            $dir = $env:KIRO_AGENT_CONFIG_DIR
+            if (!$dir -or ![IO.Path]::GetFileName($dir).StartsWith('CerithKiro-')) { exit 21 }
+            [IO.File]::WriteAllText([IO.Path]::Combine($dir, 'synthetic.marker'), 'canary')
+            $null = [Console]::In.ReadLine()
+            [Console]::WriteLine('{"jsonrpc":"2.0","id":1,"result":{"agentCapabilities":{"_meta":{"kiro":{"extensionMethods":["_kiro/account/getUsage"]}}}}}')
+            $null = [Console]::In.ReadLine()
+            [Console]::WriteLine($env:SYNTHETIC_ACP_RESPONSE)
+            """;
+        var startInfo = CreatePowerShellStartInfo(script);
+        startInfo.Environment["KIRO_AGENT_CONFIG_DIR"] = null;
+        startInfo.Environment["SYNTHETIC_ACP_RESPONSE"] = response;
+        var acquisition = await KiroAcpUsageClient.ReadAsync(TimeProvider.System, CancellationToken.None,
+            startInfo, TimeSpan.FromSeconds(10));
+        var directory = startInfo.Environment["KIRO_AGENT_CONFIG_DIR"]!;
+        StringAssert.StartsWith(directory, Path.Combine(Path.GetTempPath(), "CerithKiro-"));
+        var marker = Path.Combine(directory, "synthetic.marker");
+        try
+        {
+            Assert.AreEqual("canary", File.ReadAllText(marker));
+            Assert.AreEqual(expectedCode, acquisition.ErrorCode);
+            Assert.AreEqual(expectedCode == "protocol_invalid" ? KiroAcquisitionStatus.Error :
+                KiroAcquisitionStatus.RetrySuppressed, acquisition.Status);
+        }
+        finally
+        {
+            File.Delete(marker);
+            Directory.Delete(directory, recursive: false);
+        }
+    }
+
+    [TestMethod]
     public async Task AcpClientMapsMissingCliToUnavailableWithoutStartingAnInference()
     {
         var startInfo = new ProcessStartInfo(Path.Combine(Path.GetTempPath(), $"missing-kiro-{Guid.NewGuid():N}.exe"));

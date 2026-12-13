@@ -112,20 +112,27 @@ internal static class KiroAcpUsageClient
 
         // ACP V3 can rewrite V2 agents at startup, before it receives any RPC.
         // Redirect just that scan, not the CLI's login or settings directory.
+        DirectoryInfo agents;
         try
         {
-            var agents = Directory.CreateTempSubdirectory("CerithKiro-");
-            try
-            {
-                startInfo.Environment["KIRO_AGENT_CONFIG_DIR"] = agents.FullName;
-                return await ReadProcessAsync(timeProvider, cancellationToken, startInfo, requestTimeout)
-                    .ConfigureAwait(false);
-            }
-            finally { agents.Delete(recursive: false); }
+            agents = Directory.CreateTempSubdirectory("CerithKiro-");
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {
             return KiroAcquisition.Unavailable("acp_isolation_failed");
+        }
+
+        try
+        {
+            startInfo.Environment["KIRO_AGENT_CONFIG_DIR"] = agents.FullName;
+            return await ReadProcessAsync(timeProvider, cancellationToken, startInfo, requestTimeout)
+                .ConfigureAwait(false);
+        }
+        finally
+        {
+            // Never remove child-created files or mask the ACP result, failure or cancellation.
+            try { agents.Delete(recursive: false); }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { }
         }
     }
 
