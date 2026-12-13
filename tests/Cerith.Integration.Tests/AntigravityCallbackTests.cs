@@ -1,0 +1,198 @@
+#nullable enable
+
+using System;
+using System.IO;
+using System.Linq;
+using System.Text;
+using System.Threading;
+using System.Threading.Tasks;
+using Cerith.Core;
+using Cerith.Core.History;
+using Cerith.TelemetryService;
+using Cerith.WidgetHost;
+using Microsoft.VisualStudio.TestTools.UnitTesting;
+
+namespace Cerith.Integration.Tests;
+
+[TestClass]
+public sealed class AntigravityCallbackTests
+{
+    private static readonly StatusLineRelay Route = StatusLineRelay.Antigravity;
+    private static readonly DateTimeOffset At = new(2026, 12, 13, 11, 0, 0, TimeSpan.Zero);
+    private static readonly MetricId Count = new("ai.antigravity-callback.quota.3p-5h.remaining_count");
+    private static readonly MetricId Weekly = new("ai.antigravity-callback.quota.gemini-weekly.remaining");
+    private const string Event = """
+        {"product":"antigravity","version":"1.5.30","agent_state":"working","email":"private-canary",
+         "quota":{"3p-5h":{"remaining_amount":9007199254740993},"gemini-weekly":{"remaining_fraction":0.25}}}
+        """;
+
+    private string _local = "";
+
+    [TestInitialize]
+    public void Start() => _local = Directory.CreateTempSubdirectory("cerith-agy-callback-").FullName;
+
+    [TestCleanup]
+    public void Finish() => Directory.Delete(_local, true);
+
+    [TestMethod]
+    public async Task LegacyImportsAndClaudeDoNotEnableAnAntigravityCallback()
+    {
+        Assert.IsTrue(ManualQuota.IsCallbackGrant(Route.Grant));
+        Assert.IsFalse(ManualQuota.IsGrant(Route.Grant));
+        Assert.IsFalse(QuotaImport.Routes.Any(r => r.Grant == Route.Grant));
+        Assert.IsFalse(ManualQuota.IsCallback(Count, StatusLineRelay.Claude.Source));
+        Assert.IsFalse(ManualQuota.IsCallback(Count, "Antigravity.StatusLine.Import.v1"));
+        Assert.IsFalse(ManualQuota.IsCallback(new("ai.antigravity-statusline.quota.3p-5h.remaining_count"), Route.Source));
+        Assert.IsFalse(ManualQuota.IsCallback(new("ai.antigravity-callback.quota.other.remaining"), Route.Source));
+        SourcePermissions.Load(_local).Save(["antigravity", "antigravity-cli", "antigravity-statusline", "claude-callback"]);
+        using var input = new MemoryStream(Encoding.UTF8.GetBytes(Event));
+        Assert.AreEqual(2, await StatusLineRelay.CommandAsync(["--statusline", Route.Grant], input, _local));
+        Assert.AreEqual(0L, input.Position);
+        using var bus = new MetricBus(1);
+        var registry = new MetricRegistry();
+        await Route.RunAsync(registry, bus, _local, CancellationToken.None, Guid.NewGuid().ToString("N"))
+            .WaitAsync(TimeSpan.FromSeconds(2));
+        Assert.AreEqual(0, registry.Count);
+    }
+
+    private sealed class Clock : TimeProvider
+    {
+        internal TimeSpan Elapsed { get; set; }
+        public override long TimestampFrequency => TimeSpan.TicksPerSecond;
+        public override long GetTimestamp() => Elapsed.Ticks;
+    }
+
+    [TestMethod]
+    public void FractionAndCountHaveIndependentDeadlinesEvenWithoutAReset()
+    {
+        var clock = new Clock();
+        var state = new StatusLineRelay.Receipts(Route, clock);
+        state.Receive("""{"3p-5h":{"remaining_amount":0},"gemini-weekly":{"remaining_fraction":0.25}}"""u8.ToArray(), At);
+        var initial = state.Read(At).Single(r => r.MetricId == Count);
+        Assert.AreEqual(0L, initial.Value!.Value.AsInt64());
+        clock.Elapsed = TimeSpan.FromMinutes(9);
+        var change = """{"gemini-weekly":{"remaining_fraction":0.8},"3p-5h":{"remaining_amount":0}}"""u8.ToArray();
+        state.Receive(change, At.AddMinutes(9));
+        Assert.AreSame(initial, state.Read(At.AddMinutes(9)).Single(r => r.MetricId == Count));
+        clock.Elapsed = TimeSpan.FromMinutes(15);
+        state.Receive(change, At.AddMinutes(10));
+        var latest = state.Read(At.AddMinutes(10));
+        Assert.IsNull(latest.Single(r => r.MetricId == Count).Value);
+        Assert.AreEqual(80d, latest.Single(r => r.MetricId == Weekly).Value!.Value.AsDouble());
+        clock.Elapsed = TimeSpan.FromMinutes(24);
+        Assert.IsTrue(state.Read(At.AddMinutes(12)).All(r => r.Value is null));
+    }
+
+    [TestMethod]
+    [DataRow(true)]
+    [DataRow(false)]
+    public void WithdrawalAtResetRejectsTheSameRedrawEvenAcrossEmptyFrames(bool publish)
+    {
+        var clock = new Clock();
+        var state = new StatusLineRelay.Receipts(Route, clock);
+        var original = """
+            {"3p-5h":{"remaining_amount":18},"gemini-weekly":{"remaining_fraction":0.9,"reset_time":"2026-12-13T11:01:00Z"}}
+            """u8.ToArray();
+        state.Receive(original, At);
+        clock.Elapsed = TimeSpan.FromMinutes(1);
+        if (publish) Assert.IsNull(state.Read(At.AddMinutes(1)).Single(r => r.MetricId == Weekly).Value);
+        state.Receive(original, At.AddMinutes(1));
+        clock.Elapsed = TimeSpan.FromSeconds(61);
+        var corrected = At.AddSeconds(45);
+        state.Receive(original, corrected);
+        var one = state.Read(corrected).Single(r => r.Value is not null);
+        Assert.AreEqual(Count, one.MetricId);
+        Assert.AreEqual(At, one.ObservedAt);
+        state.Receive("{}"u8.ToArray(), corrected);
+        state.Receive(original, corrected);
+        Assert.IsTrue(state.Read(corrected).All(r => r.Value is null));
+
+        var changed = """
+            {"3p-5h":{"remaining_amount":17},"gemini-weekly":{"remaining_fraction":0.9,"reset_time":"2026-12-13T11:02:00Z"}}
+            """u8.ToArray();
+        state.Receive(changed, corrected);
+        Assert.AreEqual(4, state.Read(corrected).Count(r => r.Value is not null));
+    }
+
+    [TestMethod]
+    public void ResetWithdrawsOnlyItsGroupAndAnEmptyEventWithdrawsEverything()
+    {
+        var state = new StatusLineRelay.Receipts(Route);
+        state.Receive("""
+            {"3p-5h":{"remaining_amount":18},"gemini-weekly":{"remaining_fraction":0.9,"reset_time":"2026-12-13T11:01:00Z"}}
+            """u8.ToArray(), At);
+        Assert.AreEqual(4, state.Read(At).Count(r => r.Value is not null));
+        var active = state.Read(At.AddMinutes(1)).Single(r => r.Value is not null);
+        Assert.AreEqual(Count, active.MetricId);
+        Assert.AreEqual(18L, active.Value!.Value.AsInt64());
+        state.Receive("{}"u8.ToArray(), At.AddMinutes(1));
+        Assert.IsTrue(state.Read(At.AddMinutes(1)).All(r => r.Value is null && r.State == MetricState.Unavailable));
+    }
+
+    [TestMethod]
+    public async Task LocalEventReachesPipeWidgetAndIsolatedRawHistoryThenWithdrawsOnAuthentication()
+    {
+        SourcePermissions.Load(_local).Save([Route.Grant, "history"]);
+        var endpoint = "cerith-agy-callback-" + Guid.NewGuid().ToString("N");
+        var metrics = "cerith-metrics-" + Guid.NewGuid().ToString("N");
+        var path = Path.Combine(_local, "synthetic.db");
+        using var stop = new CancellationTokenSource(TimeSpan.FromSeconds(20));
+        using var bus = new MetricBus(1);
+        var registry = new MetricRegistry();
+        var server = new NamedPipeMetricServer(metrics, bus, registry).RunAsync(stop.Token);
+        await using var client = new NamedPipeMetricClient(metrics);
+        await client.ConnectAsync(Count, stop.Token);
+        var active = Route.RunAsync(registry, bus, _local, stop.Token, endpoint);
+        var start = DateTimeOffset.UtcNow;
+        try
+        {
+            Assert.AreEqual(16, registry.Count);
+            Assert.IsTrue(registry.GetSnapshot().All(d => ManualQuota.IsCallback(d.Id, Route.Source)));
+            using var store = HistoryStore.OpenWriter(path, registry);
+            var first = new TaskCompletionSource<MetricSnapshot>(TaskCreationOptions.RunContinuationsAsynchronously);
+            using var tap = bus.Tap(row =>
+            {
+                if (row.MetricId == Count) first.TrySetResult(row);
+            });
+            await using var frames = client.ReadSnapshotsAsync(stop.Token).GetAsyncEnumerator();
+            using var input = new MemoryStream(Encoding.UTF8.GetBytes(Event));
+            Assert.AreEqual(0, await Route.ForwardAsync(input, endpoint));
+            var received = await first.Task.WaitAsync(stop.Token);
+            Assert.IsTrue(await frames.MoveNextAsync());
+            var sample = frames.Current;
+            Assert.IsNull(sample.Scope);
+            Assert.AreEqual(Route.Source, sample.Source);
+            Assert.AreEqual(TimeSpan.FromHours(5), sample.WindowDuration);
+            Assert.AreEqual(MetricState.Stale, sample.State);
+            Assert.AreEqual(MetricConfidence.Unknown, sample.Confidence);
+            Assert.IsNotNull(client.Descriptor);
+            var view = MetricPresentation.Create(new(Count, "0.0"), client.Descriptor, sample);
+            Assert.AreEqual("9007199254740993", view.ValueText);
+            StringAssert.Contains(view.StateText, "Received");
+            Assert.AreEqual("Unverified", view.ConfidenceText);
+
+            Assert.IsNotNull(received.Scope);
+            Assert.AreEqual(1, store.Append([received]).Written);
+            var metric = store.ReadCatalog(numericOnly: true).Single();
+            Assert.AreEqual(Route.Source, metric.Source);
+            var to = DateTimeOffset.UtcNow.AddSeconds(1);
+            Assert.AreEqual(0, store.ReadSeries(Count, start, to, metric.SeriesId).Points.Count);
+            var report = ImportedHistory.Describe(store, metric, start, to);
+            StringAssert.Contains(report, "Local receipt times");
+            StringAssert.Contains(report, "9007199254740993");
+            Assert.IsFalse(report.Contains("private-canary", StringComparison.Ordinal));
+            using var revoke = new MemoryStream(Encoding.UTF8.GetBytes(Event.Replace("working", "authenticating", StringComparison.Ordinal)));
+            Assert.AreEqual(0, await Route.ForwardAsync(revoke, endpoint));
+            Assert.IsTrue(await frames.MoveNextAsync());
+            Assert.AreEqual(MetricState.Unavailable, frames.Current.State);
+            Assert.IsNull(frames.Current.Value);
+        }
+        finally
+        {
+            await stop.CancelAsync();
+            try { await Task.WhenAll(server, active).WaitAsync(TimeSpan.FromSeconds(4)); }
+            catch (OperationCanceledException) when (stop.IsCancellationRequested) { }
+        }
+        Assert.IsFalse(Directory.Exists(Path.Combine(_local, "Cerith", "imports")));
+    }
+}

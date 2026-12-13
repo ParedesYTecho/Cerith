@@ -20,15 +20,15 @@ internal static class AntigravityStatusLineProjection
         ("3p-weekly", "3P weekly", TimeSpan.FromDays(7))
     ];
 
-    internal static IReadOnlyList<MetricDescriptor> Descriptors { get; } = CreateDescriptors();
+    internal static IReadOnlyList<MetricDescriptor> Descriptors { get; } = CreateDescriptors("antigravity-statusline", "import");
 
-    private static IReadOnlyList<MetricDescriptor> CreateDescriptors()
+    internal static IReadOnlyList<MetricDescriptor> CreateDescriptors(string grant, string channel)
     {
         var metrics = new List<MetricDescriptor>();
         foreach (var (id, label, _) in Buckets)
         {
-            var prefix = $"ai.antigravity-statusline.quota.{id}.";
-            var title = $"Antigravity statusLine import {label}";
+            var prefix = $"ai.{grant}.quota.{id}.";
+            var title = $"Antigravity statusLine {channel} {label}";
             metrics.Add(new(new MetricId(prefix + "remaining"), $"{title} remaining",
                 "quota_remaining", MetricValueKind.Double, unit: "%"));
             metrics.Add(new(new MetricId(prefix + "used"), $"{title} used",
@@ -41,34 +41,63 @@ internal static class AntigravityStatusLineProjection
         return metrics.AsReadOnly();
     }
 
+    internal static void ValidateClient(JsonElement payload)
+    {
+        var version = payload.GetProperty("version").GetString();
+        // 1.5.29 fixed the previous account's data surviving a switch or sign-out.
+        if (payload.GetProperty("product").GetString() != "antigravity" ||
+            version is not { Length: <= 32 } || !Version.TryParse(version, out var cli) ||
+            cli.Build < 0 || cli.Revision >= 0 || cli < new Version(1, 5, 29) || cli.ToString() != version)
+            throw new JsonException();
+    }
+
+    internal static int BucketIndex(JsonProperty property) =>
+        Array.FindIndex(Buckets, b => property.NameEquals(b.Id));
+
+    internal static (decimal? Fraction, long? Count, DateTimeOffset? Reset) ReadBucket(JsonElement bucket)
+    {
+        DateTimeOffset? reset = bucket.TryGetProperty("reset_time", out var stamp) ? ReadReset(stamp) : null;
+        decimal? fraction = bucket.TryGetProperty("remaining_fraction", out var n) ? ReadFraction(n) : null;
+        long? count = bucket.TryGetProperty("remaining_amount", out var amount) ? amount.GetInt64() : null;
+        if (count < 0 || (count is not null && fraction is not null)) throw new JsonException();
+        if (bucket.TryGetProperty("disabled", out var flag) && flag.GetBoolean()) return default;
+        return (fraction, count, reset);
+    }
+
     internal static IReadOnlyList<MetricSnapshot> Project(JsonElement payload, DateTimeOffset observedAt,
         DateTimeOffset now, MetricScope scope)
+    {
+        try
+        {
+            Fields(payload, "product", "version", "quota");
+            ValidateClient(payload);
+            return ProjectMeters(payload.GetProperty("quota"), observedAt, now, scope, Descriptors, Source);
+        }
+        catch (Exception ex) when (ex is KeyNotFoundException or InvalidOperationException)
+        {
+            throw new JsonException();
+        }
+    }
+
+    internal static IReadOnlyList<MetricSnapshot> ProjectMeters(JsonElement quota, DateTimeOffset observedAt,
+        DateTimeOffset now, MetricScope scope, IReadOnlyList<MetricDescriptor> descriptors, string source)
     {
         ArgumentNullException.ThrowIfNull(scope);
         try
         {
-            Fields(payload, "product", "version", "quota");
-            var version = payload.GetProperty("version").GetString();
-            // 1.5.29 fixed the previous account's data surviving a switch or sign-out.
-            if (payload.GetProperty("product").GetString() != "antigravity" ||
-                version is not { Length: <= 32 } || !Version.TryParse(version, out var cli) ||
-                cli.Build < 0 || cli.Revision >= 0 || cli < new Version(1, 5, 29) || cli.ToString() != version)
-                throw new JsonException();
-
             var rows = new List<MetricSnapshot>();
             var seen = new HashSet<int>();
-            foreach (var property in payload.GetProperty("quota").EnumerateObject())
+            foreach (var property in quota.EnumerateObject())
             {
-                var index = Array.FindIndex(Buckets, b => property.NameEquals(b.Id));
+                var index = BucketIndex(property);
                 if (index < 0 || !seen.Add(index)) throw new JsonException();
                 var bucket = property.Value;
-                Fields(bucket, "remaining_fraction", "remaining_amount", "reset_time", "disabled");
-                var disabled = bucket.TryGetProperty("disabled", out var flag) && flag.GetBoolean();
-                DateTimeOffset? reset = bucket.TryGetProperty("reset_time", out var stamp) ? ReadReset(stamp) : null;
-                decimal? fraction = bucket.TryGetProperty("remaining_fraction", out var n) ? ReadFraction(n) : null;
-                long? count = bucket.TryGetProperty("remaining_amount", out var amount) ? amount.GetInt64() : null;
-                if (count < 0 || (count is not null && fraction is not null)) throw new JsonException();
-                if (disabled || reset <= now) continue;
+                if (source == Source)
+                    Fields(bucket, "remaining_fraction", "remaining_amount", "reset_time", "disabled");
+                else
+                    Fields(bucket, "remaining_fraction", "remaining_amount", "reset_time");
+                var (fraction, count, reset) = ReadBucket(bucket);
+                if (reset <= now) continue;
 
                 if (fraction is decimal part)
                 {
@@ -79,8 +108,8 @@ internal static class AntigravityStatusLineProjection
                 if (reset is DateTimeOffset at) Add(3, MetricValue.From(at));
 
                 void Add(int offset, MetricValue value) => rows.Add(new MetricSnapshot(
-                    Descriptors[4 * index + offset].Id, value, observedAt, MetricState.Stale,
-                    MetricConfidence.Unknown, Source) { Scope = scope, WindowDuration = Buckets[index].Duration });
+                    descriptors[4 * index + offset].Id, value, observedAt, MetricState.Stale,
+                    MetricConfidence.Unknown, source) { Scope = scope, WindowDuration = Buckets[index].Duration });
             }
             return rows;
         }

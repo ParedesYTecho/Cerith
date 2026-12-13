@@ -22,6 +22,14 @@ internal static class Program
 {
     private static async Task Main(string[] args)
     {
+        if (args is ["--statusline", ..])
+        {
+            Environment.ExitCode = Console.IsInputRedirected
+                ? await StatusLineRelay.CommandAsync(args, Console.OpenStandardInput(),
+                    Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData))
+                : 2;
+            return;
+        }
         if (args is ["--import", ..])
         {
             Environment.ExitCode = Console.IsInputRedirected
@@ -91,6 +99,10 @@ internal static class Program
             new QuotaImport.Reader(r, importRoot ?? Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData))
                 .RunAsync(registry, bus, stop.Token))), StringComparer.Ordinal)
         {
+            ["antigravity-callback"] = () => StatusLineRelay.Antigravity.RunAsync(registry, bus,
+                Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), stop.Token),
+            ["claude-callback"] = () => StatusLineRelay.Claude.RunAsync(registry, bus,
+                Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), stop.Token),
             ["codex"] = async () =>
             {
                 using var codexQuotaProvider = new CodexQuotaProvider(registry, bus);

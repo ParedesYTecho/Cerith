@@ -6,6 +6,81 @@ The frame can also include email, project and transcript paths, a conversation
 title, model, estimated cost and context usage. None of those identifies a
 verified subscription balance. **Never save, log or forward a raw frame.**
 
+## Passive callback boundary
+
+The native callback is separate from the import. Its grant is
+`antigravity-callback`; neither an import nor a retired RPC grant opts in.
+Cerith does **not** register a command or change client settings.
+
+[Google documents](https://antigravity.google/docs/cli/statusline/) an interactive
+CLI command on state changes, not a desktop feed. It needs both an explicit
+Cerith grant and a one-time CLI configuration by the user. An existing custom
+status line must not be overwritten. `stack_with_default` preserves the built-in
+line, not a previous custom command. No callbacks are expected from Desktop
+alone, headless print mode or ACP. No client credentials, history files or
+live quota endpoint are necessary.
+
+If you control the client and the custom slot is free:
+
+1. Select **Antigravity CLI status line** in Cerith Sources, then save.
+   Recording is optional and separate. The checkbox alone cannot configure
+   the client.
+2. In your own interactive CLI settings, use this **fragment** only, not a
+   full settings replacement. Keep the built-in line visible. Use a fixed
+   trusted path to the matching published service without spaces or shell
+   metacharacters. Never chain or replace an existing command.
+
+   ```json
+   {
+     "statusLine": {
+       "type": "command",
+       "command": "C:/Cerith/Cerith.TelemetryService.exe --statusline antigravity-callback",
+       "stack_with_default": true
+     }
+   }
+   ```
+3. Use your client normally; no prompt or export is required by Cerith.
+   The command prints nothing. Google throttles status line scripts to one
+   run per 300 ms, stops runs over five seconds and disables the command
+   after 30 consecutive failures for the session. If the receiver is off or
+   disconnected the command can fail. Disable the custom CLI command as well
+   as the corresponding Cerith grant to stop invocations. Do not retry
+   automatically or trigger an inference to test it.
+
+The [relay](../src/Cerith.TelemetryService/StatusLineRelay.cs) bounds stdin
+to 256 KiB and depth 16, rejects duplicate properties and clears its input
+buffer. For active frames declaring CLI 1.5.29+, the
+[filter](../src/Cerith.TelemetryService/Providers/AI/AntigravityStatusLine/AntigravityStatusLineRelay.cs)
+keeps only the four known quota buckets and explicit fractions or integer
+counts and reset times. It drops relative countdowns, account, session,
+version and model data. State changes unrelated to a bucket must not advance
+its timestamp. Capture time means local receipt, not a backend observation.
+Values stay **Stale / Unknown**. No AI Credits or proof of account ownership.
+
+Only the reconstructed map (up to 2 KiB) enters a dedicated local,
+current-user/session pipe. The source `Antigravity.StatusLine.Callback.v1`
+uses `ai.antigravity-callback.quota.<id>` with the fields below. Empty or
+inactive events withdraw readings. Each retained group expires after 15 min
+or at its explicit reset, whichever comes first, using elapsed and wall
+time independently. An unchanged redraw cannot extend that deadline.
+As with the [Claude callback](CLAUDE_STATUSLINE_CALLBACK.md), the receiver
+retains the current scalar set for active groups. Only a bounded, in-memory
+fingerprint remains per withdrawn group until a changed value or reset,
+revocation or shutdown. An identical redraw cannot bring a withdrawn group
+back, even after an empty event or a clock rollback. Same-user programs are
+not authenticated as the client. Use only one account; changed groups get
+new opaque scopes. History,
+if enabled, retains scalar observations, not the raw callback. No live CLI
+delivery or account parity was verified. See the [synthetic integration tests](../tests/Cerith.Integration.Tests/AntigravityCallbackTests.cs).
+
+[T3 Code](https://github.com/pingdotgg/t3code/blob/2674f6dcaae247f1fc3be39fca85e259c94e72d4/apps/server/src/provider/antigravityUsageLimits.ts#L63-L190)
+uses a version-gated usage command with group fractions.
+[TokenTracker](https://github.com/xiufengsun/TokenTracker/blob/82a96be90a0f7f3693485b13c881272e036dccfc/src/lib/antigravity-statusline.js#L5-L50)
+maps four fractions, with a two-minute fresh interval and a cache cutoff at
+30 minutes or the earliest reset. Its [CLI fallback](https://github.com/xiufengsun/TokenTracker/blob/82a96be90a0f7f3693485b13c881272e036dccfc/src/lib/antigravity-cli-limits.js#L19-L48)
+probes command support. Cerith's callback filter does not invoke either route
+or fall back to polling.
+
 ## Manual input
 
 For one existing frame in memory, not a path or a logged status line, use

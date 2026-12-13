@@ -39,7 +39,8 @@ public sealed partial class SourceSelector : UserControl
             AutomationProperties.SetHelpText(box, detail);
             box.Click += (_, _) => DescribeDraft();
             _boxes.Add(id, box);
-            var group = id is "hardware" or "gaming" or "opencode-activity" or "history" || ManualQuota.IsGrant(id)
+            var group = id is "hardware" or "gaming" or "opencode-activity" or "history" ||
+                        ManualQuota.IsCallbackGrant(id) || ManualQuota.IsGrant(id)
                 ? LocalChoices : AccountChoices;
             group.Children.Add(box);
         }
@@ -93,15 +94,17 @@ public sealed partial class SourceSelector : UserControl
         "opencode-activity" => ("OpenCode activity", "Read local model, provider, time and token counts."),
         "history" => ("Record local history", "Open or upgrade the database. Keep all selected readings. Turning this off keeps past data."),
         "antigravity-cli" => ("Antigravity CLI import", "Read a local snapshot only. No CLI, account or network access."),
+        "claude-callback" => ("Claude Code status line", "5h and 7d updates from a local callback. Separate setup, no account access. Leave off if your status line is in use."),
         "claude-statusline" => ("Claude status line import", "Read a local snapshot only. No hook or account access."),
         "muse-import" => ("Muse Code import", "Read a local snapshot only. No CLI, account or network access."),
         "kimi-snapshot" => ("Kimi Code import", "Read a local snapshot only. No CLI, account or network access."),
+        "antigravity-callback" => ("Antigravity CLI status line", "Group updates from a local callback. Separate setup, no account access. Leave off if your custom status line is in use."),
         "antigravity-statusline" => ("Antigravity status line import", "Read local group percentages or counts. No hook or account access."),
         "claude-usage-report" => ("Claude weekly report import", "Read a local shared or per-model quota snapshot. No account access."),
         "deepseek-balance-import" => ("DeepSeek API balance import", "Read private USD or CNY amounts locally. History can keep them. No account access."),
         "codex" => ("Codex", "Read local authorization and request quota from OpenAI."),
         "cursor" => ("Cursor", "Use local sign-in to request usage from Cursor."),
-        "antigravity" => ("Antigravity (retired method)", "This method no longer reads quota. Choose an Antigravity import separately."),
+        "antigravity" => ("Antigravity (retired method)", "This method no longer reads quota. The CLI status line and imports require separate setup."),
         "ark-coding-plan" => ("Ark Coding Plan", "Run the local CLI. It may contact the provider."),
         "ark-agent-plan" => ("Ark Agent Plan", "Run the local CLI. It may contact the provider."),
         "zcode" => ("ZCode", "Use the configured API key to request plan limits."),
