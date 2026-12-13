@@ -57,6 +57,105 @@ public sealed class CopilotQuotaProviderTests
     }
 
     [TestMethod]
+    public async Task MissingBillingDoesNotEraseCurrentSnapshotsOrCarryAnOldAccountFlag()
+    {
+        const string payload = """
+            {"id":24680,"quota_snapshots":{"chat":{
+              "unlimited":false,"token_based_billing":false,"percent_remaining":26,"quota_reset_at":1893456000
+            }}}
+            """;
+        using var context = new RegistryAndBus();
+        var time = new TestTimeProvider(InitialUtc);
+        var script = new Queue<ScriptedResponse>();
+        EnqueueSuccessfulRound(script, 24680, QuotaPayload(24680));
+        EnqueueSuccessfulRound(script, 24680, payload);
+        using var provider = new CopilotQuotaProvider(context.Registry, context.Bus,
+            CreateScriptedAcquirer(script, []), time);
+        var previous = ReadNextAsync(context.Bus, BillingModeId);
+        await provider.PollOnceAsync();
+        Assert.IsTrue((await previous).Value!.Value.AsBoolean());
+
+        time.Advance(CopilotQuotaProvider.PollInterval);
+        var billing = ReadNextAsync(context.Bus, BillingModeId);
+        var chat = ReadNextAsync(context.Bus, ChatPercentId);
+        await provider.PollOnceAsync();
+        Assert.AreEqual(MetricState.Unavailable, (await billing).State);
+        Assert.IsNull((await billing).Value);
+        Assert.AreEqual(MetricState.Fresh, (await chat).State);
+        Assert.AreEqual(MetricConfidence.Measured, (await chat).Confidence);
+        Assert.AreEqual(26d, (await chat).Value!.Value.AsDouble());
+    }
+
+    [TestMethod]
+    public async Task FreeCountersSupplyOnlyTheMatchingPercentageUntilAModernBucketTakesOver()
+    {
+        const string free = """
+            {"id":24680,"access_type_sku":"free_limited_copilot","limited_user_reset_date":"2027-01-01",
+             "monthly_quotas":{"chat":40,"completions":1000,"premium_interactions":10},
+             "limited_user_quotas":{"chat":13,"completions":0,"premium_interactions":9}}
+            """;
+        const string mixed = """
+            {"id":24680,"access_type_sku":"free_limited_copilot",
+             "monthly_quotas":{"chat":40,"completions":1000},
+             "limited_user_quotas":{"chat":13,"completions":1000},
+             "quota_snapshots":{"chat":{"unlimited":false,"percent_remaining":75}}}
+            """;
+        const string completionsId = "ai.github_copilot.quota.completions.percent_remaining";
+        using var context = new RegistryAndBus();
+        var time = new TestTimeProvider(InitialUtc);
+        var script = new Queue<ScriptedResponse>();
+        EnqueueSuccessfulRound(script, 24680, free);
+        EnqueueSuccessfulRound(script, 24680, mixed);
+        using var provider = new CopilotQuotaProvider(context.Registry, context.Bus,
+            CreateScriptedAcquirer(script, []), time);
+        var pending = new[] { ChatPercentId, completionsId, ChatUnlimitedId, ChatHasQuotaId,
+            ChatResetId, BillingModeId, "ai.github_copilot.quota.premium_interactions.percent_remaining" }
+            .Select(id => ReadNextAsync(context.Bus, id)).ToArray();
+        await provider.PollOnceAsync();
+        var snapshots = await Task.WhenAll(pending);
+        var scope = typeof(MetricSnapshot).GetProperty(nameof(MetricSnapshot.Scope))!;
+        Assert.AreEqual(32.5d, snapshots[0].Value!.Value.AsDouble());
+        Assert.AreEqual(0d, snapshots[1].Value!.Value.AsDouble());
+        Assert.IsTrue(snapshots.Take(2).All(item => item.State == MetricState.Fresh &&
+            item.Confidence == MetricConfidence.Estimated && scope.GetValue(item) is not null));
+        Assert.IsTrue(snapshots.Skip(2).All(item => item.State == MetricState.Unavailable && item.Value is null));
+
+        time.Advance(CopilotQuotaProvider.PollInterval);
+        var chat = ReadNextAsync(context.Bus, ChatPercentId);
+        var completions = ReadNextAsync(context.Bus, completionsId);
+        await provider.PollOnceAsync();
+        Assert.AreEqual(75d, (await chat).Value!.Value.AsDouble());
+        Assert.AreEqual(MetricConfidence.Measured, (await chat).Confidence);
+        Assert.AreNotSame(scope.GetValue(snapshots[0]), scope.GetValue(await chat));
+        Assert.AreEqual(100d, (await completions).Value!.Value.AsDouble());
+        Assert.AreEqual(MetricConfidence.Estimated, (await completions).Confidence);
+        Assert.AreSame(scope.GetValue(snapshots[1]), scope.GetValue(await completions));
+    }
+
+    [TestMethod]
+    [DataRow("""{"monthly_quotas":{"chat":0},"limited_user_quotas":{"chat":1}}""")]
+    [DataRow("""{"monthly_quotas":{"chat":4},"limited_user_quotas":{"chat":5}}""")]
+    [DataRow("""{"monthly_quotas":{"chat":4},"limited_user_quotas":{"chat":-1}}""")]
+    [DataRow("""{"monthly_quotas":{"chat":4},"limited_user_quotas":{"chat":"2"}}""")]
+    [DataRow("""{"monthly_quotas":{"chat":4},"limited_user_quotas":{"completions":2}}""")]
+    [DataRow("""{"monthly_quotas":{"chat":4},"limited_user_quotas":{"chat":1},"token_based_billing":true}""")]
+    [DataRow("""{"monthly_quotas":{"chat":4},"limited_user_quotas":{"chat":1},"quota_snapshots":{"chat":{"unlimited":true}}}""")]
+    [DataRow("""{"monthly_quotas":{"chat":4},"limited_user_quotas":{"chat":1},"quota_snapshots":{"chat":{"unlimited":false,"entitlement":0}}}""")]
+    public async Task FreeCountersNeverFillInvalidPairsOrOverrideCurrentEntitlements(string fields)
+    {
+        using var context = new RegistryAndBus();
+        var script = new Queue<ScriptedResponse>();
+        EnqueueSuccessfulRound(script, 24680,
+            "{\"id\":24680,\"access_type_sku\":\"free_limited_copilot\"," + fields[1..]);
+        using var provider = new CopilotQuotaProvider(context.Registry, context.Bus,
+            CreateScriptedAcquirer(script, []), new TestTimeProvider(InitialUtc));
+        var chat = ReadNextAsync(context.Bus, ChatPercentId);
+        await provider.PollOnceAsync();
+        Assert.AreEqual(MetricState.Unavailable, (await chat).State);
+        Assert.IsNull((await chat).Value);
+    }
+
+    [TestMethod]
     [DataRow(true, 100)]
     [DataRow(false, 100)]
     [DataRow(true, 0)]

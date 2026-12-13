@@ -28,6 +28,7 @@ internal sealed class CopilotQuotaProvider : IDisposable
 
     private readonly MetricBus _bus;
     private readonly QuotaScope _history = new();
+    private readonly QuotaScope _freeCounterHistory = new();
     private readonly MetricDescriptor[] _descriptors;
     private readonly CopilotQuotaAcquirer _acquirer;
     private readonly TimeProvider _timeProvider;
@@ -490,6 +491,14 @@ internal sealed class CopilotQuotaProvider : IDisposable
                 reading.Buckets.TryGetValue(bucketName, out var bucket) ? bucket.ResetAt : null;
             _cache[pair.Key] = new CachedMetric(pair.Value, observedAt, timestamp, bucketName, resetAt);
         }
+
+        if (reading.FreePercentages is null) return;
+        foreach (var pair in reading.FreePercentages)
+        {
+            var id = $"ai.github_copilot.quota.{pair.Key}.percent_remaining";
+            _cache.TryAdd(id, new CachedMetric(MetricValue.From(pair.Value), observedAt, timestamp,
+                pair.Key, null, FromFreeCounters: true));
+        }
     }
 
     private bool ObserveClockAndExpire(DateTimeOffset utcNow, long timestamp)
@@ -576,8 +585,11 @@ internal sealed class CopilotQuotaProvider : IDisposable
             {
                 var age = _timeProvider.GetElapsedTime(cached.Timestamp, timestamp);
                 var state = cached.ForceStale || age >= StaleAfter ? MetricState.Stale : MetricState.Fresh;
+                var confidence = cached.FromFreeCounters ? MetricConfidence.Estimated : MetricConfidence.Measured;
+                var series = cached.FromFreeCounters && scope is not null
+                    ? _freeCounterHistory.ForGeneration(_accountGeneration) : scope;
                 snapshots[i] = new MetricSnapshot(descriptor.Id, cached.Value, cached.ObservedAt, state,
-                    MetricConfidence.Measured, source: Source, errorCode: cached.ErrorCode) { Scope = scope };
+                    confidence, source: Source, errorCode: cached.ErrorCode) { Scope = series };
             }
             else if (_missing.TryGetValue(descriptor.Id.Value, out var missing))
             {
@@ -732,10 +744,9 @@ internal sealed class CopilotQuotaProvider : IDisposable
 
     private static Dictionary<string, MetricValue> CreateValues(CopilotQuotaReading reading)
     {
-        var values = new Dictionary<string, MetricValue>(StringComparer.Ordinal)
-        {
-            ["ai.github_copilot.billing.token_based"] = MetricValue.From(reading.TokenBasedBilling)
-        };
+        var values = new Dictionary<string, MetricValue>(StringComparer.Ordinal);
+        if (reading.TokenBasedBilling is bool mode)
+            values["ai.github_copilot.billing.token_based"] = MetricValue.From(mode);
 
         foreach (var bucketName in Buckets)
         {
@@ -773,7 +784,9 @@ internal sealed class CopilotQuotaProvider : IDisposable
             var label = bucket.Replace('_', ' ');
             definitions.Add(new MetricDefinition(prefix + "percent_remaining", $"Copilot {label} quota remaining",
                 "quota_percent_remaining", MetricValueKind.Double,
-                "Reported percentage, excluding unlimited or explicitly zero entitlements.", "%"));
+                bucket == "premium_interactions"
+                    ? "Reported percentage, excluding unlimited or explicitly zero entitlements."
+                    : "Reported percentage or Copilot Free remaining/monthly ratio. Excludes unlimited or zero entitlements.", "%"));
             definitions.Add(new MetricDefinition(prefix + "reset_at", $"Copilot {label} quota reset",
                 "timestamp", MetricValueKind.DateTimeOffset,
                 "Direct source-reported per-bucket reset time.", null));
@@ -789,7 +802,7 @@ internal sealed class CopilotQuotaProvider : IDisposable
 
     private sealed record CachedMetric(MetricValue Value, DateTimeOffset ObservedAt, long Timestamp,
         string? BucketName, DateTimeOffset? ResetAt, bool ForceStale = false,
-        bool StalePublished = false, string? ErrorCode = null);
+        bool StalePublished = false, string? ErrorCode = null, bool FromFreeCounters = false);
 
     private sealed record MissingMetric(MetricState State, string? ErrorCode, DateTimeOffset ObservedAt);
 

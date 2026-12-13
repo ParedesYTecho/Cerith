@@ -351,12 +351,12 @@ The accepted provider reuses the official GitHub CLI owner for bounded read-only
 
 | MetricId | Kind / unit / semantic type | Source meaning |
 | --- | --- | --- |
-| `ai.github_copilot.billing.token_based` | boolean / none / billing_mode | Direct `token_based_billing` indicator. |
-| `ai.github_copilot.quota.chat.percent_remaining` | double / % / quota_percent_remaining | Direct chat `percent_remaining`; no amount is inferred. |
+| `ai.github_copilot.billing.token_based` | boolean / none / billing_mode | Direct, optional account `token_based_billing` indicator. |
+| `ai.github_copilot.quota.chat.percent_remaining` | double / % / quota_percent_remaining | Direct chat `percent_remaining` or the explicit Free counter ratio below. |
 | `ai.github_copilot.quota.chat.reset_at` | DateTimeOffset / timestamp | Direct chat `quota_reset_at`. |
 | `ai.github_copilot.quota.chat.unlimited` | boolean / none / quota_unlimited | Direct chat `unlimited` flag. |
 | `ai.github_copilot.quota.chat.has_quota` | boolean / none / quota_source_flag | Raw chat `has_quota`; not an admission decision. |
-| `ai.github_copilot.quota.completions.percent_remaining` | double / % / quota_percent_remaining | Direct completions `percent_remaining`; no amount is inferred. |
+| `ai.github_copilot.quota.completions.percent_remaining` | double / % / quota_percent_remaining | Direct completions `percent_remaining` or the explicit Free counter ratio below. |
 | `ai.github_copilot.quota.completions.reset_at` | DateTimeOffset / timestamp | Direct completions `quota_reset_at`. |
 | `ai.github_copilot.quota.completions.unlimited` | boolean / none / quota_unlimited | Direct completions `unlimited` flag. |
 | `ai.github_copilot.quota.completions.has_quota` | boolean / none / quota_source_flag | Raw completions `has_quota`; not an admission decision. |
@@ -364,6 +364,8 @@ The accepted provider reuses the official GitHub CLI owner for bounded read-only
 | `ai.github_copilot.quota.premium_interactions.reset_at` | DateTimeOffset / timestamp | Direct premium-interactions `quota_reset_at`. |
 | `ai.github_copilot.quota.premium_interactions.unlimited` | boolean / none / quota_unlimited | Direct premium-interactions `unlimited` flag. |
 | `ai.github_copilot.quota.premium_interactions.has_quota` | boolean / none / quota_source_flag | Raw premium-interactions `has_quota`; not an admission decision. |
+
+The [legacy Free counter path](COPILOT_FREE_QUOTA.md) is fixture-verified only. If a chat or completions snapshot is absent, the matching remaining and monthly counts can supply a calculated percentage with `Estimated` confidence and a distinct history scope. A missing account billing flag is unavailable, not false; it does not hide current quotas.
 
 `token_based_billing`, `quota_remaining`, and `credits_used` retain separate source meanings. Entitlement and legacy premium-request fields also remain distinct; amount fields are parser-only until their units and semantics are verified. `has_quota` is not authoritative under token-based billing. No credential-renewal class or silent future renewal is claimed.
 

@@ -102,6 +102,25 @@ public sealed class CopilotQuotaParserTests
     }
 
     [TestMethod]
+    public void MissingBillingDoesNotInferAnAccountModeOrAllowConflictingBuckets()
+    {
+        var reading = Parse("""
+            {"id":8642,"quota_snapshots":{"completions":{"unlimited":false,"token_based_billing":true,"percent_remaining":55}}}
+            """);
+        Assert.IsNull(reading.TokenBasedBilling);
+        Assert.AreEqual(55d, reading.Buckets["completions"].PercentRemaining);
+        AssertParseError("response_invalid", """{"id":8642,"token_based_billing":null}""");
+        AssertParseError("response_invalid", """
+            {"id":8642,"quota_snapshots":{"completions":{"unlimited":false,"token_based_billing":true},
+              "chat":{"unlimited":false,"token_based_billing":false}}}
+            """);
+        AssertParseError("response_invalid", """
+            {"id":8642,"access_type_sku":"free_limited_copilot","monthly_quotas":{"chat":40},
+             "limited_user_quotas":{"chat":32,"chat":0}}
+            """);
+    }
+
+    [TestMethod]
     public void ExplicitUnlimitedIsNotConvertedToAnUnlimitedNumber()
     {
         var reading = Parse("""
