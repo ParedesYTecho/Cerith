@@ -57,7 +57,9 @@ internal sealed class ThresholdPreview
         if (_last is { } last)
         {
             if (at <= last.At || elapsed < last.Elapsed) return ResetEvidence("Repeated or out-of-order reading.");
-            if (_source != sample.Source || at - last.At > Gap || elapsed - last.Elapsed > Gap) ResetEvidence();
+            // Apply the same deadline even if dispatch of the UI timer is delayed.
+            if (_source != sample.Source) ResetEvidence();
+            else Expire(now, elapsed);
         }
 
         _source = sample.Source;

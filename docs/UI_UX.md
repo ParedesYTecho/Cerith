@@ -389,6 +389,8 @@ by both observation time and elapsed time. It clears five percentage points belo
 the threshold. A new hold cannot start until 30 seconds after the last match.
 A disconnect, source change, non-Fresh state, invalid value, repeated or reversed
 timestamp, or gap over two seconds breaks continuity without cancelling the cooldown.
+Each update checks both time since delivery and age of the previous observation.
+The hold resets if either exceeds two seconds, even if the UI timer runs late.
 The timer only expires old evidence. Slow sources cannot establish a hold. The
 preview compares the source label, not physical identity across reconnects.
 

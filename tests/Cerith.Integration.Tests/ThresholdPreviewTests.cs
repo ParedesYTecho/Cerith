@@ -38,6 +38,26 @@ public sealed class ThresholdPreviewTests
     }
 
     [TestMethod]
+    public void LateFrameCannotBeatExpiryWhenTheUiTimerIsDelayed()
+    {
+        static string Replay(bool tick)
+        {
+            var preview = new ThresholdPreview(Percent.Id, 80);
+            string Observe(double at, double now) => preview.Observe(Percent,
+                new(Percent.Id, MetricValue.From(80d), At(at), MetricState.Fresh, MetricConfidence.Measured),
+                At(now), TimeSpan.FromSeconds(now));
+
+            for (int i = 0; i <= 3; i++) Observe(i * 1.5, i * 1.6);
+            // The previous sample is 2.1 s old, despite delivery gaps of at most 1.8 s.
+            if (tick) Assert.IsTrue(preview.Expire(At(6.6), TimeSpan.FromSeconds(6.6)));
+            return Observe(6, 6.6);
+        }
+
+        Assert.AreEqual("Holding. 0 of 5 s.", Replay(true));
+        Assert.AreEqual(Replay(true), Replay(false));
+    }
+
+    [TestMethod]
     public void HoldNeedsBothSourceAndDeliveryTime()
     {
         for (int i = 0; i <= 5; i++)
