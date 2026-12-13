@@ -268,7 +268,8 @@ public sealed partial class MainWindow : Window
 
     private void ToggleCompact()
     {
-        if (_closing || Selector.Visibility == Visibility.Visible || (!_compact && !CompactButton.IsEnabled)) return;
+        if (_closing || Selector.Visibility == Visibility.Visible || (!_compact && NormalShell.Visibility != Visibility.Visible) ||
+            (!_compact && !CompactButton.IsEnabled)) return;
         if (!_compact)
         {
             var position = AppWindow.Position;
@@ -514,9 +515,13 @@ public sealed partial class MainWindow : Window
             for (var attempt = 0; attempt < 40 && !IsConfirmed(policy); attempt++)
                 await Task.Delay(250, _lifetime.Token);
             if (!_closing)
-                ShowSourceNotice(IsConfirmed(policy)
+            {
+                var confirmed = IsConfirmed(policy);
+                ShowSourceNotice(confirmed
                     ? "This session loaded your choices. Readings depend on availability."
                     : "Saved but unconfirmed. Previous collection may continue. Stop older pairs and restart Cerith.");
+                if (confirmed) await PreviewNewQuotasAsync(baseline, policy);
+            }
         }
         catch (OperationCanceledException) when (_closing) { }
         catch (Exception)
@@ -525,7 +530,61 @@ public sealed partial class MainWindow : Window
                 ? "Saved but unconfirmed. Previous collection may continue. Restart both processes."
                 : "Could not save. Previous choices may still apply. Reopen Sources to check the file.");
         }
-        finally { SetBusy(false); }
+        finally
+        {
+            SetBusy(false);
+            if (!_closing && AppWindow.IsVisible) SourcesButton.Focus(FocusState.Programmatic);
+        }
+    }
+
+    private async Task PreviewNewQuotasAsync(SourcePermissions before, SourcePermissions saved)
+    {
+        var pages = QuotaPreset.Added(before.Enabled, saved.Enabled);
+        bool Confirmed() => ReadSources() is { State: SourcePolicyState.Valid } current &&
+            current.Enabled.SetEquals(saved.Enabled) && IsConfirmed(saved);
+        bool Visible() => AppWindow.IsVisible &&
+            AppWindow.Presenter is not OverlappedPresenter { State: OverlappedPresenterState.Minimized };
+        if (!Confirmed()) return;
+        if (pages.IsEmpty || _compact || !Visible())
+        {
+            // A prior preview may have stopped on a permissions change. A confirmed re-save
+            // can reconnect the layout without requiring an artificial off/on toggle.
+            if (_readTask.IsCompleted) StartSubscriptions();
+            return;
+        }
+
+        // A temporary view replaces the live subscriptions, never the active or saved composition.
+        // Drain the old readers before opening a page, including any IDs shared with the layout.
+        var restore = Prepare(_active);
+        NormalShell.Visibility = NormalActions.Visibility = Visibility.Collapsed;
+        AppWindow.Changed += OnWindowChanged;
+        try
+        {
+            await StopSubscriptions();
+            if (_closing || !Visible()) return;
+            QuotaPreview.Visibility = Visibility.Visible;
+            await QuotaPreview.ShowAsync(pages, MetricIpcProtocol.LocalPipeName, Confirmed, _lifetime.Token);
+        }
+        catch (Exception) when (!_closing) { Warn("The quota preview could not be displayed. Your layout is unchanged."); }
+        finally
+        {
+            AppWindow.Changed -= OnWindowChanged;
+            QuotaPreview.Visibility = Visibility.Collapsed;
+            if (!_closing)
+            {
+                Install(restore);
+                NormalShell.Visibility = NormalActions.Visibility = Visibility.Visible;
+                var current = ReadSources();
+                ShowSelection(current);
+                if (current.State == SourcePolicyState.Valid && IsConfirmed(current)) StartSubscriptions();
+                else ShowSourceNotice("Service or permissions changed. Reopen Sources and save to reconnect.");
+            }
+        }
+
+        void OnWindowChanged(AppWindow window, AppWindowChangedEventArgs args)
+        {
+            if (!Visible()) QuotaPreview.Dismiss();
+        }
     }
 
     private void OnConfigure(object sender, RoutedEventArgs args)
@@ -601,6 +660,7 @@ public sealed partial class MainWindow : Window
         if (Root.XamlRoot is { } xamlRoot)
             xamlRoot.Changed -= OnXamlRootChanged;
         _lifetime.Cancel();
+        QuotaPreview.Dismiss();
         _history?.Close();
         _dialog?.Hide();
         try

@@ -3,6 +3,10 @@ using System;
 using System.IO;
 using System.Linq;
 using System.Text;
+using System.Threading;
+using System.Threading.Tasks;
+using Cerith.Core;
+using Cerith.TelemetryService;
 using Cerith.WidgetHost;
 using Microsoft.VisualStudio.TestTools.UnitTesting;
 
@@ -11,6 +15,130 @@ namespace Cerith.Integration.Tests;
 [TestClass]
 public sealed class MetricCompositionTests
 {
+    [TestMethod]
+    public void QuotaPreviewShowsOnlyNewAutomaticGrantsInStableOrder()
+    {
+        string[] selected = ["codex", "hardware", "history", "claude-callback", "antigravity-callback",
+            "antigravity", "claude-statusline", "deepseek-balance-import", "untrusted", "codex"];
+        var previews = QuotaPreset.Added(["codex", "zcode"], selected);
+        CollectionAssert.AreEqual(new[] { "antigravity-callback", "claude-callback" },
+            previews.Select(p => p.Grant).ToArray());
+        CollectionAssert.AreEqual(previews.ToArray(), QuotaPreset.Added(["codex"], selected.Reverse()).ToArray());
+        Assert.AreEqual(0, QuotaPreset.Added(selected, selected).Length);
+        Assert.AreEqual(0, QuotaPreset.Added(selected, ["history"]).Length);
+        Assert.AreEqual(0, QuotaPreset.Added([], ["CODEX", "claude", "antigravity-cli", "opencode-activity"]).Length);
+    }
+
+    [TestMethod]
+    public void IndependentQuotaPagesStayWithinTheLayoutBudgetWithoutExposingPrivateFields()
+    {
+        var pages = QuotaPreset.Added([], SourcePermissions.Supported);
+        Assert.IsTrue(pages.Sum(p => p.Composition.Rows.Length) > 16);
+        foreach (var page in pages)
+        {
+            var rows = page.Composition.Rows;
+            Assert.IsTrue(rows.Length is > 0 and <= 16);
+            Assert.AreEqual(rows.Length, page.Composition.OverviewRows().Length);
+            Assert.IsTrue(rows.All(r => r.Kind == CompositionKind.Text && r.Id.StartsWith("ai.", StringComparison.Ordinal)));
+            Assert.IsTrue(rows.All(r => r.Id.Split('.').Last() is
+                "remaining" or "remaining_count" or "remaining_percent" or "percent_remaining" or "used" or "used_percent"));
+        }
+        var codex = pages.Single(p => p.Grant == "codex");
+        CollectionAssert.AreEqual(new[] { "ai.codex.quota.primary.remaining", "ai.codex.quota.secondary.remaining" },
+            codex.Composition.Rows.Select(r => r.Id).ToArray());
+        var desktop = pages.Single(p => p.Grant == ClaudeDesktopUsage.Grant);
+        CollectionAssert.AreEqual(new[] { ClaudeDesktopUsage.FiveHour.Value, ClaudeDesktopUsage.SevenDay.Value },
+            desktop.Composition.Rows.Select(r => r.Id).ToArray());
+        foreach (var page in pages.Where(p => ManualQuota.IsCallbackGrant(p.Grant)))
+        {
+            var route = page.Grant == "claude-callback"
+                ? TelemetryService.StatusLineRelay.Claude : TelemetryService.StatusLineRelay.Antigravity;
+            CollectionAssert.AreEquivalent(route.Descriptors.Where(d => d.SemanticType is "quota_remaining" or "quota_remaining_count")
+                .Select(d => d.Id.Value).ToArray(), page.Composition.Rows.Select(r => r.Id).ToArray());
+        }
+    }
+
+    [TestMethod]
+    public void OnlyTheReportedCounterReplacesItsPercentagePlaceholder()
+    {
+        var page = QuotaPreset.Added([], ["antigravity-callback"]).Single();
+        var values = new bool[page.Composition.Rows.Length];
+        var pending = page.VisibleRows(i => values[i]);
+        Assert.AreEqual(4, pending.Length);
+        Assert.IsTrue(pending.All(i => page.Composition.Rows[i].Id.EndsWith(".remaining", StringComparison.Ordinal)));
+        int first = pending[0], second = pending[1];
+        values[first + 1] = values[second] = true;
+        var mixed = page.VisibleRows(i => values[i]);
+        Assert.AreEqual(4, mixed.Length);
+        Assert.AreEqual(page.Composition.Rows[first].Id + "_count", page.Composition.Rows[mixed[0]].Id);
+        Assert.AreEqual(second, mixed[1]);
+        values[first + 1] = false;
+        CollectionAssert.AreEqual(pending.ToArray(), page.VisibleRows(i => values[i]).ToArray());
+        var codex = QuotaPreset.Added([], ["codex"]).Single();
+        Assert.AreEqual(2, codex.VisibleRows(_ => false).Length);
+    }
+
+    [TestMethod]
+    public async Task QuotaPageStopsOnRevocationOrCancellationAndNeverWritesToTheLayout()
+    {
+        var fixture = Directory.CreateTempSubdirectory("cerith-quota-preview-");
+        var store = new MetricCompositionStore(Path.Combine(fixture.FullName, "layout.db"));
+        var full = new MetricComposition(Enumerable.Range(0, 16)
+            .Select(i => new CompositionRow(CompositionKind.Text, $"test.{i}", "0.0")));
+        var pipe = "cerith-preview-" + Guid.NewGuid().ToString("N");
+        var page = QuotaPreset.Added([], ["claude-callback"]).Single();
+        using var stop = new CancellationTokenSource(TimeSpan.FromSeconds(15));
+        using var bus = new MetricBus(1);
+        var registry = new MetricRegistry();
+        foreach (var descriptor in StatusLineRelay.Claude.Descriptors) Assert.IsTrue(registry.TryRegister(descriptor));
+        var server = new NamedPipeMetricServer(pipe, bus, registry).RunAsync(stop.Token);
+        try
+        {
+            var before = await store.LoadAsync(stop.Token);
+            Assert.IsFalse(await page.WatchAsync(pipe, () => false, _ => Assert.Fail(), stop.Token));
+            Assert.AreEqual(0, fixture.GetFiles().Length);
+            await store.SaveAsync(full, before, stop.Token);
+            var layout = File.ReadAllBytes(Path.Combine(fixture.FullName, "layout.db"));
+            int allowed = 1;
+            MetricSubscription[]? seen = null;
+            var id = new MetricId(page.Composition.Rows[0].Id);
+            var sample = new MetricSnapshot(id, MetricValue.From(72.5d), DateTimeOffset.UtcNow, MetricState.Stale,
+                MetricConfidence.Unknown, StatusLineRelay.Claude.Source) { WindowDuration = TimeSpan.FromHours(5) };
+            var preview = page.WatchAsync(pipe, () => Volatile.Read(ref allowed) == 1, items =>
+            {
+                if (items[0].Snapshot is not { } current) return;
+                Assert.IsNull(seen);
+                seen = items;
+                var view = MetricPresentation.Create(new(id, "0.00"), items[0].Descriptor, current);
+                Assert.AreEqual("72.50 %", view.ValueText);
+                Assert.AreEqual("Unverified", view.ConfidenceText);
+                Assert.AreEqual(MetricState.Stale, view.State);
+                Volatile.Write(ref allowed, 0);
+            }, stop.Token);
+            while (!preview.IsCompleted)
+            {
+                await bus.PublishAsync(sample, stop.Token);
+                await Task.Delay(50, stop.Token);
+            }
+            Assert.IsFalse(await preview);
+            Assert.IsNotNull(seen);
+            Assert.AreEqual(2, seen.Length);
+            Assert.IsTrue(seen.All(s => s.Snapshot is null && s.Descriptor is null));
+            using var back = CancellationTokenSource.CreateLinkedTokenSource(stop.Token);
+            var next = page.WatchAsync(pipe, () => true, _ => back.Cancel(), back.Token);
+            await next.WaitAsync(stop.Token);
+            Assert.IsTrue(back.IsCancellationRequested);
+            CollectionAssert.AreEqual(layout, File.ReadAllBytes(Path.Combine(fixture.FullName, "layout.db")));
+            Assert.AreEqual(full.Serialize(), (await store.LoadAsync(stop.Token)).Composition!.Serialize());
+        }
+        finally
+        {
+            await stop.CancelAsync();
+            try { await server; }
+            finally { fixture.Delete(true); }
+        }
+    }
+
     [TestMethod]
     public void OverviewKeepsExactCaseOrderAndFirstConfiguredFormatWithoutChangingSavedRows()
     {
