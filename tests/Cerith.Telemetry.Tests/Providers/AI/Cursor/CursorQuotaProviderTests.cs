@@ -232,6 +232,129 @@ public sealed class CursorQuotaProviderTests
     }
 
     [TestMethod]
+    [DataRow("""{"individualUsage":{"plan":{"totalPercentUsed":100,"totalPercent\u0055sed":2}}}""")]
+    [DataRow("""{"individualUsage":{"plan":null,"plan":{"autoPercentUsed":0}}}""")]
+    [DataRow("""{"billingCycleEnd":"2026-09-01T00:00:00Z","billingCycleEnd":"2026-10-01T00:00:00Z"}""")]
+    [DataRow("""{"billingCycleStart":"\uD800"}""")]
+    [DataRow("""{"billingCycleEnd":"\uDC00"}""")]
+    public Task InvalidPlanDocumentClearsOnlyPlanCacheAndRecoversOnNextValidSummary(string invalid) =>
+        AssertPlanInvalidationAsync(invalid, "schema_invalid");
+
+    [TestMethod]
+    [DataRow("false")]
+    [DataRow("\"not-a-date\"")]
+    [DataRow("\"2026-10-01T00:00:00\"")]
+    public Task PresentInvalidEndCannotLeaveValidPercentagesCachedWithoutExpiry(string end) =>
+        AssertPlanInvalidationAsync(UsageSummary.Replace("\"2026-10-01T00:00:00Z\"", end,
+            StringComparison.Ordinal), "invalid_reset");
+
+    [TestMethod]
+    public void MissingEndIsNotReportedAsAnInvalidOrInventedReset()
+    {
+        var summary = UsageSummary.Replace("billingCycleEnd", "absent", StringComparison.Ordinal);
+        var points = CursorQuotaParser.ParseUsageSummary(Encoding.UTF8.GetBytes(summary), InitialUtc);
+        Assert.IsTrue(points.Take(3).All(point => point.State == MetricState.Fresh));
+        Assert.IsTrue(points.Skip(3).All(point => point.State == MetricState.Unavailable && point.Value is null));
+    }
+
+    private static async Task AssertPlanInvalidationAsync(string invalid, string errorCode)
+    {
+        using var harness = new Harness();
+        string? summary = UsageSummary;
+        harness.Handler.Responder = (request, _) => Task.FromResult(request.RequestUri switch
+        {
+            { } uri when uri == CursorQuotaProvider.UsageSummaryEndpoint =>
+                summary is null ? StatusResponse(HttpStatusCode.ServiceUnavailable) : JsonResponse(summary),
+            { } uri when uri == CursorQuotaProvider.SandAccessEndpoint => ProtoResponse(MakeSandAccess(1)),
+            { } uri when uri == CursorQuotaProvider.SandUsageEndpoint => ProtoResponse(
+                MakeSandUsage(InitialUtc.AddDays(-7), InitialUtc.AddDays(7), 32.5)),
+            _ => new HttpResponseMessage(HttpStatusCode.NotFound)
+        });
+
+        Assert.IsTrue((await PollAndReadAllAsync(harness)).All(point => point.State == MetricState.Fresh));
+        harness.Time.Advance(CursorQuotaProvider.PollInterval);
+        summary = invalid;
+        var rejected = await PollAndReadAllAsync(harness);
+        Assert.IsTrue(rejected.Take(5).All(point => point.State == MetricState.Error &&
+            point.ErrorCode == errorCode && point.Value is null));
+        Assert.IsTrue(rejected.Skip(5).All(point => point.State == MetricState.Fresh));
+        Assert.AreEqual(32.5d, rejected[5].Value!.Value.AsDouble());
+
+        harness.Time.Advance(CursorQuotaProvider.PollInterval);
+        summary = null;
+        Assert.IsTrue((await PollAndReadAllAsync(harness)).Take(5).All(point => point.Value is null));
+        harness.Time.Advance(CursorQuotaProvider.PollInterval);
+        summary = UsageSummary;
+        var recovered = await PollAndReadAllAsync(harness);
+        Assert.IsTrue(recovered.All(point => point.State == MetricState.Fresh &&
+            point.ObservedAt == harness.Time.GetUtcNow()));
+        Assert.AreEqual(24d, recovered[0].Value!.Value.AsDouble());
+    }
+
+    [TestMethod]
+    public void MissingSandResetLeavesOnlyTheReportedPercentage()
+    {
+        var payload = MakeSandUsage(InitialUtc.AddDays(-7), null, 27);
+        var points = CursorQuotaParser.ParseSandUsage(payload, true, InitialUtc);
+        Assert.AreEqual(MetricState.Fresh, points[0].State);
+        Assert.AreEqual(27d, points[0].Value!.Value.AsDouble());
+        Assert.IsTrue(points.Skip(1).All(point => point.State == MetricState.Unavailable &&
+            point.ErrorCode is null && point.Value is null));
+    }
+
+    [TestMethod]
+    [DataRow(true)]
+    [DataRow(false)]
+    public async Task InvalidSandResetClearsOnlyBotCacheAndRecovers(bool wrongWireType)
+    {
+        using var harness = new Harness();
+        var start = InitialUtc.AddDays(-7);
+        var reset = InitialUtc.AddDays(7);
+        byte[]? body = MakeSandUsage(start, reset, 32.5);
+        harness.Handler.Responder = (request, _) => Task.FromResult(request.RequestUri switch
+        {
+            { } uri when uri == CursorQuotaProvider.UsageSummaryEndpoint => JsonResponse(UsageSummary),
+            { } uri when uri == CursorQuotaProvider.SandAccessEndpoint => ProtoResponse(MakeSandAccess(1)),
+            { } uri when uri == CursorQuotaProvider.SandUsageEndpoint =>
+                body is null ? StatusResponse(HttpStatusCode.ServiceUnavailable) : ProtoResponse(body),
+            _ => new HttpResponseMessage(HttpStatusCode.NotFound)
+        });
+        Assert.IsTrue((await PollAndReadAllAsync(harness)).All(point => point.State == MetricState.Fresh));
+
+        using var malformed = new MemoryStream();
+        malformed.Write(MakeSandUsage(start, null, 41));
+        if (wrongWireType)
+            WriteBoolean(malformed, 2, true);
+        else
+        {
+            using var timestamp = new MemoryStream();
+            timestamp.Write(MakeTimestamp(reset));
+            WriteVarint(timestamp, 2UL << 3);
+            WriteVarint(timestamp, 1_000_000_000); // Nanos must be less than one second.
+            WriteMessage(malformed, 2, timestamp.ToArray());
+        }
+        body = malformed.ToArray();
+        harness.Time.Advance(CursorQuotaProvider.PollInterval);
+        var rejected = await PollAndReadAllAsync(harness);
+        Assert.IsTrue(rejected.Take(5).All(point => point.State == MetricState.Fresh));
+        Assert.IsTrue(rejected.Skip(5).All(point => point.State == MetricState.Error &&
+            point.ErrorCode == "invalid_reset" && point.Value is null));
+
+        body = null;
+        harness.Time.Advance(CursorQuotaProvider.PollInterval);
+        var offline = await PollAndReadAllAsync(harness);
+        Assert.IsTrue(offline.Take(5).All(point => point.State == MetricState.Fresh));
+        Assert.IsTrue(offline.Skip(5).All(point => point.Value is null));
+
+        body = MakeSandUsage(start, reset, 46);
+        harness.Time.Advance(CursorQuotaProvider.PollInterval);
+        var recovered = await PollAndReadAllAsync(harness);
+        Assert.IsTrue(recovered.All(point => point.State == MetricState.Fresh &&
+            point.ObservedAt == harness.Time.GetUtcNow()));
+        Assert.AreEqual(46d, recovered[5].Value!.Value.AsDouble());
+    }
+
+    [TestMethod]
     public async Task HistoryKeepsPlanCycleSeparateFromBotDurationAndNeverBorrowsTheLastCycle()
     {
         using var harness = new Harness();
@@ -746,12 +869,12 @@ public sealed class CursorQuotaProviderTests
         return stream.ToArray();
     }
 
-    private static byte[] MakeSandUsage(DateTimeOffset start, DateTimeOffset reset, double? usagePercent,
+    private static byte[] MakeSandUsage(DateTimeOffset start, DateTimeOffset? reset, double? usagePercent,
         bool? includedLimitZero = false, bool usesPooledEnterpriseAllowance = false, bool hasAvailableUsage = false)
     {
         using var stream = new MemoryStream();
         WriteMessage(stream, 1, MakeTimestamp(start));
-        WriteMessage(stream, 2, MakeTimestamp(reset));
+        if (reset is DateTimeOffset end) WriteMessage(stream, 2, MakeTimestamp(end));
         if (usagePercent is double value)
         {
             WriteVarint(stream, (3UL << 3) | 1);

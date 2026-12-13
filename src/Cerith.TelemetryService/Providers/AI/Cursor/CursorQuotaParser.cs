@@ -27,10 +27,21 @@ internal static class CursorQuotaParser
 
     public static CursorQuotaPoint[] ParseUsageSummary(ReadOnlyMemory<byte> payload, DateTimeOffset observedAt)
     {
-        using JsonDocument? document = ParseJson(payload, PlanPointCount, out var failure);
-        if (document is null) return failure;
+        try
+        {
+            using var document = JsonDocument.Parse(payload,
+                new JsonDocumentOptions { MaxDepth = 24, AllowDuplicateProperties = false });
+            return ReadUsageSummary(document.RootElement, observedAt);
+        }
+        catch (Exception ex) when (ex is JsonException or InvalidOperationException)
+        {
+            // Escaped invalid Unicode may fail when reading a cycle timestamp after parsing.
+            return Repeat(PlanPointCount, CursorQuotaPoint.Error("schema_invalid"));
+        }
+    }
 
-        var root = document.RootElement;
+    private static CursorQuotaPoint[] ReadUsageSummary(JsonElement root, DateTimeOffset observedAt)
+    {
         if (root.ValueKind != JsonValueKind.Object) return Repeat(PlanPointCount, CursorQuotaPoint.Error("schema_invalid"));
 
         var points = new CursorQuotaPoint[PlanPointCount];
@@ -58,6 +69,8 @@ internal static class CursorQuotaParser
         }
 
         var cycle = ReadBillingCycle(root);
+        if (cycle.Reset.State == MetricState.Error)
+            return Repeat(PlanPointCount, cycle.Reset);
         points[3] = cycle.Reset;
         points[4] = cycle.Duration;
         if (cycle.ResetAt is DateTimeOffset resetAt && resetAt <= observedAt)
@@ -104,6 +117,8 @@ internal static class CursorQuotaParser
         var result = new CursorQuotaPoint[SandPointCount];
 
         var resetAt = ReadTimestamp(resetField, "invalid_reset");
+        if (resetAt.Point.State == MetricState.Error)
+            return Repeat(SandPointCount, resetAt.Point);
         result[1] = resetAt.Point;
         var periodStart = ReadTimestamp(startField, "invalid_duration");
         if (resetAt.Value is DateTimeOffset reset && reset <= observedAt)
@@ -121,9 +136,7 @@ internal static class CursorQuotaParser
         {
             result[2] = periodStart.Point.State == MetricState.Error
                 ? periodStart.Point
-                : resetAt.Point.State == MetricState.Error
-                    ? CursorQuotaPoint.Error("invalid_duration")
-                    : CursorQuotaPoint.Unavailable();
+                : CursorQuotaPoint.Unavailable();
         }
 
         if (usageField is null)
@@ -139,20 +152,6 @@ internal static class CursorQuotaParser
         }
 
         return result;
-    }
-
-    private static JsonDocument? ParseJson(ReadOnlyMemory<byte> payload, int count, out CursorQuotaPoint[] failure)
-    {
-        try
-        {
-            failure = [];
-            return JsonDocument.Parse(payload, new JsonDocumentOptions { MaxDepth = 24 });
-        }
-        catch (JsonException)
-        {
-            failure = Repeat(count, CursorQuotaPoint.Error("schema_invalid"));
-            return null;
-        }
     }
 
     private static CursorQuotaPoint ReadPercentUsed(JsonElement parent, string property)
