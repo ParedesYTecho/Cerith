@@ -87,9 +87,11 @@ public sealed partial class HistoryStore
         var width = resolution == HistoryResolution.Minute ? MinuteMs : HourMs;
         var buckets = new SortedDictionary<long, (long N, double Min, double Max, double Sum)>();
         Collect(start, end, width);
+        if (buckets.Count == 0) return new HistorySeries(resolution, []);
+        var breaks = RetainedBreaks(metric.Id, width, start, end);
         return new HistorySeries(resolution, buckets.Select(b => new HistorySeriesPoint(
             DateTimeOffset.FromUnixTimeMilliseconds(Math.Max(start, b.Key)), b.Value.Min, b.Value.Max,
-            b.Value.Sum / b.Value.N, b.Value.N)).ToArray());
+            b.Value.Sum / b.Value.N, b.Value.N, BreakBefore: breaks.Contains(b.Key))).ToArray());
 
         // Only entire, completed buckets are safe. Resolve partial edges and the unrolled tail at finer resolution.
         void Collect(long left, long right, long tier)
@@ -121,6 +123,38 @@ public sealed partial class HistoryStore
     }
 
     private static long Ceiling(long time, long width) => (time + width - 1) / width * width;
+
+    // Rollups retain numeric Fresh statistics, not state transitions. Follow the raw path's
+    // gap rule within this series and selection only; expired state rows cannot be inferred.
+    private HashSet<long> RetainedBreaks(long metric, long width, long from, long to)
+    {
+        // The uncorrelated lookup and the ordered suffix both use (metric, at). No rows
+        // cross the interop boundary when the selected interval has no retained gaps.
+        using var rows = _db.Prepare($"""
+            SELECT at, state={(int)MetricState.Fresh} AND num IS NOT NULL
+            FROM sample WHERE metric=?1 AND at<?3 AND at>=(
+                SELECT at FROM sample WHERE metric=?1 AND at>=?2 AND at<?3
+                    AND (state<>{(int)MetricState.Fresh} OR num IS NULL)
+                ORDER BY at LIMIT 1
+            ) ORDER BY at
+            """);
+        rows.Bind(1, metric);
+        rows.Bind(2, from);
+        rows.Bind(3, to);
+        var breaks = new HashSet<long>();
+        var gap = false;
+        while (rows.Step())
+        {
+            if (rows.Int64(1) == 0)
+            {
+                gap = true;
+                continue;
+            }
+            if (gap) breaks.Add(rows.Int64(0) / width * width);
+            gap = false;
+        }
+        return breaks;
+    }
 
     private bool MissingDetail(long metric, long tier, long from, long to)
     {

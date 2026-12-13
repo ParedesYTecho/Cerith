@@ -49,6 +49,95 @@ public sealed class HistorySeriesTests
     }
 
     [TestMethod]
+    [DataRow(false, false)]
+    [DataRow(false, true)]
+    [DataRow(true, false)]
+    [DataRow(true, true)]
+    public void AggregateBreaksAtRetainedRecoveryWithoutChangingFreshStatistics(bool hours, bool maintained)
+    {
+        using var store = HistoryStore.OpenWriter(DbPath);
+        var width = hours ? TimeSpan.FromHours(1) : TimeSpan.FromMinutes(1);
+        var boundary = T0 + width;
+        store.Append([
+            Fresh(10, T0),
+            new MetricSnapshot(Cpu, MetricValue.From(99d), boundary.AddSeconds(-1), MetricState.Stale, MetricConfidence.Measured),
+            Fresh(20, boundary.AddSeconds(1)), Fresh(30, boundary.AddSeconds(2)), Fresh(40, boundary + width)
+        ]);
+        if (maintained) store.Maintain(T0.AddHours(5), HistoryRetention.Default);
+
+        using var reader = HistoryStore.OpenReader(DbPath);
+        var series = reader.ReadSeries(Cpu, T0, hours ? T0.AddDays(4) : T0.AddHours(3));
+        Assert.AreEqual(hours ? HistoryResolution.Hour : HistoryResolution.Minute, series.Resolution);
+        CollectionAssert.AreEqual(new[] { false, true, false }, series.Points.Select(p => p.BreakBefore).ToArray());
+        CollectionAssert.AreEqual(new[] { 10d, 25d, 40d }, series.Points.Select(p => p.Average).ToArray());
+        Assert.AreEqual((20d, 30d, 2L), (series.Points[1].Min, series.Points[1].Max, series.Points[1].Count));
+    }
+
+    [TestMethod]
+    [DataRow("window")]
+    [DataRow("owner")]
+    [DataRow("source")]
+    public void RetainedQuotaGapBelongsOnlyToItsSelectedSeriesAndTimeRange(string distinction)
+    {
+        var id = new MetricId("ai.codex.quota.primary.remaining");
+        var owner = new MetricScope();
+        var siblingOwner = distinction == "owner" ? new MetricScope() : owner;
+        MetricSnapshot Quota(int seconds, double? value, bool sibling = false) => new(id,
+            value is double number ? MetricValue.From(number) : null, T0.AddSeconds(seconds),
+            value.HasValue ? MetricState.Fresh : MetricState.Unavailable,
+            value.HasValue ? MetricConfidence.Measured : MetricConfidence.Unknown,
+            source: sibling && distinction == "source" ? "synthetic.alternate" : "Codex.Usage.ReadOnly.v1")
+        {
+            Scope = sibling ? siblingOwner : owner,
+            WindowDuration = TimeSpan.FromHours(sibling && distinction == "window" ? 168 : 5)
+        };
+
+        using var store = HistoryStore.OpenWriter(DbPath);
+        store.Append([Quota(0, 60)]);
+        var selected = store.ReadCatalog(numericOnly: true).Single().SeriesId;
+        store.Append([
+            Quota(0, 80, sibling: true), Quota(62, null),
+            Quota(64, 78, sibling: true), Quota(65, 98), Quota(125, 97)
+        ]);
+        store.Maintain(T0.AddHours(4), HistoryRetention.Default);
+        using var reader = HistoryStore.OpenReader(DbPath);
+        var catalog = reader.ReadCatalog(numericOnly: true);
+        var other = catalog.Single(m => m.SeriesId != selected);
+        var end = T0.AddHours(3);
+
+        var series = reader.ReadSeries(id, T0, end, selected);
+        CollectionAssert.AreEqual(new[] { false, true, false }, series.Points.Select(p => p.BreakBefore).ToArray());
+        var siblingSeries = reader.ReadSeries(id, T0, end, other.SeriesId);
+        CollectionAssert.AreEqual(new[] { false, false }, siblingSeries.Points.Select(p => p.BreakBefore).ToArray());
+        var clipped = reader.ReadSeries(id, T0.AddSeconds(63), end, selected);
+        CollectionAssert.AreEqual(new[] { 98d, 97d }, clipped.Points.Select(p => p.Average).ToArray());
+        Assert.IsFalse(clipped.Points.Any(p => p.BreakBefore));
+    }
+
+    [TestMethod]
+    public void RecoveryRemainsVisibleAcrossPrunedPrefixButIsNotInventedAfterRawExpiry()
+    {
+        using var store = HistoryStore.OpenWriter(DbPath);
+        store.Append([
+            Fresh(10, T0),
+            new MetricSnapshot(Cpu, null, T0.AddSeconds(45), MetricState.Error, MetricConfidence.Unknown,
+                errorCode: "offline"),
+            new MetricSnapshot(Cpu, null, T0.AddSeconds(50), MetricState.Unavailable, MetricConfidence.Unknown),
+            Fresh(20, T0.AddSeconds(65))
+        ]);
+        store.Maintain(T0.AddHours(12).AddSeconds(30), HistoryRetention.Default);
+        using var reader = HistoryStore.OpenReader(DbPath);
+        var partial = reader.ReadSeries(Cpu, T0, T0.AddHours(1));
+        Assert.AreEqual(HistoryResolution.Minute, partial.Resolution);
+        Assert.IsTrue(partial.Points[1].BreakBefore);
+
+        store.Maintain(T0.AddDays(1), HistoryRetention.Default);
+        var aggregateOnly = reader.ReadSeries(Cpu, T0, T0.AddHours(1));
+        CollectionAssert.AreEqual(new[] { 10d, 20d }, aggregateOnly.Points.Select(p => p.Average).ToArray());
+        Assert.IsFalse(aggregateOnly.Points.Any(p => p.BreakBefore));
+    }
+
+    [TestMethod]
     public void ShortRangeUsesRetainedTierEvenWhenSomeRawSamplesRemain()
     {
         using var store = HistoryStore.OpenWriter(DbPath);
