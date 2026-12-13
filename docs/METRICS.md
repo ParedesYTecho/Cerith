@@ -18,6 +18,7 @@ cpu.package.temperature
 gpu.0.temperature.core
 gpu.0.power.board
 ram.used.bytes
+system.uptime.seconds
 game.fps.display
 game.frametime.p99
 
@@ -209,7 +210,29 @@ Storage read/write throughput is deferred pending validation and source review. 
 
 ## M1 hardware diagnostics
 
-As a precursor to CER-M8-002, a failed LHM inventory refresh after startup reports `Error` / `hardware_rediscovery_failed` without values for the registered GPU, storage and network metrics. CPU and RAM sampling continues. Network rates require two successful samples after the gap. This is covered by synthetic tests, not physical hotplug or standard-account validation.
+For CER-M8-002, a failed LHM inventory refresh after startup reports `Error` / `hardware_rediscovery_failed` without values for the registered GPU, storage and network metrics. CPU, RAM and uptime sampling continues. Network rates require two successful samples after the gap. This is covered by synthetic tests, not physical hotplug or standard-account validation.
+
+`system.uptime.seconds` is a Windows `duration` in whole seconds (`Int64`, unit `s`).
+With **Hardware** enabled, each poll divides the unsigned
+[GetTickCount64](https://learn.microsoft.com/windows/win32/api/sysinfoapi/nf-sysinfoapi-gettickcount64)
+value by 1,000 before conversion. It measures time since Windows started,
+[including sleep and hibernation](https://learn.microsoft.com/windows/win32/sysinfo/windows-time),
+not foreground time, a login session or a boot timestamp. Do not substitute
+[`Environment.TickCount64` on .NET 11](https://learn.microsoft.com/dotnet/core/compatibility/core-libraries/11/environment-tickcount-windows-behavior).
+Zero is a measurement; a failed read reports `Error` / `uptime_read_failed`
+without a value. The next valid sample is independent of the last one.
+
+**Sources → Hardware** shows the exact ID. After saving, open **Configure metrics**,
+add a **Text** row with that ID and format `0`, then **Save and apply**.
+No default row, new polling loop or automatic recording is added. With
+**Record local history** separately enabled the series uses the existing `Windows`
+source so earlier v5 writers can reopen the catalog. `GetTickCount64` is the API,
+not a new stored source.
+The [synthetic pipe test](../tests/Cerith.Integration.Tests/WindowsUptimeTests.cs)
+checks the Text row and an isolated history store. A separate non-elevated
+Windows probe on 2026-12-13 confirmed that the native counter advanced.
+This tests the API, not a complete live provider run. Physical sleep,
+hibernation and restart transitions remain unverified.
 
 TelemetryService prints startup counts for discovered CPU, GPU, Storage and Network hardware, followed by aggregate per-sample state counts and known sanitized error-code counts. A zero count means LHM did not discover that category; it does not prove the machine lacks it or identify permissions as the cause. The aggregate is printed when state or code counts change. It is an operational diagnostic, not a new metric or provider health verdict. A metric's own `MetricSnapshot` remains authoritative: `Fresh` with `Measured` includes a value (including real zero), `Unavailable` and `Error` contain no value, and known failures carry sanitized codes. Missing hardware may produce no metric ID at all; missing sensors on discovered hardware produce `Unavailable` snapshots. The console and WidgetHost expose no provider-specific hardware identifiers or raw exceptions. WidgetHost displays an error code where one exists and changes a disconnected or silent subscription to `unavailable` before retrying.
 

@@ -17,12 +17,13 @@ namespace Cerith.Telemetry.Tests;
 public sealed class HardwareTelemetryProviderTests
 {
     private static (ulong, ulong)? Memory() => (1024, 256);
+    private static ulong UptimeMs() => 60_000;
     private static CpuTimes Cpu(ulong tick) => new(1, tick, tick * 2, tick * 2);
 
     internal static HardwareTelemetryProvider CreateSyntheticProvider(MetricRegistry registry, MetricBus bus)
     {
         ulong tick = 0;
-        return new(registry, bus, static () => [], () => Cpu(++tick), readMemory: Memory);
+        return new(registry, bus, static () => [], () => Cpu(++tick), readMemory: Memory, readUptimeMs: UptimeMs);
     }
 
     [TestMethod]
@@ -36,7 +37,7 @@ public sealed class HardwareTelemetryProviderTests
         cpu.Expose("CPU Total", 73);
         nic.Expose("Network Utilization", 42);
         using var provider = new HardwareTelemetryProvider(new MetricRegistry(), bus, () => [cpu, nic],
-            () => new CpuTimes(1, 250, 500, 800), () => [], readMemory: Memory);
+            () => new CpuTimes(1, 250, 500, 800), () => [], readMemory: Memory, readUptimeMs: UptimeMs);
         var points = new Dictionary<string, MetricSnapshot>();
         using var tap = bus.Tap(s => points.Add(s.MetricId.Value, s));
 
@@ -56,7 +57,8 @@ public sealed class HardwareTelemetryProviderTests
         a.Expose("CPU Total", 20);
         b.Expose("CPU Total", 80);
         var times = new CpuTimes(1, 250, 500, 800);
-        using var provider = new HardwareTelemetryProvider(registry, bus, () => [b, a], () => times, readMemory: Memory);
+        using var provider = new HardwareTelemetryProvider(registry, bus, () => [b, a], () => times,
+            readMemory: Memory, readUptimeMs: UptimeMs);
         var points = new Dictionary<string, MetricSnapshot>();
         using var tap = bus.Tap(s => points.Add(s.MetricId.Value, s));
         await provider.PublishNextAsync();
@@ -79,7 +81,7 @@ public sealed class HardwareTelemetryProviderTests
         using var bus = new MetricBus(1);
         var gpu = new Device("gpu", HardwareType.GpuIntel);
         using var provider = new HardwareTelemetryProvider(new MetricRegistry(), bus, () => [gpu],
-            () => new CpuTimes(2, 0, 0, 0), readMemory: Memory);
+            () => new CpuTimes(2, 0, 0, 0), readMemory: Memory, readUptimeMs: UptimeMs);
         var readings = new List<MetricSnapshot>();
         using var tap = bus.Tap(s => { if (s.MetricId.Value == "gpu.0.usage") readings.Add(s); });
         await provider.PublishNextAsync();
@@ -108,7 +110,8 @@ public sealed class HardwareTelemetryProviderTests
             new(1, 400, 450, 200), new(1, 500, 550, 200), new(2, 0, 0, 0),
             new(1, 520, 600, 210), new(1, 520, 650, 260)
         ]);
-        using var provider = new HardwareTelemetryProvider(new MetricRegistry(), bus, () => [cpu], samples.Dequeue, readMemory: Memory);
+        using var provider = new HardwareTelemetryProvider(new MetricRegistry(), bus, () => [cpu], samples.Dequeue,
+            readMemory: Memory, readUptimeMs: UptimeMs);
         var results = new List<MetricSnapshot>();
         using var tap = bus.Tap(s => { if (s.MetricId.Value == "cpu.total.usage") results.Add(s); });
         for (var remaining = samples.Count; remaining > 0; remaining--)
@@ -140,7 +143,7 @@ public sealed class HardwareTelemetryProviderTests
                 1 => throw new InvalidOperationException("private-memory-canary"),
                 2 => null,
                 _ => (2048UL, 1024UL)
-            });
+            }, readUptimeMs: UptimeMs);
         var points = new Dictionary<string, MetricSnapshot>();
         using var tap = bus.Tap(s => points.Add(s.MetricId.Value, s));
         await provider.PublishNextAsync();
@@ -151,8 +154,9 @@ public sealed class HardwareTelemetryProviderTests
             points.Clear();
             clock.Utc = clock.Utc.AddSeconds(1);
             var summary = await provider.PublishNextAsync();
-            Assert.AreEqual("fresh=1 stale=0 unavailable=0 error=4 codes=memory_read_failed:4", summary.ToString());
+            Assert.AreEqual("fresh=2 stale=0 unavailable=0 error=4 codes=memory_read_failed:4", summary.ToString());
             Assert.AreEqual(MetricState.Fresh, points["cpu.total.usage"].State);
+            Assert.AreEqual(60L, points["system.uptime.seconds"].Value!.Value.AsInt64());
             var memory = points.Values.Where(s => s.MetricId.Value.StartsWith("ram.", StringComparison.Ordinal)).ToArray();
             Assert.HasCount(4, memory);
             Assert.IsTrue(memory.All(s => s.State == MetricState.Error && s.Value == null &&
@@ -178,11 +182,85 @@ public sealed class HardwareTelemetryProviderTests
             {
                 stop.Cancel();
                 throw new InvalidOperationException("private-memory-canary");
-            });
+            }, readUptimeMs: UptimeMs);
         var error = await Assert.ThrowsExactlyAsync<OperationCanceledException>(
             () => provider.PublishNextAsync(stop.Token).AsTask());
         Assert.AreEqual(stop.Token, error.CancellationToken);
         Assert.IsTrue(points.All(s => !s.MetricId.Value.StartsWith("ram.", StringComparison.Ordinal)));
+    }
+
+    [TestMethod]
+    public async Task UptimeUsesWholeSecondsOfTheUnsignedCounterNotWallOrProcessTime()
+    {
+        using var bus = new MetricBus(1);
+        var clock = new Clock();
+        ulong milliseconds = 0;
+        int reads = 0;
+        using var provider = new HardwareTelemetryProvider(new MetricRegistry(), bus, () => [],
+            () => Cpu(1), clock: clock, readMemory: Memory, readUptimeMs: () =>
+            {
+                reads++;
+                clock.Utc = clock.Utc.AddSeconds(-1);
+                return milliseconds;
+            });
+        var points = new List<MetricSnapshot>();
+        using var tap = bus.Tap(s => { if (s.MetricId.Value == "system.uptime.seconds") points.Add(s); });
+        foreach (var (ms, expected) in new (ulong, long)[]
+        {
+            (0, 0), (999, 0), (1000, 1), (4_294_967_296, 4_294_967), (ulong.MaxValue, 18_446_744_073_709_551)
+        })
+        {
+            milliseconds = ms;
+            await provider.PublishNextAsync();
+            var point = points[^1];
+            Assert.AreEqual(expected, point.Value!.Value.AsInt64());
+            Assert.AreEqual(MetricState.Fresh, point.State);
+            Assert.AreEqual(MetricConfidence.Measured, point.Confidence);
+            Assert.AreEqual("Windows", point.Source);
+            Assert.AreEqual(clock.Utc, point.ObservedAt);
+            Assert.IsNull(point.WindowDuration);
+        }
+        Assert.AreEqual(5, reads);
+        Assert.HasCount(5, points);
+    }
+
+    [TestMethod]
+    public async Task UptimeFailureIsSanitizedAndCannotReplayOrInterruptOtherCounters()
+    {
+        using var bus = new MetricBus(1);
+        ulong tick = 0;
+        using var provider = new HardwareTelemetryProvider(new MetricRegistry(), bus, () => [],
+            () => Cpu(++tick), readMemory: Memory, readUptimeMs: () =>
+                tick == 2 ? throw new InvalidOperationException("private-uptime-canary") : tick * 1000);
+        var points = new List<MetricSnapshot>();
+        using var tap = bus.Tap(s => { if (s.MetricId.Value == "system.uptime.seconds") points.Add(s); });
+        await provider.PublishNextAsync();
+        var failed = await provider.PublishNextAsync();
+        await provider.PublishNextAsync();
+        Assert.AreEqual("fresh=5 stale=0 unavailable=0 error=1 codes=uptime_read_failed:1", failed.ToString());
+        Assert.AreEqual(1L, points[0].Value!.Value.AsInt64());
+        Assert.AreEqual(MetricState.Error, points[1].State);
+        Assert.AreEqual("Windows", points[1].Source);
+        Assert.AreEqual(MetricConfidence.Unknown, points[1].Confidence);
+        Assert.AreEqual("uptime_read_failed", points[1].ErrorCode);
+        Assert.IsNull(points[1].Value);
+        Assert.AreEqual(3L, points[2].Value!.Value.AsInt64());
+        Assert.AreEqual(MetricState.Fresh, points[2].State);
+    }
+
+    [TestMethod]
+    public async Task CancellationDuringUptimeReadDoesNotPublishASample()
+    {
+        using var stop = new CancellationTokenSource();
+        using var bus = new MetricBus(1);
+        using var provider = new HardwareTelemetryProvider(new MetricRegistry(), bus, () => [],
+            () => Cpu(1), readMemory: Memory, readUptimeMs: () => { stop.Cancel(); return 1000; });
+        var points = new List<MetricSnapshot>();
+        using var tap = bus.Tap(points.Add);
+        var error = await Assert.ThrowsExactlyAsync<OperationCanceledException>(
+            () => provider.PublishNextAsync(stop.Token).AsTask());
+        Assert.AreEqual(stop.Token, error.CancellationToken);
+        Assert.IsFalse(points.Any(p => p.MetricId.Value == "system.uptime.seconds"));
     }
 
     [TestMethod]
@@ -215,7 +293,7 @@ public sealed class HardwareTelemetryProviderTests
         using var provider = new HardwareTelemetryProvider(new MetricRegistry(), bus,
             () => fail ? throw new InvalidOperationException("private-canary") : [gpu, disk, nic],
             () => Cpu(++tick),
-            () => { reads++; return [adapter]; }, clock, Memory);
+            () => { reads++; return [adapter]; }, clock, Memory, UptimeMs);
         var points = new Dictionary<string, MetricSnapshot>();
         using var tap = bus.Tap(s => points.Add(s.MetricId.Value, s));
         async Task<HardwareDiagnosticSummary> Poll(long bytes)
@@ -237,7 +315,8 @@ public sealed class HardwareTelemetryProviderTests
 
         fail = true;
         var summary = await Poll(50000);
-        Assert.AreEqual("fresh=5 stale=0 unavailable=0 error=12 codes=hardware_rediscovery_failed:12", summary.ToString());
+        Assert.AreEqual("fresh=6 stale=0 unavailable=0 error=12 codes=hardware_rediscovery_failed:12", summary.ToString());
+        Assert.AreEqual(60L, points["system.uptime.seconds"].Value!.Value.AsInt64());
         Assert.AreEqual(2, reads);
         Assert.AreEqual(75d, points["cpu.total.usage"].Value!.Value.AsDouble());
         Assert.AreEqual(768L, points["ram.used.bytes"].Value!.Value.AsInt64());
@@ -282,7 +361,7 @@ public sealed class HardwareTelemetryProviderTests
             throw new InvalidOperationException("cancelled during discovery");
         }
         using var provider = new HardwareTelemetryProvider(new MetricRegistry(), bus, Discover,
-            () => new CpuTimes(1, 0, 0, 0), readMemory: Memory);
+            () => new CpuTimes(1, 0, 0, 0), readMemory: Memory, readUptimeMs: UptimeMs);
         started = true;
         if (beforePoll) stop.Cancel();
         var error = await Assert.ThrowsExactlyAsync<OperationCanceledException>(
@@ -303,7 +382,8 @@ public sealed class HardwareTelemetryProviderTests
         var enumerationFails = false;
         var present = true;
         using var provider = new HardwareTelemetryProvider(new MetricRegistry(), bus, () => present ? [nic] : [],
-            () => new CpuTimes(2, 0, 0, 0), () => enumerationFails ? throw new NetworkInformationException() : [adapter], clock, Memory);
+            () => new CpuTimes(2, 0, 0, 0), () => enumerationFails ? throw new NetworkInformationException() : [adapter],
+            clock, Memory, UptimeMs);
         var events = new Dictionary<string, MetricSnapshot>();
         using var tap = bus.Tap(s =>
         {
