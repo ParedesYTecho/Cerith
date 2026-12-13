@@ -50,6 +50,10 @@ def fields(row):
         fraction = row["remaining_fraction"]
         if type(fraction) is not Decimal or not 0 <= fraction <= 1:
             raise ValueError
+        # The native percentage and its complement must both stay inside (0, 100)
+        # for partial buckets. Keep true endpoints, including scaled zero and one.
+        if 0 < fraction < Decimal("1e-15") or Decimal("0.999999999999999") < fraction < 1:
+            raise ValueError
         number = float(fraction)
         if Decimal(str(number)) != fraction or Decimal(str(number)).as_tuple().exponent < -28:
             raise ValueError

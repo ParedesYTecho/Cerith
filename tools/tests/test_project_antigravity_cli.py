@@ -69,6 +69,20 @@ class AntigravityProjectionTests(unittest.TestCase):
             with self.subTest(case=after):
                 self.run_projection(body.replace(before, after), version=None, expected=2)
 
+    def test_both_filters_protect_percentage_endpoints(self):
+        frame = b"""{"product":"antigravity","version":"1.5.30","agent_state":"idle",
+               "quota":{"gemini-5h":{"remaining_fraction":0.25}}}"""
+        for version, template in (("1.5.22", SAMPLE), (None, frame)):
+            for bad in (b"1e-17", b"1e-23", b"9.9999e-16", b"0.9999999999999999", b"0.99999999999999999"):
+                with self.subTest(version=version, bad=bad):
+                    self.run_projection(template.replace(b"0.25", bad), version, expected=2)
+            for good in (b"0", b"0e-23", b"1", b"1.00000000000000000000000", b"1e-15", b"0.999999999999999"):
+                with self.subTest(version=version, good=good):
+                    data = self.run_projection(template.replace(b"0.25", good), version)
+                    row = (data["quota"]["gemini-5h"] if version is None
+                           else data["command"]["data"]["groups"][0]["buckets"][0])
+                    self.assertEqual(float(good), row["remaining_fraction"])
+
     def test_distinct_optional_weekly_bucket_and_explicit_zero(self):
         raw = SAMPLE.replace(b"gemini-5h", b"gemini-argon-wtu-weekly").replace(
             b'"5h"', b'"weekly"').replace(b"0.25", b"0")

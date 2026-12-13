@@ -109,6 +109,47 @@ public sealed class AntigravityStatusLineProjectionTests
     }
 
     [TestMethod]
+    [DataRow("1e-17")]
+    [DataRow("1e-23")]
+    [DataRow("9.9999e-16")]
+    [DataRow("0.9999999999999999")]
+    [DataRow("0.99999999999999999")]
+    [DataRow("0.99999999999999999999999")]
+    public void BothImportsRejectFractionsTooCloseToAnEndpoint(string fraction)
+    {
+        Assert.ThrowsExactly<JsonException>(() => Pair(fraction, cli: true));
+        Assert.ThrowsExactly<JsonException>(() => Pair(fraction, cli: false));
+    }
+
+    [TestMethod]
+    [DataRow("0", 0d, 100d)]
+    [DataRow("0e-23", 0d, 100d)]
+    [DataRow("1", 100d, 0d)]
+    [DataRow("1.00000000000000000000000", 100d, 0d)]
+    [DataRow("1e-15", 1e-13d, 99.9999999999999d)]
+    [DataRow("0.999999999999999", 99.9999999999999d, 1e-13d)]
+    public void BothImportsPreserveTrueEndpointsAndSafeInteriorValues(string fraction, double left, double used)
+    {
+        foreach (var cli in new[] { true, false })
+        {
+            var points = Pair(fraction, cli);
+            Assert.AreEqual(left, points[0].Value!.Value.AsDouble());
+            Assert.AreEqual(used, points[1].Value!.Value.AsDouble());
+        }
+    }
+
+    private static IReadOnlyList<MetricSnapshot> Pair(string fraction, bool cli)
+    {
+        const string command = """
+            {"version":"1.5.29","status":"SUCCESS","command":{"name":"usage","data":{
+              "groups":[{"buckets":[{"id":"gemini-5h","window":"5h","remaining_fraction":0.25}]}]}}}
+            """;
+        if (!cli) return Read(Sample.Replace("0.9378", fraction, StringComparison.Ordinal));
+        using var doc = JsonDocument.Parse(command.Replace("0.25", fraction, StringComparison.Ordinal));
+        return AntigravityCliProjection.Project(doc.RootElement, Observed, Observed, new MetricScope());
+    }
+
+    [TestMethod]
     public void HistoryDoesNotJoinScopesOrCommandAndStatusLine()
     {
         var registry = new MetricRegistry();
