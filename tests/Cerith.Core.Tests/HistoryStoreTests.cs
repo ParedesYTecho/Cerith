@@ -540,6 +540,144 @@ public sealed class HistoryStoreTests
     }
 
     [TestMethod]
+    [DataRow(0x12345678, 0)]
+    [DataRow(0, 1)]
+    public void EmptyForeignCatalogIsNotAnInvitationToClaimTheFile(int owner, int version)
+    {
+        using (var foreign = new SqliteHandle(DbPath, readOnly: false, busyMilliseconds: 500))
+        {
+            foreign.Execute($"PRAGMA application_id={owner}");
+            foreign.Execute($"PRAGMA user_version={version}");
+        }
+        var original = File.ReadAllBytes(DbPath);
+        Assert.ThrowsExactly<InvalidDataException>(() => HistoryStore.OpenWriter(DbPath).Dispose());
+        CollectionAssert.AreEqual(original, File.ReadAllBytes(DbPath));
+    }
+
+    [TestMethod]
+    public void FutureStoreIsPreservedByBothReadersAndWriters()
+    {
+        using (var store = HistoryStore.OpenWriter(DbPath))
+            store.Append([Fresh(Cpu, MetricValue.From(7d), T0)]);
+        using (var future = new SqliteHandle(DbPath, readOnly: false, busyMilliseconds: 500))
+            future.Execute("PRAGMA user_version=9999");
+        var original = File.ReadAllBytes(DbPath);
+        Assert.ThrowsExactly<NotSupportedException>(() => HistoryStore.OpenReader(DbPath).Dispose());
+        Assert.ThrowsExactly<NotSupportedException>(() => HistoryStore.OpenWriter(DbPath).Dispose());
+        CollectionAssert.AreEqual(original, File.ReadAllBytes(DbPath));
+    }
+
+    [TestMethod]
+    [DataRow("INSERT INTO sample VALUES(2,1,0,0,7,NULL)")]
+    [DataRow("INSERT INTO rollup VALUES(60000,2,0,1,7,7,7)")]
+    [DataRow("INSERT INTO rollup VALUES(3600000,2,0,1,7,7,7)")]
+    [DataRow("INSERT INTO rollup VALUES(500,1,0,1,7,7,7)")]
+    [DataRow("INSERT INTO session_stat VALUES(1,2,1,7,7,7)")]
+    [DataRow("INSERT INTO session_stat VALUES(1,1,1,7,7,7)")]
+    public void CurrentCatalogCannotGiveOrphanedHistoryANewIdentity(string damage)
+    {
+        using (var store = HistoryStore.OpenWriter(DbPath))
+        {
+            store.Append([Fresh(Cpu, MetricValue.From(10d), T0)]);
+            store.Maintain(T0.AddHours(2), HistoryRetention.Default);
+        }
+        using (var raw = new SqliteHandle(DbPath, readOnly: false, busyMilliseconds: 500))
+            raw.Execute(damage);
+        Assert.ThrowsExactly<InvalidDataException>(() => HistoryStore.OpenWriter(DbPath).Dispose());
+        using var check = new SqliteHandle(DbPath, readOnly: true, busyMilliseconds: 500);
+        Assert.AreEqual(1L, check.ScalarInt64("SELECT count(*) FROM metric"));
+        Assert.AreEqual(4L, check.ScalarInt64(
+            "SELECT (SELECT count(*) FROM sample)+(SELECT count(*) FROM rollup)+(SELECT count(*) FROM session_stat)"));
+    }
+
+    private static SqliteHandle Connection(HistoryStore store) =>
+        (SqliteHandle)typeof(HistoryStore).GetField("_db", System.Reflection.BindingFlags.Instance |
+            System.Reflection.BindingFlags.NonPublic)!.GetValue(store)!;
+
+    [TestMethod]
+    public void FailedSessionRestoreCannotReplacePreviouslyCommittedStatistics()
+    {
+        using var store = HistoryStore.OpenWriter(DbPath);
+        store.Append([Fresh(HistoryStore.SessionMetric, MetricValue.From("demo"), T0),
+            Fresh(Cpu, MetricValue.From(10d), T0)]);
+        var db = Connection(store);
+        // Hide the stats for both the failed write and any recovery read, on this connection only.
+        db.Execute("CREATE TEMP VIEW session_stat AS SELECT * FROM offline");
+        try { Assert.ThrowsExactly<IOException>(() => store.Append([Fresh(Cpu, MetricValue.From(80d), T0.AddSeconds(1))])); }
+        finally { db.Execute("DROP VIEW temp.session_stat"); }
+
+        store.Append([Fresh(Cpu, MetricValue.From(30d), T0.AddSeconds(2))]);
+        var stats = store.ReadSessions(T0, T0.AddMinutes(1)).Single().Stats.Single();
+        Assert.AreEqual((2L, 10d, 30d, 20d), (stats.Count, stats.Min, stats.Max, stats.Average));
+    }
+
+    [TestMethod]
+    public void FullDatabaseRollsBackTheWholeBatchAndAcceptsTheNextOne()
+    {
+        using var store = HistoryStore.OpenWriter(DbPath);
+        store.Append([Fresh(HistoryStore.SessionMetric, MetricValue.From("demo"), T0),
+            Fresh(Cpu, MetricValue.From(10d), T0)]);
+        var db = Connection(store);
+        var pages = db.ScalarInt64("PRAGMA page_count")!.Value;
+        var previous = db.ScalarInt64("PRAGMA max_page_count")!.Value;
+        var text = new MetricId("test.payload");
+        var payload = MetricValue.From(new string('x', 1024));
+        var batch = Enumerable.Range(1, 200).Select(i => Fresh(text, payload, T0.AddMilliseconds(i)))
+            .Prepend(Fresh(Cpu, MetricValue.From(99d), T0.AddSeconds(1))).ToArray();
+        // Force SQLITE_FULL on this disposable database, never on the volume.
+        Assert.AreEqual(pages, db.ScalarInt64($"PRAGMA max_page_count={pages}"));
+        try
+        {
+            var failure = Assert.ThrowsExactly<IOException>(() => store.Append(batch));
+            StringAssert.Contains(failure.Message, "(13)");
+        }
+        finally { db.ScalarInt64($"PRAGMA max_page_count={previous}"); }
+
+        Assert.IsFalse(store.ReadMetrics().Contains(text));
+        store.Append([Fresh(Cpu, MetricValue.From(30d), T0.AddSeconds(2))]);
+        var stats = store.ReadSessions(T0, T0.AddMinutes(1)).Single().Stats.Single();
+        Assert.AreEqual((2L, 20d), (stats.Count, stats.Average));
+        Assert.AreEqual(2, store.ReadRaw(Cpu, T0, T0.AddMinutes(1)).Count);
+    }
+
+    [TestMethod]
+    public void BusyWalPreservesReadsAndAllowsWritesAgainAfterRelease()
+    {
+        using var store = HistoryStore.OpenWriter(DbPath);
+        store.Append([Fresh(Cpu, MetricValue.From(10d), T0)]);
+        var db = Connection(store);
+        db.ScalarInt64("PRAGMA busy_timeout=0");
+        using var reader = HistoryStore.OpenReader(DbPath);
+        using (var blocker = new SqliteHandle(DbPath, readOnly: false, busyMilliseconds: 0))
+        {
+            blocker.Execute("BEGIN IMMEDIATE");
+            var failure = Assert.ThrowsExactly<IOException>(() => store.Append([Fresh(Cpu, MetricValue.From(80d), T0.AddSeconds(1))]));
+            StringAssert.Contains(failure.Message, "(5)");
+            Assert.ThrowsExactly<IOException>(() => store.Maintain(T0.AddDays(1), HistoryRetention.Default));
+            Assert.AreEqual(10d, reader.ReadRaw(Cpu, T0, T0.AddMinutes(1)).Single().Value!.Value.AsDouble());
+            blocker.Execute("ROLLBACK");
+        }
+        store.Append([Fresh(Cpu, MetricValue.From(30d), T0.AddSeconds(2))]);
+        store.Maintain(T0.AddHours(2), HistoryRetention.Default);
+        Assert.AreEqual(2L, reader.ReadRollup(Cpu, TimeSpan.FromMinutes(1), T0, T0.AddMinutes(1)).Single().Count);
+    }
+
+    [TestMethod]
+    public void InterruptedCloseLeavesRecoveryToTheNextWriter()
+    {
+        using (var store = HistoryStore.OpenWriter(DbPath))
+        {
+            store.Append([Fresh(HistoryStore.SessionMetric, MetricValue.From("demo"), T0),
+                Fresh(Cpu, MetricValue.From(10d), T0.AddSeconds(1))]);
+            Connection(store).Execute("PRAGMA query_only=ON");
+        }
+        using var reader = HistoryStore.OpenReader(DbPath);
+        Assert.IsNull(reader.ReadSessions(T0, T0.AddMinutes(1)).Single().End);
+        using var reopened = HistoryStore.OpenWriter(DbPath);
+        Assert.AreEqual(T0.AddSeconds(1), reader.ReadSessions(T0, T0.AddMinutes(1)).Single().End);
+    }
+
+    [TestMethod]
     public void RefusesAndPreservesAForeignFile()
     {
         File.WriteAllText(DbPath, "not a database");

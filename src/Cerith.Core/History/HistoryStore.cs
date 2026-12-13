@@ -49,6 +49,7 @@ public sealed partial class HistoryStore : IDisposable
     private readonly Dictionary<SeriesKey, (long Id, MetricValueKind Kind)> _metrics = new();
     private readonly Dictionary<long, MetricState> _lastState = new();
     private SqliteHandle.Statement? _insert;
+    private bool _reloadAfterRollback;
 
     public static string DefaultPath => Path.Combine(
         Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Cerith", "history.db");
@@ -77,7 +78,8 @@ public sealed partial class HistoryStore : IDisposable
             var existing = db.ScalarInt64("PRAGMA user_version") ?? 0;
             var appId = db.ScalarInt64("PRAGMA application_id") ?? 0;
             var hasTables = db.ScalarInt64("SELECT count(*) FROM sqlite_master") > 0;
-            if (hasTables && appId != ApplicationId) throw new InvalidDataException("Existing file is not a Cerith history store; preserved.");
+            if (appId != ApplicationId && (hasTables || appId != 0 || existing != 0))
+                throw new InvalidDataException("Existing file is not a Cerith history store; preserved.");
             if (existing > SchemaVersion) throw new NotSupportedException("History store was written by a newer version; preserved.");
 
             _ = db.ScalarInt64("PRAGMA journal_mode=WAL");
@@ -95,7 +97,7 @@ public sealed partial class HistoryStore : IDisposable
             db.Execute("CREATE TABLE IF NOT EXISTS ai_event(source TEXT NOT NULL, at INTEGER NOT NULL, model TEXT NOT NULL, provider TEXT NOT NULL, " +
                        "input INTEGER NOT NULL, output INTEGER NOT NULL, reasoning INTEGER NOT NULL, cache_read INTEGER NOT NULL, " +
                        "cache_write INTEGER NOT NULL, PRIMARY KEY(source, at)) WITHOUT ROWID");
-            if (existing < SchemaVersion && hasTables) CheckCatalogReferences(db);
+            if (hasTables) CheckCatalogReferences(db);
             var store = new HistoryStore(db, lease) { _registry = registry };
             store.LoadMetrics();
             if (existing < 4) store.IndexRetainedDecimals();
@@ -144,6 +146,14 @@ public sealed partial class HistoryStore : IDisposable
         _db.Execute("BEGIN IMMEDIATE");
         try
         {
+            // Recovery reads can fail along with the write. Never resume from partially restored stats.
+            if (_reloadAfterRollback)
+            {
+                LoadMetrics();
+                RestoreSession();
+                _reloadAfterRollback = false;
+            }
+
             var minuteUntil = Meta("minute_until");
             var hourUntil = Meta("hour_until");
             var latest = Meta("last_seen") ?? long.MinValue;
@@ -183,8 +193,8 @@ public sealed partial class HistoryStore : IDisposable
             _lastState.Clear();
             _latestActivity.Clear();
             _metrics.Clear();
-            LoadMetrics();
-            RestoreSession();
+            ClearSession();
+            _reloadAfterRollback = true;
             throw;
         }
 
