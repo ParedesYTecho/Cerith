@@ -11,9 +11,10 @@ namespace Cerith.TelemetryService.Providers.AI;
 
 // Desktop's own rolling cache is neither an account API nor evidence of the current
 // Claude Code login. Do not retain organizations, create a scope, or infer reset times.
-internal sealed class ClaudeDesktopUsageReader(string local, string roaming, TimeProvider? clock = null)
+internal sealed class ClaudeDesktopUsageReader(string local, string roaming, TimeProvider? clock = null,
+    string? policyRoot = null)
 {
-    private const string Family = "Claude_pzs8sxrjxfjjc";
+    private readonly QuotaImportFile.ClaudeDesktopStore _store = new();
     private static readonly TimeSpan Lifetime = TimeSpan.FromMinutes(30);
     private static readonly TimeSpan Refresh = TimeSpan.FromSeconds(30);
     private static readonly TimeSpan FiveHours = TimeSpan.FromHours(5);
@@ -44,7 +45,8 @@ internal sealed class ClaudeDesktopUsageReader(string local, string roaming, Tim
         } while (await timer.WaitForNextTickAsync(stop).ConfigureAwait(false));
     }
 
-    private bool Granted() => SourcePermissions.Load(local).Enabled.Contains(ClaudeDesktopUsage.Grant);
+    // Product uses LocalAppData for both. Validation can isolate Cerith's grant from provider data.
+    private bool Granted() => SourcePermissions.Load(policyRoot ?? local).Enabled.Contains(ClaudeDesktopUsage.Grant);
 
     internal MetricSnapshot[] Poll()
     {
@@ -76,17 +78,18 @@ internal sealed class ClaudeDesktopUsageReader(string local, string roaming, Tim
         try
         {
             // Fixed roots only. Never enumerate packages or inspect other profile files.
-            string[] paths =
+            Func<byte[]>[] reads =
             [
-                Path.Combine(roaming, "Claude"),
-                Path.Combine(local, "Claude-Data", Family),
-                Path.Combine(local, "Packages", Family, "LocalCache", "Roaming", "Claude")
+                () => QuotaImportFile.ReadClaudeDesktop(Path.Combine(roaming, "Claude")),
+                () => _store.Read(local),
+                () => QuotaImportFile.ReadClaudeDesktop(Path.Combine(local, "Packages",
+                    QuotaImportFile.ClaudeDesktopStore.Family, "LocalCache", "Roaming", "Claude"))
             ];
             MetricSnapshot[]? result = null;
-            foreach (var path in paths)
+            foreach (var read in reads)
             {
                 byte[] bytes;
-                try { bytes = QuotaImportFile.ReadClaudeDesktop(path); }
+                try { bytes = read(); }
                 catch (FileNotFoundException) { continue; }
                 try
                 {
