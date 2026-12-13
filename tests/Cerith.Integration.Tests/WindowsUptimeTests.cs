@@ -3,6 +3,7 @@
 using System;
 using System.IO;
 using System.Linq;
+using System.Text;
 using System.Threading;
 using System.Threading.Tasks;
 using Cerith.Core;
@@ -20,8 +21,13 @@ public sealed class WindowsUptimeTests
     public async Task ExplicitTextRowAndNumericHistoryConsumeTheSameUptime()
     {
         const string name = "system.uptime.seconds";
-        Assert.IsFalse(MetricComposition.Default.Rows.Any(r => r.Id == name));
-        var row = new MetricComposition([new(CompositionKind.Text, name, "0")]).Rows.Single();
+        var defaults = MetricComposition.Default;
+        Assert.IsFalse(defaults.Rows.Any(r => r.Id == name));
+        var draft = new MetricComposition(defaults.Rows.Add(MetricComposition.UptimeExample));
+        var saved = MetricComposition.Parse(Encoding.UTF8.GetBytes(draft.Serialize()));
+        CollectionAssert.AreEqual(defaults.Rows.ToArray(), saved.Rows.SkipLast(1).ToArray());
+        var row = saved.Rows[^1];
+        Assert.AreEqual(new CompositionRow(CompositionKind.Text, name, "0"), row);
         var id = new MetricId(row.Id);
         using var bus = new MetricBus(1);
         var registry = new MetricRegistry();

@@ -137,7 +137,9 @@ public sealed partial class SourceSelector : UserControl
 
     private static (string Name, string Detail) Describe(string id) => id switch
     {
-        "hardware" => ("Hardware", "Read sensors, memory, disks and network counters."),
+        "hardware" => ("Hardware", "Read sensors, memory, disks, network counters and Windows uptime.\n" +
+            $"In Configure metrics, add a {MetricComposition.UptimeExample.Kind} row for uptime: " +
+            $"{MetricComposition.UptimeExample.Id} (format {MetricComposition.UptimeExample.Format})."),
         "gaming" => ("Gaming", "PresentMon can identify non-game foreground apps."),
         "opencode-activity" => ("OpenCode activity", "Read local model, provider, time and token counts."),
         "history" => ("Record local history", "Open or upgrade the database. Save eligible readings. Turning this off keeps past data."),

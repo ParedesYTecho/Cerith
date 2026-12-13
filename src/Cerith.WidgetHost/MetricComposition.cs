@@ -140,6 +140,8 @@ internal sealed class MetricComposition
         foreach (var row in Rows) row.Validate();
     }
 
+    internal static CompositionRow UptimeExample { get; } = new(CompositionKind.Text, "system.uptime.seconds", "0");
+
     internal static MetricComposition Default => new((CompositionRow[])[
         new(CompositionKind.Text, "cpu.total.usage", "0.0"),
         new(CompositionKind.Bar, "cpu.total.usage", "0.0", 0, 100),
