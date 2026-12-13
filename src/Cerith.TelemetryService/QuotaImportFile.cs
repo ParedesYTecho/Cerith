@@ -21,19 +21,11 @@ internal sealed class QuotaImportFile : IDisposable
 
     internal QuotaImportFile(string local, string grant, bool createImports = false)
     {
-        if (!ManualQuota.IsGrant(grant) || !Path.IsPathFullyQualified(local) || local.StartsWith('\\') ||
-            local.StartsWith('/') || new DriveInfo(local).DriveType != DriveType.Fixed)
-            throw new InvalidDataException();
+        if (!ManualQuota.IsGrant(grant)) throw new InvalidDataException();
 
         try
         {
-            var root = Path.GetFullPath(local);
-            var current = Path.GetPathRoot(root)!;
-            foreach (var folder in root[current.Length..].Split(Path.DirectorySeparatorChar, StringSplitOptions.RemoveEmptyEntries))
-            {
-                current = Path.Combine(current, folder);
-                _directories.Add(Open(current, directory: true));
-            }
+            var root = PinDirectory(local, _directories);
             var parent = Path.Combine(root, "Cerith");
             _directories.Add(Open(parent, directory: true));
             var imports = Path.Combine(parent, "imports");
@@ -52,13 +44,44 @@ internal sealed class QuotaImportFile : IDisposable
         }
     }
 
+    private static string PinDirectory(string path, List<SafeFileHandle> pins)
+    {
+        if (!Path.IsPathFullyQualified(path) || path.StartsWith('\\') || path.StartsWith('/') ||
+            new DriveInfo(path).DriveType != DriveType.Fixed) throw new InvalidDataException();
+        var root = Path.GetFullPath(path);
+        var current = Path.GetPathRoot(root)!;
+        foreach (var folder in root[current.Length..].Split(Path.DirectorySeparatorChar, StringSplitOptions.RemoveEmptyEntries))
+        {
+            current = Path.Combine(current, folder);
+            pins.Add(Open(current, directory: true));
+        }
+        return root;
+    }
+
+    // The automatic reader has no publisher, arbitrary leaf name or directory creation path.
+    internal static byte[] ReadClaudeDesktop(string directory)
+    {
+        List<SafeFileHandle> pins = [];
+        try
+        {
+            var root = PinDirectory(directory, pins);
+            return ReadBounded(Path.Combine(root, "plan-usage-history.json"), 1024 * 1024, out _);
+        }
+        finally
+        {
+            for (var index = pins.Count - 1; index >= 0; index--) pins[index].Dispose();
+        }
+    }
+
     internal byte[] Read() => Read(out _);
 
-    private byte[] Read(out FileInformation info)
+    private byte[] Read(out FileInformation info) => ReadBounded(_file, MaximumSize, out info);
+
+    private static byte[] ReadBounded(string path, int maximum, out FileInformation info)
     {
-        using var handle = Open(_file, directory: false, out info);
+        using var handle = Open(path, directory: false, out info);
         using var stream = new FileStream(handle, FileAccess.Read);
-        if (stream.Length is <= 0 or > MaximumSize) throw new InvalidDataException();
+        if (stream.Length <= 0 || stream.Length > maximum) throw new InvalidDataException();
         var bytes = new byte[stream.Length];
         stream.ReadExactly(bytes);
         return bytes;

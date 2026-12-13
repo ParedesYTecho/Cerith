@@ -11,7 +11,7 @@ using Cerith.Core.History;
 namespace Cerith.TelemetryService;
 
 /// <summary>
-/// Records bus snapshots except its own live diagnostics. The bus tap only enqueues; a bounded queue drops and counts on overflow,
+/// Records bus snapshots except live-only sources and its own diagnostics. A bounded queue drops and counts on overflow,
 /// so a slow disk can never slow or block publishers. A crash can lose queued and in-flight writes.
 /// </summary>
 internal sealed class HistoryRecorder : IDisposable
@@ -54,6 +54,8 @@ internal sealed class HistoryRecorder : IDisposable
             // Diagnostics must not fill their own queue or count their own publication.
             if (snapshot.MetricId == DroppedId || snapshot.MetricId == RejectedId ||
                 snapshot.MetricId == LastCommitId || snapshot.MetricId == MaintenanceFailedId) return;
+            // A Desktop organization is not an account. Even unavailable rows must not create a series.
+            if (ClaudeDesktopUsage.Matches(snapshot.MetricId)) return;
             if (!_queue.Writer.TryWrite(snapshot)) Interlocked.Increment(ref _dropped);
         });
     }

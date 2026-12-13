@@ -46,9 +46,10 @@ internal static class MetricPresentation
             throw new InvalidDataException("Snapshot value kind does not match metric descriptor.");
 
         var imported = ManualQuota.Matches(snapshot.MetricId, snapshot.Source);
+        var desktop = snapshot.Source == ClaudeDesktopUsage.Source && ClaudeDesktopUsage.Matches(snapshot.MetricId);
         var valueText = snapshot.State switch
         {
-            MetricState.Fresh or MetricState.Stale => FormatValue(snapshot.Value!.Value, spec, descriptor?.Unit, imported),
+            MetricState.Fresh or MetricState.Stale => FormatValue(snapshot.Value!.Value, spec, descriptor?.Unit, imported || desktop),
             MetricState.Unlimited => "Unlimited",
             _ => "—"
         };
@@ -73,6 +74,21 @@ internal static class MetricPresentation
                     _ => "Status line · Waiting for a meter"
                 };
         }
+        else if (desktop)
+        {
+            stateText = snapshot.State == MetricState.Stale
+                ? $"Desktop cache · Stale · {snapshot.ObservedAt.UtcDateTime:HH:mm:ss} UTC"
+                : snapshot.ErrorCode switch
+                {
+                    "desktop_revoked" => "Desktop cache · Disabled",
+                    "desktop_missing" => "Desktop cache · No file",
+                    "desktop_expired" => "Desktop cache · Expired",
+                    "desktop_missing_meter" => "Desktop cache · No current meter",
+                    "desktop_ambiguous" => "Desktop cache · Multiple files",
+                    "desktop_unreadable" => "Desktop cache · Cannot read file",
+                    _ => "Desktop cache · Invalid file"
+                };
+        }
         else if (imported)
         {
             stateText = snapshot.State == MetricState.Stale
@@ -89,7 +105,7 @@ internal static class MetricPresentation
         if (snapshot.WindowDuration is { Ticks: > 0 } window && snapshot.Value?.Kind != MetricValueKind.TimeSpan)
             stateText += $" · {FormatWindow(window)} window";
 
-        var confidence = snapshot.State == MetricState.Stale && imported
+        var confidence = snapshot.State == MetricState.Stale && (imported || desktop)
             ? "Unverified" : snapshot.Confidence.ToString();
         return new MetricPresentationResult(valueText, stateText, confidence, snapshot.State);
     }
