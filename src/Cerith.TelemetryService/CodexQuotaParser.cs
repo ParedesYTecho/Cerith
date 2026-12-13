@@ -21,7 +21,7 @@ internal sealed record CodexQuotaReading(CodexQuotaPoint[] Points)
     public static CodexQuotaReading Missing() => new(EnumerablePoints(CodexQuotaPoint.Unavailable()));
 
     private static CodexQuotaPoint[] EnumerablePoints(CodexQuotaPoint point) =>
-        [point, point, point, point, point, point];
+        [point, point, point, point, point, point, point];
 }
 
 internal static class CodexQuotaParser
@@ -32,6 +32,7 @@ internal static class CodexQuotaParser
     internal const int SecondaryReset = 3;
     internal const int PrimaryDuration = 4;
     internal const int SecondaryDuration = 5;
+    internal const int OrdinaryUsageAllowed = 6;
 
     public static CodexQuotaReading Parse(ReadOnlyMemory<byte> payload, string selectedAccountId, string selectedUserId,
         DateTimeOffset observedAt, TimeSpan requestDuration)
@@ -42,13 +43,15 @@ internal static class CodexQuotaParser
                 new JsonDocumentOptions { MaxDepth = 32, AllowDuplicateProperties = false });
             var root = document.RootElement;
             if (root.ValueKind != JsonValueKind.Object) return CodexQuotaReading.Failure("schema_invalid");
-            if (root.TryGetProperty("account_id", out var account))
+            var hasAccount = root.TryGetProperty("account_id", out var account);
+            if (hasAccount)
             {
                 if (account.ValueKind != JsonValueKind.String ||
                     !StringComparer.Ordinal.Equals(account.GetString(), selectedAccountId))
                     return CodexQuotaReading.Failure("identity_mismatch");
             }
-            if (root.TryGetProperty("user_id", out var user))
+            var hasUser = root.TryGetProperty("user_id", out var user);
+            if (hasUser)
             {
                 if (user.ValueKind != JsonValueKind.String ||
                     !StringComparer.Ordinal.Equals(user.GetString(), selectedUserId))
@@ -68,12 +71,23 @@ internal static class CodexQuotaParser
                 primary.Reset,
                 secondary.Reset,
                 primary.Duration,
-                secondary.Duration
+                secondary.Duration,
+                ReadOrdinaryUsageAllowed(rateLimit, hasAccount && hasUser)
             ]);
         }
         catch (JsonException) { return CodexQuotaReading.Failure("schema_invalid"); }
         // System.Text.Json decodes strings lazily and rejects malformed Unicode on access.
         catch (InvalidOperationException) { return CodexQuotaReading.Failure("schema_invalid"); }
+    }
+
+    private static CodexQuotaPoint ReadOrdinaryUsageAllowed(JsonElement rateLimit, bool verifiedOwner)
+    {
+        // Unlike the windows, this account-level flag requires both matching response identities.
+        if (!verifiedOwner || !rateLimit.TryGetProperty("allowed", out var allowed) || allowed.ValueKind == JsonValueKind.Null)
+            return CodexQuotaPoint.Unavailable();
+        return allowed.ValueKind is JsonValueKind.True or JsonValueKind.False
+            ? CodexQuotaPoint.Fresh(MetricValue.From(allowed.GetBoolean()))
+            : CodexQuotaPoint.Error("invalid_usage_allowed");
     }
 
     private static Window ParseWindow(JsonElement rateLimit, string name, DateTimeOffset observedAt,

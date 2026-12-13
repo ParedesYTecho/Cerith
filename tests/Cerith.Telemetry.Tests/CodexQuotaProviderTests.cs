@@ -29,6 +29,7 @@ namespace Cerith.Telemetry.Tests;
 [TestClass]
 public sealed class CodexQuotaProviderTests
 {
+    private const string OrdinaryAllowedId = "ai.codex.quota.ordinary_usage_allowed";
     private static readonly string[] Ids =
     [
         "ai.codex.quota.primary.remaining",
@@ -36,7 +37,8 @@ public sealed class CodexQuotaProviderTests
         "ai.codex.quota.primary.reset",
         "ai.codex.quota.secondary.reset",
         "ai.codex.quota.primary.duration",
-        "ai.codex.quota.secondary.duration"
+        "ai.codex.quota.secondary.duration",
+        OrdinaryAllowedId
     ];
 
     private static readonly DateTimeOffset InitialUtc = new(2026, 9, 29, 12, 0, 0, TimeSpan.Zero);
@@ -50,19 +52,20 @@ public sealed class CodexQuotaProviderTests
     }
 
     [TestMethod]
-    public void RegistersExactlySixTypedMetricDescriptors()
+    public void RegistersTypedWindowDescriptorsAndSeparateOrdinaryUsageFlag()
     {
         using var harness = new Harness();
         var descriptors = harness.Registry.GetSnapshot().OrderBy(item => item.Id.Value, StringComparer.Ordinal).ToArray();
 
         CollectionAssert.AreEqual(Ids.OrderBy(id => id, StringComparer.Ordinal).ToArray(),
             descriptors.Select(item => item.Id.Value).ToArray());
-        CollectionAssert.AreEqual(new[] { MetricValueKind.TimeSpan, MetricValueKind.Double,
+        CollectionAssert.AreEqual(new[] { MetricValueKind.Boolean, MetricValueKind.TimeSpan, MetricValueKind.Double,
                 MetricValueKind.DateTimeOffset, MetricValueKind.TimeSpan, MetricValueKind.Double,
                 MetricValueKind.DateTimeOffset },
             descriptors.Select(item => item.ValueKind).ToArray());
         Assert.AreEqual("%", descriptors.Single(item => item.Id.Value == Ids[0]).Unit);
         Assert.AreEqual("quota_remaining", descriptors.Single(item => item.Id.Value == Ids[0]).SemanticType);
+        Assert.AreEqual("quota_source_flag", descriptors.Single(item => item.Id.Value == OrdinaryAllowedId).SemanticType);
     }
 
     [TestMethod]
@@ -81,6 +84,66 @@ public sealed class CodexQuotaProviderTests
         Assert.AreEqual(DateTimeOffset.FromUnixTimeSeconds(1894060800), reading.Points[3].Value!.Value.AsDateTimeOffset());
         Assert.AreEqual(TimeSpan.FromHours(5), reading.Points[4].Value!.Value.AsTimeSpan());
         Assert.AreEqual(TimeSpan.FromDays(7), reading.Points[5].Value!.Value.AsTimeSpan());
+        Assert.IsFalse(reading.Points[6].Value!.Value.AsBoolean());
+    }
+
+    [TestMethod]
+    [DataRow("""{"rate_limit":{"allowed":true}}""", MetricState.Unavailable)]
+    [DataRow("""{"account_id":"synthetic-account-primary","rate_limit":{"allowed":false}}""", MetricState.Unavailable)]
+    [DataRow("""{"user_id":"synthetic-user-A","rate_limit":{"allowed":true}}""", MetricState.Unavailable)]
+    [DataRow("""{"account_id":"synthetic-account-primary","user_id":"synthetic-user-A","rate_limit":{"allowed":null}}""", MetricState.Unavailable)]
+    [DataRow("""{"account_id":"synthetic-account-primary","user_id":"synthetic-user-A","rate_limit":{"limit_reached":false},"credits":{"unlimited":true}}""", MetricState.Unavailable)]
+    [DataRow("""{"account_id":"synthetic-account-primary","user_id":"synthetic-user-A","rate_limit":{"allowed":"true"}}""", MetricState.Error)]
+    public void OrdinaryUsageFlagRequiresBothIdentitiesAndExplicitBoolean(string json, MetricState state)
+    {
+        var permission = Parse(json).Points[6];
+        Assert.AreEqual(state, permission.State);
+        Assert.IsNull(permission.Value);
+    }
+
+    [TestMethod]
+    public async Task OrdinaryUsageFlagDoesNotCarryAcrossResetOrMissingFields()
+    {
+        using var harness = new Harness();
+        var reset = InitialUtc.AddMinutes(1).ToUnixTimeSeconds();
+        var before = harness.Fixture.Replace("1894060800", reset.ToString(System.Globalization.CultureInfo.InvariantCulture),
+            StringComparison.Ordinal);
+        harness.Handler.EnqueueJson(before);
+        var readings = await ReadAllAfterPublishAsync(harness);
+        Assert.IsFalse(readings[6].Value!.Value.AsBoolean());
+        harness.Time.Advance(TimeSpan.FromMinutes(1));
+        var atReset = await ReadAllAsync(harness);
+        Assert.AreEqual(MetricState.Fresh, atReset[0].State);
+        Assert.IsNull(atReset[6].Value);
+        Assert.AreEqual("reset_elapsed", atReset[6].ErrorCode);
+
+        const string allowed = """
+            {"account_id":"synthetic-account-primary","user_id":"synthetic-user-A","rate_limit":{"allowed":true}}
+            """;
+        harness.Handler.EnqueueJson(allowed);
+        await harness.Provider.PollOnceAsync();
+        Assert.IsTrue((await ReadOneAsync(harness, OrdinaryAllowedId)).Value!.Value.AsBoolean());
+        harness.Time.Advance(CodexQuotaProvider.PollInterval);
+        harness.Handler.EnqueueJson(harness.Fixture.Replace("\"allowed\": false,", "", StringComparison.Ordinal));
+        var missing = await ReadAllAfterPublishAsync(harness);
+        Assert.AreEqual(MetricState.Fresh, missing[0].State);
+        Assert.IsNull(missing[6].Value);
+        Assert.AreEqual(MetricState.Unavailable, missing[6].State);
+    }
+
+    [TestMethod]
+    public async Task StandaloneOrdinaryUsageFlagAlsoExpiresWithoutWindowMetadata()
+    {
+        using var harness = new Harness();
+        harness.Handler.EnqueueJson("""
+            {"account_id":"synthetic-account-primary","user_id":"synthetic-user-A","rate_limit":{"allowed":true}}
+            """);
+        await harness.Provider.PollOnceAsync();
+        Assert.IsTrue((await ReadOneAsync(harness, OrdinaryAllowedId)).Value!.Value.AsBoolean());
+        harness.Time.Advance(CodexQuotaProvider.MaximumCacheAge);
+        var expired = await ReadOneAsync(harness, OrdinaryAllowedId);
+        Assert.IsNull(expired.Value);
+        Assert.AreEqual("cache_expired", expired.ErrorCode);
     }
 
     [TestMethod]
@@ -193,6 +256,14 @@ public sealed class CodexQuotaProviderTests
         {
             var id = new MetricId(Ids[i]);
             var catalog = all.Where(m => m.MetricId == id).ToArray();
+            if (id.Value == OrdinaryAllowedId)
+            {
+                Assert.AreEqual(2, catalog.Length);
+                Assert.IsTrue(catalog.All(m => m.WindowDuration is null));
+                var totals = catalog.Select(m => store.ReadRaw(id, InitialUtc, InitialUtc.AddHours(1), seriesId: m.SeriesId).Count);
+                CollectionAssert.AreEquivalent(new[] { 1, 4 }, totals.ToArray());
+                continue;
+            }
             var primary = i % 2 == 0;
             Assert.AreEqual(primary ? 4 : 2, catalog.Length, Ids[i]);
             var five = TimeSpan.FromHours(5);
@@ -211,7 +282,7 @@ public sealed class CodexQuotaProviderTests
     }
 
     [TestMethod]
-    public async Task SendsOnlyTheFixedReadOnlyRequestAndPublishesAllSixValues()
+    public async Task SendsOnlyTheFixedReadOnlyRequestAndPublishesWindowsAndPermission()
     {
         using var harness = new Harness();
         harness.Handler.EnqueueJson(harness.Fixture);
