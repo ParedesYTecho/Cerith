@@ -325,7 +325,10 @@ internal sealed class AntigravityQuotaAcquirer : IDisposable
         var body = await SendJsonAsync(owner, port, StatusPath, owner.CsrfToken, cancellationToken).ConfigureAwait(false);
         try
         {
-            using var document = JsonDocument.Parse(body, new JsonDocumentOptions { MaxDepth = 24 });
+            using var document = JsonDocument.Parse(body, new JsonDocumentOptions
+            {
+                MaxDepth = 24, AllowDuplicateProperties = false
+            });
             var root = document.RootElement;
             if (root.ValueKind != JsonValueKind.Object || !HasSuccessfulCode(root) ||
                 !root.TryGetProperty("userStatus", out var status) || status.ValueKind != JsonValueKind.Object ||

@@ -455,6 +455,10 @@ The accepted provider consumes the local Antigravity language server's observed 
 
 The provider checks ownership every five seconds, polls every five minutes, bounds each source request to eight seconds and the response to 1 MiB, and expires cache after 15 minutes or at reset. Profile-verification uncertainty remains distinct from a positively observed account/session change. During positive Retry-After when ownership cannot be reverified, cached and pending quota publications are cleared; an immutable MetricBus sample already buffered before the transition cannot be retracted.
 
+Both ownership checks and the summary reject duplicate JSON properties. Reset timestamps require a complete ISO date, time through seconds and explicit `Z` or `±HH:MM`; do not fill in today's date or assume a local zone. If a bucket carries an explicit `disabled: true`, neither value survives the next poll. A non-boolean flag is an error for that bucket only. This is a conservative guard, not a claim that all local server versions supply the flag. Google documents it on the separate [CLI status line](https://antigravity.google/docs/cli/statusline/).
+
+Google's [quota panel](https://antigravity.google/docs/cli/commands/usage/) describes model **groups** sharing weekly and five-hour limits. [Entitlements vary by plan](https://antigravity.google/docs/plans/); a weekly-only account need not have a five-hour bucket. Model availability, [AI credit overages](https://antigravity.google/docs/cli/commands/credits/) and a personal API key's project limits are not subscription quota. Never derive the shorter window from the longer one, sum them, or split them by model.
+
 Live validation remains NOT RUN. Before claiming it, verify the actual installed Antigravity version, current response schema, and backend-cache freshness behavior against the official local language server.
 
 ## UI contract

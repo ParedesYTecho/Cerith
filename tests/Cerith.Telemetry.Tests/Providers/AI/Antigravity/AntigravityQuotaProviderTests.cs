@@ -31,6 +31,41 @@ public sealed class AntigravityQuotaProviderTests
         """;
 
     [TestMethod]
+    public async Task DisabledBucketClearsPriorQuotaAndResetWithoutDiscardingOtherGroups()
+    {
+        const string next = """
+            {"response":{"groups":[
+              {"buckets":[{"bucketId":"gemini-5h","disabled":false,"remainingFraction":0,"resetTime":"2026-09-30T16:30:00+02:00"}]},
+              {"buckets":[{"bucketId":"3p-weekly","disabled":true,"remainingFraction":1,"resetTime":"2030-01-01T00:00:00Z"}]}
+            ]}}
+            """;
+        var time = new ManualTimeProvider(InitialUtc);
+        using var bus = new MetricBus(1);
+        var payloads = new Queue<string>([SummaryPayload, next]);
+        using var provider = Provider(bus, time, _ => Task.FromResult(new AntigravityQuotaAcquisition(Owner(),
+            AntigravityQuotaParser.Parse(Encoding.UTF8.GetBytes(payloads.Dequeue()), time.GetUtcNow()),
+            MetricState.Error, null)));
+
+        await provider.PollOnceAsync();
+        Assert.IsNotNull((await PublishOneAsync(provider, bus, MetricId)).Value);
+        time.Advance(AntigravityQuotaProvider.PollInterval);
+        await provider.PollOnceAsync();
+
+        foreach (var id in new[] { MetricId, "ai.antigravity.quota.3p-weekly.reset" })
+        {
+            var sample = await PublishOneAsync(provider, bus, id);
+            Assert.AreEqual(MetricState.Unavailable, sample.State);
+            Assert.AreEqual("bucket_disabled", sample.ErrorCode);
+            Assert.IsNull(sample.Value);
+        }
+        var remaining = await PublishOneAsync(provider, bus, "ai.antigravity.quota.gemini-5h.remaining");
+        Assert.AreEqual(MetricState.Stale, remaining.State);
+        Assert.AreEqual(0d, remaining.Value!.Value.AsDouble());
+        var reset = await PublishOneAsync(provider, bus, "ai.antigravity.quota.gemini-5h.reset");
+        Assert.AreEqual(InitialUtc.AddHours(2.5), reset.Value!.Value.AsDateTimeOffset());
+    }
+
+    [TestMethod]
     public void ProcessOwnerFormattingOmitsCsrfAndIdentity()
     {
         var owner = new AntigravityProcessOwner(12, "canary-start", "canary-csrf", [10000]);
