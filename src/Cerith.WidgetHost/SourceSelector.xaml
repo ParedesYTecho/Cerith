@@ -15,6 +15,10 @@
                            Style="{StaticResource CerithLabelTextStyle}" />
                 <StackPanel x:Name="LocalChoices" Spacing="4" />
                 <Border Height="1" Background="{ThemeResource CerithSeparatorBrush}" Margin="0,8" />
+                <TextBlock Text="Local imports" FontSize="16" FontWeight="SemiBold" TextWrapping="Wrap"
+                           Foreground="{ThemeResource CerithTextBrush}" AutomationProperties.HeadingLevel="Level2" />
+                <StackPanel x:Name="ImportChoices" Spacing="4" />
+                <Border Height="1" Background="{ThemeResource CerithSeparatorBrush}" Margin="0,8" />
                 <TextBlock Text="AI allowances" FontSize="16" FontWeight="SemiBold"
                            Foreground="{ThemeResource CerithTextBrush}" AutomationProperties.HeadingLevel="Level2" />
                 <TextBlock Text="Each choice allows account access for that provider only. Requests may use your existing sign-in."
