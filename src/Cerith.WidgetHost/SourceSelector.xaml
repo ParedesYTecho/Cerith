@@ -4,14 +4,15 @@
     xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
     KeyDown="OnKeyDown">
     <Grid Padding="20,0,20,10" RowDefinitions="*,Auto,Auto" RowSpacing="8">
-        <ScrollViewer x:Name="Scroll" HorizontalScrollBarVisibility="Disabled" Margin="0,0,-16,0">
+        <ScrollViewer x:Name="Scroll" HorizontalScrollBarVisibility="Disabled" Margin="0,0,-16,0"
+                      IsTabStop="True" AutomationProperties.Name="Source permissions">
             <StackPanel Margin="0,0,16,0" Spacing="6">
                 <TextBlock Text="Sources" FontSize="20" FontWeight="SemiBold"
                            Foreground="{ThemeResource CerithTextBrush}" AutomationProperties.HeadingLevel="Level1" />
-                <TextBlock Text="Choose what Cerith can read, even when hidden."
-                           Style="{StaticResource CerithLabelTextStyle}" />
                 <TextBlock x:Name="PolicyNote" Style="{StaticResource CerithCaptionTextStyle}" FontSize="12"
                            AutomationProperties.LiveSetting="Polite" />
+                <TextBlock Text="Choose what Cerith can read, even when hidden. Save requests a telemetry restart here."
+                           Style="{StaticResource CerithLabelTextStyle}" />
                 <StackPanel x:Name="LocalChoices" Spacing="4" />
                 <Border Height="1" Background="{ThemeResource CerithSeparatorBrush}" Margin="0,8" />
                 <TextBlock Text="AI allowances" FontSize="16" FontWeight="SemiBold"
@@ -25,9 +26,9 @@
             <TextBlock x:Name="Summary" Style="{StaticResource CerithLabelTextStyle}"
                        AutomationProperties.LiveSetting="Polite" />
         </Border>
-        <Grid Grid.Row="2" ColumnDefinitions="*,*" ColumnSpacing="8">
-            <Button x:Name="Cancel" Content="Cancel" HorizontalAlignment="Stretch" Click="OnCancel" />
-            <Button x:Name="Save" Grid.Column="1" HorizontalAlignment="Stretch" Click="OnSave"
+        <Grid Grid.Row="2" ColumnDefinitions="Auto,*" ColumnSpacing="8">
+            <Button x:Name="Cancel" MinWidth="96" Padding="4,6" Content="Cancel" HorizontalAlignment="Stretch" Click="OnCancel" />
+            <Button x:Name="Save" Grid.Column="1" Padding="4,6" HorizontalAlignment="Stretch" Click="OnSave"
                     Style="{StaticResource AccentButtonStyle}" AutomationProperties.AutomationId="SourcesSave">
                 <TextBlock Text="Save and restart" TextWrapping="Wrap" TextAlignment="Center" />
             </Button>

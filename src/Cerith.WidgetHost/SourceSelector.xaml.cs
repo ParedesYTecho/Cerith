@@ -57,17 +57,20 @@ public sealed partial class SourceSelector : UserControl
             ? "Cannot read sources.json. It was preserved. Repair it before saving. An earlier service may still be collecting."
             : confirmed ? "Saved choices loaded here. Changes wait for Save."
             : "Unconfirmed. A previous service may still collect. Stop older versions and other sessions first.";
+        AutomationProperties.SetHelpText(Summary, editable ? "The draft count excludes the recording option." : PolicyNote.Text);
         if (editable) DescribeDraft();
-        else Summary.Text = "Settings unavailable. Saving disabled.";
+        else Summary.Text = "Saving disabled.";
         Scroll.ChangeView(null, 0, null, true);
-        (editable ? (Control)_boxes["hardware"] : Cancel).Focus(FocusState.Programmatic);
+        // At large text sizes the first option can be entirely below the disclosure.
+        AutomationProperties.SetHelpText(Scroll, PolicyNote.Text);
+        Scroll.Focus(FocusState.Programmatic);
     }
 
     private void DescribeDraft()
     {
         var count = _boxes.Count(pair => pair.Value.IsChecked == true && pair.Key != "history");
-        Summary.Text = $"Draft: {count} selected · " + (_boxes["history"].IsChecked == true
-            ? "Record all locally" : "No new history") + ". Restarts telemetry here.";
+        var recording = _boxes["history"].IsChecked == true ? "Record all" : "No recording";
+        Summary.Text = $"Draft: {count} · {recording}";
     }
 
     private void OnSave(object sender, RoutedEventArgs args) =>
