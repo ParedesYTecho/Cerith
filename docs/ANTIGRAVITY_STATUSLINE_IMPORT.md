@@ -25,6 +25,11 @@ An existing retired Antigravity permission can be unchecked and saved.
 It is not offered as a new choice, counted in the draft or silently
 converted into a callback or import grant.
 
+Selector previews: [light, 440 × 460](assets/antigravity-guide-light-default.png)
+and [dark, 360 × 296](assets/antigravity-guide-dark-small.png). Scroll inside
+the list for the IDs at smaller sizes. Both are offscreen WinUI renders with
+synthetic selections, not live account evidence.
+
 ## Passive callback boundary
 
 The native callback is separate from the import. Its grant is
