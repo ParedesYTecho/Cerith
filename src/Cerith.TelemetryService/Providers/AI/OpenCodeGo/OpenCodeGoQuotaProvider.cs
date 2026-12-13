@@ -58,6 +58,7 @@ internal sealed class OpenCodeGoQuotaProvider : IDisposable
     private string? _activeAuthSourceFingerprint;
     private string? _rejectedKeyFingerprint;
     private long _authGeneration;
+    private long _clockGeneration;
     private long _snapshotGeneration;
     private long _nextPollTimestamp = long.MinValue;
     private long _retryNotBeforeTimestamp = long.MinValue;
@@ -199,21 +200,19 @@ internal sealed class OpenCodeGoQuotaProvider : IDisposable
         try
         {
             ObjectDisposedException.ThrowIf(_disposed, this);
-            var startedAt = _timeProvider.GetUtcNow();
-            var startedTimestamp = _timeProvider.GetTimestamp();
-            var auth = ReadAndApplyAuth(startedAt, startedTimestamp);
+            var (auth, _, startedTimestamp, generation) = ReadAndApplyAuth();
             if (auth.Status != OpenCodeGoAuthStatus.Ready || auth.Credential is null) return;
 
-            var generation = 0L;
+            long clockGeneration;
             lock (_stateLock)
             {
-                if (_runStopped || _disposed) return;
+                if (_runStopped || _disposed || generation != _authGeneration) return;
                 if (StringComparer.Ordinal.Equals(_rejectedKeyFingerprint, auth.Credential.Fingerprint)) return;
                 var dueTimestamp = Math.Max(_nextPollTimestamp, _retryNotBeforeTimestamp);
                 if (startedTimestamp < dueTimestamp) return;
 
                 _nextPollTimestamp = AddTimestamp(startedTimestamp, PollInterval);
-                generation = _authGeneration;
+                clockGeneration = _clockGeneration;
                 ownerStop = new CancellationTokenSource();
                 _activeRequestStop = ownerStop;
             }
@@ -288,12 +287,10 @@ internal sealed class OpenCodeGoQuotaProvider : IDisposable
 
             if (admission.IsCancellationRequested) admission.Token.ThrowIfCancellationRequested();
             if (ownerStop.IsCancellationRequested) return;
-            var receivedAt = _timeProvider.GetUtcNow();
-            var receivedTimestamp = _timeProvider.GetTimestamp();
-            var finalAuth = ReadAndApplyAuth(receivedAt, receivedTimestamp);
+            var (finalAuth, receivedAt, receivedTimestamp, finalGeneration) = ReadAndApplyAuth();
             if (finalAuth.Status != OpenCodeGoAuthStatus.Ready || finalAuth.Credential is null ||
                 !StringComparer.Ordinal.Equals(finalAuth.Credential.Fingerprint, auth.Credential.Fingerprint) ||
-                GetAuthGeneration() != generation)
+                finalGeneration != generation)
                 return;
 
             if (admission.IsCancellationRequested) admission.Token.ThrowIfCancellationRequested();
@@ -311,7 +308,7 @@ internal sealed class OpenCodeGoQuotaProvider : IDisposable
             else
             {
                 var reading = OpenCodeGoQuotaParser.Parse(body, receivedAt);
-                ApplyReading(reading, receivedAt, receivedTimestamp, generation);
+                ApplyReading(reading, receivedAt, receivedTimestamp, generation, clockGeneration);
             }
         }
         finally
@@ -333,7 +330,7 @@ internal sealed class OpenCodeGoQuotaProvider : IDisposable
     {
         ObjectDisposedException.ThrowIf(_disposed, this);
         cancellationToken.ThrowIfCancellationRequested();
-        ReadAndApplyAuth(_timeProvider.GetUtcNow(), _timeProvider.GetTimestamp());
+        ReadAndApplyAuth();
         return ValueTask.CompletedTask;
     }
 
@@ -341,18 +338,21 @@ internal sealed class OpenCodeGoQuotaProvider : IDisposable
     {
         ObjectDisposedException.ThrowIf(_disposed, this);
         using var admission = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, _shutdown.Token);
-        ReadAndApplyAuth(_timeProvider.GetUtcNow(), _timeProvider.GetTimestamp());
+        ReadAndApplyAuth();
         await PublishSnapshotsAsync(admission.Token).ConfigureAwait(false);
     }
 
-    private OpenCodeGoAuthRead ReadAndApplyAuth(DateTimeOffset now, long timestamp)
+    private (OpenCodeGoAuthRead Auth, DateTimeOffset ObservedAt, long Timestamp, long Generation) ReadAndApplyAuth()
     {
         lock (_authReadLock)
         {
             var auth = _authReader.Read();
             lock (_stateLock)
             {
-                if (_disposed || _runStopped) return auth;
+                // Sample in state-update order: a slow auth read must not look like a clock rollback.
+                var now = _timeProvider.GetUtcNow();
+                var timestamp = _timeProvider.GetTimestamp();
+                if (_disposed || _runStopped) return (auth, now, timestamp, _authGeneration);
                 ObserveClockLocked(now, timestamp);
 
                 var fingerprint = auth.Credential?.Fingerprint;
@@ -379,8 +379,8 @@ internal sealed class OpenCodeGoQuotaProvider : IDisposable
                 }
 
                 ExpireCachesLocked(now, timestamp);
+                return (auth, now, timestamp, _authGeneration);
             }
-            return auth;
         }
     }
 
@@ -407,6 +407,8 @@ internal sealed class OpenCodeGoQuotaProvider : IDisposable
             if (wallElapsed < TimeSpan.Zero || monotonicElapsed < TimeSpan.Zero ||
                 Math.Abs((wallElapsed - monotonicElapsed).TotalSeconds) > ClockDiscrepancyTolerance.TotalSeconds)
             {
+                // Invalidate pending values, not the request: the server's 429/401 still applies.
+                _clockGeneration++;
                 ClearCachesLocked();
                 var clockPoint = OpenCodeGoQuotaPoint.Unavailable("clock_changed");
                 for (var i = 0; i < _points.Length; i++) UpdatePointLocked(i, clockPoint, now);
@@ -472,11 +474,12 @@ internal sealed class OpenCodeGoQuotaProvider : IDisposable
     }
 
     private void ApplyReading(OpenCodeGoQuotaReading reading, DateTimeOffset observedAt, long timestamp,
-        long expectedAuthGeneration)
+        long expectedAuthGeneration, long expectedClockGeneration)
     {
         lock (_stateLock)
         {
-            if (_disposed || _runStopped || _authGeneration != expectedAuthGeneration) return;
+            if (_disposed || _runStopped || _authGeneration != expectedAuthGeneration ||
+                _clockGeneration != expectedClockGeneration) return;
             for (var i = 0; i < reading.Points.Length; i++)
             {
                 var point = reading.Points[i];
@@ -561,11 +564,6 @@ internal sealed class OpenCodeGoQuotaProvider : IDisposable
     private void ClearCachesLocked()
     {
         Array.Clear(_cache);
-    }
-
-    private long GetAuthGeneration()
-    {
-        lock (_stateLock) return _authGeneration;
     }
 
     private void CancelActivePublicationLocked() => _activePublishStop?.Cancel();

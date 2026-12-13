@@ -675,6 +675,61 @@ public sealed class OpenCodeGoQuotaProviderTests
     }
 
     [TestMethod]
+    [DataRow(5, false)]
+    [DataRow(-5, true)]
+    public async Task ResponseSpanningClockJumpCannotRestorePreJumpWindows(int minutes, bool observeDuringRequest)
+    {
+        using var harness = new Harness();
+        harness.Handler.EnqueueJson(UsageJson);
+        await harness.Provider.PollOnceAsync();
+        harness.Time.Advance(OpenCodeGoQuotaProvider.PollInterval);
+        harness.Handler.Enqueue(async _ =>
+        {
+            harness.Time.AdjustUtc(TimeSpan.FromMinutes(minutes));
+            if (observeDuringRequest) await harness.Provider.ObserveLocalStateAsync();
+            return new HttpResponseMessage(HttpStatusCode.OK)
+            {
+                Content = new StringContent(UsageJson, Encoding.UTF8, "application/json")
+            };
+        });
+
+        var invalidated = await PollAndReadAllAsync(harness);
+        Assert.IsTrue(invalidated.All(snapshot => snapshot.State == MetricState.Unavailable &&
+            snapshot.Value is null && snapshot.ErrorCode == "clock_changed"));
+        await harness.Provider.PollOnceAsync();
+        Assert.AreEqual(2, harness.Handler.Requests.Length);
+
+        harness.Time.Advance(OpenCodeGoQuotaProvider.PollInterval);
+        harness.Handler.EnqueueJson(UsageJson);
+        var recovered = await PollAndReadAllAsync(harness);
+        Assert.IsTrue(recovered.All(snapshot => snapshot.State == MetricState.Fresh &&
+            snapshot.ObservedAt == harness.Time.GetUtcNow()));
+    }
+
+    [TestMethod]
+    public async Task ClockJumpDuringRequestDoesNotBypassServerRetryAfter()
+    {
+        using var harness = new Harness();
+        harness.Handler.Enqueue(_ =>
+        {
+            harness.Time.AdjustUtc(TimeSpan.FromMinutes(5));
+            var response = new HttpResponseMessage(HttpStatusCode.TooManyRequests);
+            response.Headers.RetryAfter = new RetryConditionHeaderValue(TimeSpan.FromMinutes(10));
+            return Task.FromResult(response);
+        });
+        await harness.Provider.PollOnceAsync();
+        harness.Time.Advance(TimeSpan.FromMinutes(9));
+        await harness.Provider.PollOnceAsync();
+        Assert.AreEqual(1, harness.Handler.Requests.Length);
+
+        harness.Time.Advance(TimeSpan.FromMinutes(1));
+        harness.Handler.EnqueueJson(UsageJson);
+        var recovered = await PollAndReadAllAsync(harness);
+        Assert.AreEqual(2, harness.Handler.Requests.Length);
+        Assert.IsTrue(recovered.All(snapshot => snapshot.State == MetricState.Fresh));
+    }
+
+    [TestMethod]
     public async Task WallClockJumpInvalidatesCacheWithoutRewritingItAsFresh()
     {
         using var harness = new Harness();
