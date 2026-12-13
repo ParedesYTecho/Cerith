@@ -55,6 +55,7 @@ internal sealed class CodexQuotaProvider : IDisposable
     private CancellationTokenSource? _activePublishStop;
     private string? _rejectedToken;
     private long _authGeneration;
+    private long _clockGeneration;
     private long _nextPollTimestamp;
     private long _retryNotBeforeTimestamp;
     private int _rateLimitFailures;
@@ -141,6 +142,7 @@ internal sealed class CodexQuotaProvider : IDisposable
             await _stateAndPublish.WaitAsync(admission.Token).ConfigureAwait(false);
             CodexAuthIdentity? requestAuth;
             long requestGeneration;
+            long requestClockGeneration;
             try
             {
                 var initialRead = _authReader.Read();
@@ -159,6 +161,7 @@ internal sealed class CodexQuotaProvider : IDisposable
                     return;
                 }
                 requestGeneration = _authGeneration;
+                requestClockGeneration = _clockGeneration;
                 requestStop = CancellationTokenSource.CreateLinkedTokenSource(admission.Token);
                 _activeRequestStop = requestStop;
             }
@@ -220,7 +223,10 @@ internal sealed class CodexQuotaProvider : IDisposable
             cancellationToken.ThrowIfCancellationRequested();
             _shutdown.Token.ThrowIfCancellationRequested();
             var receivedAt = _timeProvider.GetUtcNow();
-            var elapsed = _timeProvider.GetElapsedTime(startedTimestamp, _timeProvider.GetTimestamp());
+            var receivedTimestamp = _timeProvider.GetTimestamp();
+            var elapsed = _timeProvider.GetElapsedTime(startedTimestamp, receivedTimestamp);
+            // A stream can complete successfully even when cancellation races its final read.
+            if (failureCode is null && elapsed >= RequestTimeout) failureCode = "timeout";
             var acceptResult = false;
             await _stateAndPublish.WaitAsync(CancellationToken.None).ConfigureAwait(false);
             try
@@ -230,6 +236,7 @@ internal sealed class CodexQuotaProvider : IDisposable
                 ObserveClockLocked(commitUtc, _timeProvider.GetTimestamp());
                 ApplyAuthReadLocked(finalRead, commitUtc);
                 acceptResult = !ownerCancelled && _authGeneration == requestGeneration &&
+                    (failureCode is not null || _clockGeneration == requestClockGeneration) &&
                     finalRead.Status == CodexAuthStatus.Ready &&
                     StringComparer.Ordinal.Equals(finalRead.Identity!.StableId, requestAuth.StableId);
 
@@ -275,7 +282,7 @@ internal sealed class CodexQuotaProvider : IDisposable
                 else
                 {
                     var reading = CodexQuotaParser.Parse(body, requestAuth.AccountId, requestAuth.UserId, receivedAt, elapsed);
-                    ReplaceFromReadingLocked(reading, receivedAt, _timeProvider.GetTimestamp());
+                    ReplaceFromReadingLocked(reading, receivedAt, receivedTimestamp);
                     _rateLimitFailures = 0;
                     _retryNotBeforeTimestamp = 0;
                     ScheduleNextPollLocked(PollInterval);
@@ -583,7 +590,11 @@ internal sealed class CodexQuotaProvider : IDisposable
             var monotonic = _timeProvider.GetElapsedTime(_lastTimestamp, timestamp);
             var utcElapsed = utcNow - previousUtc;
             if (utcElapsed < TimeSpan.Zero || Math.Abs((utcElapsed - monotonic).TotalSeconds) > 2)
+            {
+                // Discard a pending observation but still honor authentication and throttling responses.
+                _clockGeneration++;
                 ClearCacheLocked(utcNow);
+            }
         }
         _lastUtc = utcNow;
         _lastTimestamp = timestamp;
