@@ -25,6 +25,8 @@ state that dependency; do not mark single-step activation delivered.
 - Do not publish values, account identifiers, auth output or raw callback
   payloads. Treat the absence of a field as unknown, not zero.
 
+Since #133, [Claude Code](CLAUDE_STATUSLINE_CALLBACK.md) and [Antigravity](ANTIGRAVITY_STATUSLINE_IMPORT.md#passive-callback-boundary) support opt-in passive receipt with synthetic Windows tests. Both still require client-side setup; neither single-step activation nor live-account qualification is established. The table below predates these changes.
+
 ## Desktop route gates (snapshot at 4be600f)
 
 | Provider / route | Evidence | Remaining gate |

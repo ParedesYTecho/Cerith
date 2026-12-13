@@ -19,7 +19,7 @@ Rewritten 2026-12-13. Direction and release gates are in [ROADMAP](../docs/ROADM
 
 - Verify #107 on disposable Windows profiles with repeated launch, focus/activation, concurrent logins, shutdown and mixed-version upgrades. Synthetic process and mutex tests do not establish physical session behavior.
 - No claim of complete gaming detection, anti-cheat compatibility, CPU non-regression or day-long storage cost. Sensor freshness and device identity still need evidence. The whole visible pair exceeds the original memory target on the measured host.
-- The live overview with recent percentage traces and the History window have run in both themes at default and minimum sizes at 96 DPI. Physical 144 DPI sparkline clipping and mixed-monitor restoration remain open. The brand is provisional.
+- The live overview with recent percentage traces and the History window have run in both themes at default and minimum sizes at 96 DPI. Those 96 DPI checks predate the Save CSV controls. Physical 144 DPI sparkline clipping, mixed-monitor restoration and on-screen export accessibility remain open. The brand is provisional.
 - Keep the user's existing research branches and local data intact. Avoid changing startup or account settings during validation.
 
 ## Workflow
