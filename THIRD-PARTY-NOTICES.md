@@ -40,7 +40,21 @@ Microsoft's package terms apply separately. See also Cerith's [Windows linking p
 
 No standalone `System.IO.FileSystem.AccessControl.dll` or `Mono.Posix.NETStandard.dll` is included. The installed .NET and Windows App runtimes are prerequisites, not bundled runtimes.
 
-**Before binary distribution:** reconcile the candidate's licence texts, upstream copyright lines, third-party notices (including .NET's `THIRD-PARTY-NOTICES.TXT`), Microsoft terms and corresponding-source materials. In particular, review the embedded modules and databases separately from their parent packages. Links and the two notices below do not complete that work.
+## Open-source notice files
+
+Keep this file, the `notices` directory and the PresentMon loader notice together. The [SHA-256 list](notices/SHA256SUMS) covers only the three local texts, not binaries or source archives. Verify the files as bytes from the pinned inputs:
+
+| Local copy | Source and scope |
+| --- | --- |
+| [Apache-2.0 and HidSharp attribution](notices/HidSharp-2.6.4.txt) | `LICENSE.txt` from [HidSharp 2.6.4](https://api.nuget.org/v3-flatcontainer/hidsharp/2.6.4/hidsharp.2.6.4.nupkg), package SHA-256 `cf55d4b4d7b42dc1d8496b7b592ba00d1ecd48a70bc07bd8dabd3e9976d108e7`. See section 4. |
+| [MPL-2.0](notices/MPL-2.0.txt) | [DiskInfoToolkit LICENSE](https://github.com/Blacktempel/DiskInfoToolkit/blob/25319eae5781e75bcf141e844ceab2afe94d40ea/LICENSE), identical to RAMSPDToolkit's. BlackSharp prefixes its copyright line; LibreHardwareMonitor's Exhibit A uses HTTP instead of HTTPS. See sections 3.1–3.4. |
+| [LGPL-2.1 text for PawnIO.Modules](notices/PawnIO.Modules-0.2.2.txt) | [PawnIO.Modules 0.2.2 COPYING](https://github.com/namazso/PawnIO.Modules/blob/e12a858d952461ee2e919897cacbff7f905fe370/COPYING), identical to [the embedded modules' companion file](https://github.com/LibreHardwareMonitor/LibreHardwareMonitor/blob/3d331e3370efb858411f19511373eff65a218701/LibreHardwareMonitorLib/Resources/PawnIo/COPYING). See sections 1, 4 and 6. |
+
+**Open distribution gates.** Verify these on the actual candidate, not just this repository:
+
+- Confirm the package includes all three texts and their checksums. Verify access to the four MPL source revisions and tell recipients how to obtain them. Check files without headers and any local modifications.
+- Record how to obtain the corresponding source and build materials for the twelve PawnIO modules. Review the applicable replacement or relinking terms for their embedded form. The source links above are not a source offer.
+- Select and retain the applicable terms and attributions for both ID databases. Check the three System packages' `THIRD-PARTY-NOTICES.TXT`, the SDK host pack and Microsoft's terms and notice files listed above. They are not reproduced in this directory.
 
 ### CrystalDiskInfo via DiskInfoToolkit
 
