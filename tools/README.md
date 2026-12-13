@@ -8,6 +8,8 @@ input. It does not contact a provider or publish telemetry. Never supply real
 identifiers, credentials, session files or unfiltered responses.
 
 - [Claude](../docs/CLAUDE_QUOTA_EVIDENCE.md): shared and scoped windows, separate spend.
+- [Anthropic API](../docs/CLAUDE_API_CAPACITY.md): requests and rounded token counts, not subscription windows.
+- [Google Cloud](../docs/GOOGLE_QUOTA_ROUTES.md): a synthetic test series with three requests in one interval, not a balance. [Google account limits](../docs/GOOGLE_ACCOUNT_METERS.md) are separate.
 - [Muse and Kimi](../docs/MUSE_KIMI_QUOTA_EVIDENCE.md): reported percentages versus fractions. The Muse example exceeds 100%; the Kimi example has no weekly meter.
 - [DeepSeek and OpenRouter](../docs/API_BALANCE_PROJECTIONS.md): currency balances, account totals and key limits are different quantities.
 - [Cline and other IDEs](../docs/IDE_QUOTA_EVIDENCE.md): the Cline preview checks a synthetic owner and keeps a reported zero balance.
@@ -20,6 +22,8 @@ Get-Content -Raw tests/Cerith.Telemetry.Tests/Fixtures/Claude/usage.synthetic.fi
 '{"data":{"total_credits":80,"total_usage":23.25}}' | python -I -S -B tools/preview_api_balances.py openrouter-credits
 '{"data":{"limit":8,"limit_remaining":5,"limit_reset":"weekly","include_byok_in_limit":false,"usage":82}}' | python -I -S -B tools/preview_api_balances.py openrouter-key
 '{"scope":"user","expected":"sample-A","response":{"success":true,"data":{"userId":"sample-A","balance":0}}}' | python -I -S -B tools/preview_cline_balance.py
+'{"anthropic-ratelimit-requests-remaining":"4","anthropic-ratelimit-tokens-remaining":"1000"}' | python -I -S -B tools/preview_anthropic_api_rates.py
+python -B -S -c "import json; from tools.tests.test_google_quota_export import series; print(json.dumps(dict(timeSeries=[series(value='3')])))" | python -I -S -B tools/check_google_quota_export.py
 python -B -m unittest discover -s tools/tests -p "test_*.py"
 ```
 
