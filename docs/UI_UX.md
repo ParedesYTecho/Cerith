@@ -386,20 +386,35 @@ A second launch of the app shows the running window instead of opening another.
 
 Open **Composition details** and select **Preview threshold** on a Text row with a
 `percentage` descriptor, unit `%` and Double values. The slider sets a high threshold
-from 5% to 100%. Moving it or closing the flyout resets the preview. It uses only
-new updates from that row's existing subscription. No setting, alert or command is saved or sent.
+from 5% to 100%. Editing a control or closing the flyout resets the preview. It uses
+only new updates from that row's existing subscription. No setting, alert or command is saved or sent.
+
+**Quiet hours** are off by default. Choose two different local times in half-hour
+steps (initially 22:00 to 07:00). The start is included and the end excluded;
+an earlier end means the following morning. Equal or missing times pause evaluation.
+The preview converts observation and delivery times to the local time zone at setup.
+A reading inside the quiet interval at either instant cannot start or extend a hold.
+A repeated hour follows the rule twice; a skipped hour has no readings. Silence
+clears a match without changing the source or its recording. The next eligible
+reading after silence starts a new evaluation, not a delayed alert.
 
 A match needs Fresh, Measured readings at or above the threshold for five seconds
 by both observation time and elapsed time. It clears five percentage points below
 the threshold. A new hold cannot start until 30 seconds after the last match.
-A disconnect, source change, non-Fresh state, invalid value, repeated or reversed
-timestamp, or gap over two seconds breaks continuity without cancelling the cooldown.
+A disconnect, source change, change or loss of the reported window duration,
+non-Fresh state, invalid value, repeated or reversed timestamp, or gap over two
+seconds breaks continuity without cancelling the cooldown.
 Each update checks both time since delivery and age of the previous observation.
 The hold resets if either exceeds two seconds, even if the UI timer runs late.
-The timer only expires old evidence. Slow sources cannot establish a hold. The
-preview compares the source label, not physical identity across reconnects.
+The timer can clear evidence but never complete a hold. Slow sources cannot
+establish a hold. The preview compares the source label, not physical identity
+across reconnects.
 
-Synthetic WinUI views at 96 DPI: [match, dark](assets/threshold-dark-match.png)
-and [stale, light](assets/threshold-light-stale.png). They show the actual pane
-embedded beside its test row, not popup placement. Physical keyboard, focus,
-screen-reader and DPI checks remain open. No profiles, quiet hours or historical rules yet.
+Synthetic WinUI views of quiet hours: [dark](assets/threshold-quiet-dark.png)
+and [light](assets/threshold-quiet-light.png). The hidden test host rendered the
+same scrollable pane at 440 × 332 and 320 × 260. Scroll down for rule details.
+The stills show the selected checkbox fill, not a check mark. Earlier
+96 DPI views show [match](assets/threshold-dark-match.png) and
+[stale](assets/threshold-light-stale.png) before quiet hours. Popup placement,
+keyboard, focus, screen-reader and physical DPI checks remain open. No profiles
+or historical rules yet.
