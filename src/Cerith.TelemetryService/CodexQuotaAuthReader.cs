@@ -132,6 +132,10 @@ internal sealed class CodexQuotaAuthReader
         var config = new UTF8Encoding(false, true).GetString(ReadBounded(configPath));
         if (config.Contains("\"\"\"", StringComparison.Ordinal) ||
             config.Contains("'''", StringComparison.Ordinal)) return true;
+        var root = true;
+        var modelEndpoint = false;
+        var brokerSettings = false;
+        var inPolicyTable = false;
         foreach (var rawLine in config.Split('\n'))
         {
             var line = StripTomlComment(rawLine).Trim();
@@ -142,24 +146,56 @@ internal sealed class CodexQuotaAuthReader
                 if (arrayTable ? !line.EndsWith("]]", StringComparison.Ordinal) : !line.EndsWith(']')) return true;
                 var path = arrayTable ? line[2..^2] : line[1..^1];
                 if (!TryParseTomlKeyPath(path, out var components) || components.Exists(IsRoutingKey)) return true;
+                root = false;
+                inPolicyTable = IsPolicyTable(components[0]);
+                brokerSettings |= components.Exists(IsBrokerKey);
                 continue;
             }
 
             var equals = FindTomlAssignment(line);
             if (equals < 0 || !TryParseTomlKeyPath(line[..equals], out var keys)) return true;
-            if (keys.Exists(IsRoutingKey)) return true;
             var value = line[(equals + 1)..].Trim();
             if (!IsBalancedTomlValue(value)) return true;
+            // The built-in model base is not the ChatGPT account backend. Recognize only the
+            // unambiguous root spelling; never use its value to build an account request.
+            if (root && line[..equals].Trim() == "openai_base_url")
+            {
+                if (modelEndpoint || !IsModelEndpointLiteral(value)) return true;
+                modelEndpoint = true;
+                continue;
+            }
+            if (keys.Exists(IsRoutingKey)) return true;
+            brokerSettings |= keys.Exists(IsBrokerKey) ||
+                (value.StartsWith('{') && (inPolicyTable || IsPolicyTable(keys[0])));
             var key = keys[^1];
             if (key.Equals("cli_auth_credentials_store", StringComparison.OrdinalIgnoreCase) &&
                 !IsFileCredentialStore(value)) return true;
         }
-        return false;
+        return modelEndpoint && brokerSettings;
     }
+
+    private static bool IsModelEndpointLiteral(string value)
+    {
+        if (value.Length < 3 || value[0] is not ('\'' or '"') || value[^1] != value[0]) return false;
+        var address = value[1..^1];
+        if (address.IndexOfAny(['"', '\'', '\\', '?', '#', '@']) >= 0 ||
+            !Uri.TryCreate(address, UriKind.Absolute, out var uri) || !uri.IsWellFormedOriginalString()) return false;
+        return uri.Scheme == Uri.UriSchemeHttps || (uri.Scheme == Uri.UriSchemeHttp && uri.IsLoopback);
+    }
+
+    private static bool IsPolicyTable(string name) => name is "features" or "permissions" or "network";
+
+    private static bool IsBrokerKey(string key) =>
+        key.Equals("credential_broker", StringComparison.OrdinalIgnoreCase) ||
+        key.Equals("credential_masking", StringComparison.OrdinalIgnoreCase) ||
+        key.Equals("network_proxy", StringComparison.OrdinalIgnoreCase);
 
     private static bool IsRoutingKey(string key) =>
         key.Equals("openai_base_url", StringComparison.OrdinalIgnoreCase) ||
         key.Equals("chatgpt_base_url", StringComparison.OrdinalIgnoreCase) ||
+        key.Equals("usage_url", StringComparison.OrdinalIgnoreCase) ||
+        key.Equals("forced_login_method", StringComparison.OrdinalIgnoreCase) ||
+        key.Equals("allowed_chatgpt_workspaces", StringComparison.OrdinalIgnoreCase) ||
         key.Equals("model_provider", StringComparison.OrdinalIgnoreCase) ||
         key.Equals("model_providers", StringComparison.OrdinalIgnoreCase) ||
         key.Equals("profile", StringComparison.OrdinalIgnoreCase) ||
