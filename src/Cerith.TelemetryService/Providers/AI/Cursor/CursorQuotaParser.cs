@@ -117,6 +117,8 @@ internal static class CursorQuotaParser
         var result = new CursorQuotaPoint[SandPointCount];
 
         var resetAt = ReadTimestamp(resetField, "invalid_reset");
+        if (resetAt.Point.State == MetricState.Error)
+            return Repeat(SandPointCount, resetAt.Point);
         result[1] = resetAt.Point;
         var periodStart = ReadTimestamp(startField, "invalid_duration");
         if (resetAt.Value is DateTimeOffset reset && reset <= observedAt)
@@ -134,9 +136,7 @@ internal static class CursorQuotaParser
         {
             result[2] = periodStart.Point.State == MetricState.Error
                 ? periodStart.Point
-                : resetAt.Point.State == MetricState.Error
-                    ? CursorQuotaPoint.Error("invalid_duration")
-                    : CursorQuotaPoint.Unavailable();
+                : CursorQuotaPoint.Unavailable();
         }
 
         if (usageField is null)
