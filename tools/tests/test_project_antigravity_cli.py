@@ -16,7 +16,8 @@ SAMPLE = b"""{"status":"SUCCESS","user":"canary","command":{"name":"usage","data
 
 class AntigravityProjectionTests(unittest.TestCase):
     def run_projection(self, body, version="1.5.22", expected=0):
-        run = subprocess.run([sys.executable, "-I", "-S", "-B", str(SCRIPT), "--version", version],
+        mode = ["--version", version] if version is not None else ["--statusline"]
+        run = subprocess.run([sys.executable, "-I", "-S", "-B", str(SCRIPT), *mode],
                              input=body, capture_output=True, timeout=5, check=False)
         self.assertEqual(expected, run.returncode)
         self.assertNotIn(b"canary", run.stderr + run.stdout)
@@ -32,6 +33,41 @@ class AntigravityProjectionTests(unittest.TestCase):
             "groups": [{"buckets": [{"id": "gemini-5h", "window": "5h", "remaining_fraction": 0.25,
                                      "reset_time": "2026-12-13T13:00:00Z"}]}]}}}
         self.assertEqual(expected, self.run_projection(SAMPLE))
+
+    def test_statusline_only_keeps_static_quota_fields(self):
+        body = b"""{"product":"antigravity","version":"1.5.30","agent_state":"idle",
+            "email":"canary","plan_tier":"canary","transcript_path":"canary","conversation_id":"canary",
+            "context_window":{"remaining_percentage":98},"model":{"id":"canary"},"cost":{"total_usd":1234},
+            "quota":{"gemini-weekly":{"remaining_fraction":0.9378,"reset_time":"2026-12-17T00:00:00Z",
+                      "reset_in_seconds":3600,"name":"canary"},
+                     "3p-weekly":{"remaining_amount":0},"3p-5h":{"remaining_amount":18},
+                     "gemini-5h":{"disabled":true}}}"""
+        expected = {"product": "antigravity", "version": "1.5.30", "quota": {
+            "gemini-weekly": {"remaining_fraction": 0.9378, "reset_time": "2026-12-17T00:00:00Z"},
+            "3p-weekly": {"remaining_amount": 0}, "3p-5h": {"remaining_amount": 18},
+            "gemini-5h": {"disabled": True}}}
+        self.assertEqual(expected, self.run_projection(body, version=None))
+
+    def test_statusline_does_not_infer_dates_or_balance(self):
+        body = b"""{"product":"antigravity","version":"1.5.29","agent_state":"working",
+               "quota":{"gemini-5h":{"reset_in_seconds":900}}}"""
+        self.assertEqual({"gemini-5h": {}}, self.run_projection(body, version=None)["quota"])
+        self.run_projection(body, expected=2)
+        self.run_projection(SAMPLE, version=None, expected=2)
+
+    def test_statusline_rejects_ambiguous_stale_or_invalid_input(self):
+        body = b"""{"product":"antigravity","version":"1.5.30","agent_state":"idle",
+               "quota":{"3p-weekly":{"remaining_amount":18}}}"""
+        for before, after in (
+            (b"1.5.30", b"1.5.28"), (b"idle", b"authenticating"), (b"idle", b"initializing"),
+            (b"idle", b"error"), (b"antigravity", b"unknown"), (b"3p-weekly", b"canary"),
+            (b"3p-weekly", b"gemini-argon-wtu-weekly"), (b'"quota"', b'"quota":{},"quota"'),
+            (b":18", b":true"), (b":18", b":-1"), (b":18", b":1.5"), (b":18", b":9223372036854775808"),
+            (b":18", b":1e99999"), (b":18", b':0,"remaining_fraction":0.4'),
+            (b":18", b':0,"disabled":2'), (b":18", b':0,"window":"5h"'),
+        ):
+            with self.subTest(case=after):
+                self.run_projection(body.replace(before, after), version=None, expected=2)
 
     def test_distinct_optional_weekly_bucket_and_explicit_zero(self):
         raw = SAMPLE.replace(b"gemini-5h", b"gemini-argon-wtu-weekly").replace(

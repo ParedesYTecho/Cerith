@@ -1,4 +1,4 @@
-"""Project one existing agy usage --json response from stdin. No profile, CLI or network access."""
+"""Project one agy usage or statusLine capture from stdin. No profile, CLI or network access."""
 
 import datetime
 from decimal import Decimal, InvalidOperation
@@ -37,7 +37,11 @@ def bucket(row, seen):
     if key in seen or key not in WINDOWS or row["window"] != WINDOWS[key]:
         raise ValueError
     seen.add(key)
-    result = {"id": key, "window": WINDOWS[key]}
+    return {"id": key, "window": WINDOWS[key], **fields(row)}
+
+
+def fields(row):
+    result = {}
     if "disabled" in row:
         if type(row["disabled"]) is not bool:
             raise ValueError
@@ -60,13 +64,42 @@ def bucket(row, seen):
     return result
 
 
-def project(data, version):
-    if len(data) > MAX_BYTES or not re.fullmatch(r"(?:0|[1-9][0-9]{0,8})(?:\.(?:0|[1-9][0-9]{0,8})){2}", version):
+def check_version(version, minimum):
+    if not re.fullmatch(r"(?:0|[1-9][0-9]{0,8})(?:\.(?:0|[1-9][0-9]{0,8})){2}", version):
         raise ValueError
-    if tuple(map(int, version.split("."))) < (1, 5, 22):
+    if tuple(map(int, version.split("."))) < minimum:
+        raise ValueError
+
+
+def statusline(doc):
+    if (doc["product"] != "antigravity" or doc["agent_state"] not in ("idle", "working", "tool_use", "reviewing")
+            or not isinstance(doc["quota"], dict)):
+        raise ValueError
+    check_version(doc["version"], (1, 5, 29))
+    quota = {}
+    for key, row in doc["quota"].items():
+        if (key not in ("gemini-5h", "gemini-weekly", "3p-5h", "3p-weekly") or not isinstance(row, dict)
+                or "window" in row or "id" in row):
+            raise ValueError
+        values = fields(row)
+        if "remaining_amount" in row:
+            count = row["remaining_amount"]
+            if ("remaining_fraction" in row or type(count) is not Decimal or
+                    not 0 <= count <= 2**63 - 1 or count != count.to_integral_value()):
+                raise ValueError
+            values["remaining_amount"] = int(count)
+        quota[key] = values
+    return {"product": "antigravity", "version": doc["version"], "quota": quota}
+
+
+def project(data, version):
+    if len(data) > MAX_BYTES:
         raise ValueError
     doc = json.loads(data.decode("utf-8-sig"), object_pairs_hook=distinct,
                      parse_float=Decimal, parse_int=Decimal, parse_constant=reject)
+    if version is None:
+        return statusline(doc)
+    check_version(version, (1, 5, 22))
     if doc["status"] != "SUCCESS" or doc["command"]["name"] != "usage":
         raise ValueError
     seen = set()
@@ -77,9 +110,13 @@ def project(data, version):
 
 if __name__ == "__main__":
     try:
-        if len(sys.argv) != 3 or sys.argv[1] != "--version":
+        if sys.argv[1:] == ["--statusline"]:
+            version = None
+        elif len(sys.argv) == 3 and sys.argv[1] == "--version":
+            version = sys.argv[2]
+        else:
             raise ValueError
-        payload = project(sys.stdin.buffer.read(MAX_BYTES + 1), sys.argv[2])
+        payload = project(sys.stdin.buffer.read(MAX_BYTES + 1), version)
     except (ValueError, KeyError, TypeError, RecursionError, OverflowError, InvalidOperation):
         print("invalid_or_unsupported_antigravity_capture", file=sys.stderr)
         sys.exit(2)

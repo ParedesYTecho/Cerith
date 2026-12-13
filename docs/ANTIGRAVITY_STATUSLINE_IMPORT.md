@@ -1,0 +1,90 @@
+# Antigravity statusLine: separate snapshot, no background account reads
+
+On 2026-12-13, the [official statusLine interface](https://antigravity.google/docs/cli/statusline/)
+documents a local JSON frame with `product`, CLI `version` and a quota map.
+The frame can also include email, project and transcript paths, a conversation
+title, model, estimated cost and context usage. None of those identifies a
+verified subscription balance. **Never save, log or forward a raw frame.**
+
+## Manual input
+
+For one existing frame in memory, not a path or a logged status line, use
+`$frame | python -I -S -B tools/project_antigravity_cli.py --statusline` in
+PowerShell 7. The [filter](../tools/project_antigravity_cli.py) accepts up to
+256 KiB from stdin, emits just a reduced payload on success, and exits 2 with
+a fixed message on invalid input. It never reads settings, installs a hook,
+changes a status bar, starts a process, contacts Google or writes a file.
+Do not install this command as a status bar: its stdout is JSON, not display text.
+
+Example **sanitized payload**, all values synthetic:
+
+```json
+{"product":"antigravity","version":"1.5.30","quota":{"gemini-weekly":{"remaining_fraction":0.9378,"reset_time":"2026-12-17T00:00:00Z"},"3p-5h":{"remaining_amount":18}}}
+```
+
+The [native projection](../src/Cerith.TelemetryService/Providers/AI/AntigravityStatusLine/AntigravityStatusLineProjection.cs)
+expects this reduced payload only. The dedicated import key is
+`antigravity-statusline`, distinct from [`antigravity-cli`](ANTIGRAVITY_CLI_IMPORT.md)
+and any previous RPC grant. Do not wrap a statusLine frame as a usage-command
+response. Registration and the separate on-device opt-in belong to the common
+reader. As in other imports, use the actual UTC capture time, not the time of
+conversion, and a new opaque epoch on account or workspace change. A status
+line is a cached observation, not an account check. It has no authoritative
+backend fetch time. Even a recent import is **Stale / Unknown**.
+
+## How to read the values
+
+- The producer requires product `antigravity`, a three-part version **1.5.29+**
+  and an active state (idle, working, tool_use or reviewing). The version is
+  declared, not attested. [1.5.28 corrected missing counts](https://github.com/google-antigravity/antigravity-cli/blob/c41a9ac00a3e6f59dac39b694747df65e415c404/CHANGELOG.md#L111);
+  [1.5.29 corrected cross-account refresh](https://github.com/google-antigravity/antigravity-cli/blob/c41a9ac00a3e6f59dac39b694747df65e415c404/CHANGELOG.md#L70).
+- Google shows `gemini-weekly` in the statusLine example and documents
+  [shared model groups](https://antigravity.google/docs/cli/commands/usage/).
+  [TokenTracker](https://github.com/xiufengsun/TokenTracker/blob/82a96be90a0f7f3693485b13c881272e036dccfc/src/lib/antigravity-statusline.js#L6-L48)
+  corroborates the exact four statusLine IDs used here: `gemini-5h`,
+  `gemini-weekly`, `3p-5h`, `3p-weekly`. Only these map to five hours or
+  seven days. Unknown IDs reject this capture. No assumption about Argon in
+  the supported statusLine versions or per-model availability.
+- `ai.antigravity-statusline.quota.<id>` separates `.remaining` and `.used`
+  (fraction and complement in percent), `.remaining_count` (nonnegative
+  Int64, no assumed unit), and `.reset` (reported absolute instant, not
+  `reset_in_seconds`). The example means 93.78% remaining for the Gemini
+  weekly pool and 18 unspecified units left for the third-party five-hour
+  pool. No conversion to tokens, credits, requests, cost or percentages.
+  A bucket with both fraction and count is ambiguous and rejected. Missing
+  data is not zero; disabled or elapsed buckets contribute nothing.
+
+## Why not poll the CLI or its language server?
+
+The [current FAQ](https://antigravity.google/docs/faq/) and
+[terms](https://antigravity.google/terms/) distinguish supported unmodified
+interfaces from direct use of credentials outside the runtime. In
+[issue #2053](https://github.com/google-antigravity/antigravity-cli/issues/2053#issuecomment-7276575602)
+a project collaborator recommends local statusLine for personal OAuth, advises
+against internal server calls or credential reads and distinguishes a
+user-triggered refresh from background polling. An [earlier developer forum
+reply](https://discuss.ai.google.dev/t/tos-clarification-read-only-agy-p-usage-credits-from-acp-clients-or-native-quota-surface/203283/2)
+was stricter about wrapping print mode. Neither is a blanket polling grant.
+
+- [1.5.22](https://github.com/google-antigravity/antigravity-cli/blob/c41a9ac00a3e6f59dac39b694747df65e415c404/CHANGELOG.md#L293)
+  documents a non-conversation usage command. [1.5.28](https://github.com/google-antigravity/antigravity-cli/blob/c41a9ac00a3e6f59dac39b694747df65e415c404/CHANGELOG.md#L92)
+  adds a separate signed-in yes/no check. Neither binds the quota response
+  to a stable account and tenant, or promises that an expired login cannot
+  trigger auth or extension startup. Reports [#2169](https://github.com/google-antigravity/antigravity-cli/issues/2169)
+  and [#2278](https://github.com/google-antigravity/antigravity-cli/issues/2278)
+  concern particular older versions, not proof of current behavior.
+  The [SDK authenticates per application](https://antigravity.google/docs/install/?tab=cli);
+  no permissioned access to a signed-in consumer entitlement was established.
+- The [Windows installer](https://antigravity.google/cli/install.ps1) reads
+  SHA-512 digests for the executable from mutable
+  [x64](https://antigravity-cli-auto-updater-974169037036.us-central1.run.app/manifests/windows_amd64.json)
+  and [ARM64](https://antigravity-cli-auto-updater-974169037036.us-central1.run.app/manifests/windows_arm64.json)
+  manifests. The [1.5.30 release](https://github.com/google-antigravity/antigravity-cli/releases/tag/1.5.30)
+  separately supplies archive digests. Both manifests named 1.5.30 at review.
+  Metadata alone is not an executable signature check. No binary was
+  downloaded, inspected or executed for this review.
+- A user could separately authorize a local handoff of statusLine quota
+  fields only. An existing grant does not authorize an automatic hook,
+  file discovery or CLI launches. Even with consent, unattended reads would
+  require a supported policy, verified executable, fail-closed behavior and
+  reliable ownership or isolation across account changes.
