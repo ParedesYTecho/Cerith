@@ -127,6 +127,65 @@ public sealed class HardwareTelemetryProviderTests
     }
 
     [TestMethod]
+    public async Task MemoryFailureDoesNotAbortThePollOrReissueOldValues()
+    {
+        using var bus = new MetricBus(1);
+        var clock = new Clock();
+        var mode = 0;
+        ulong tick = 0;
+        using var provider = new HardwareTelemetryProvider(new MetricRegistry(), bus, () => [],
+            () => Cpu(++tick), clock: clock, readMemory: () => mode switch
+            {
+                0 => (1024UL, 256UL),
+                1 => throw new InvalidOperationException("private-memory-canary"),
+                2 => null,
+                _ => (2048UL, 1024UL)
+            });
+        var points = new Dictionary<string, MetricSnapshot>();
+        using var tap = bus.Tap(s => points.Add(s.MetricId.Value, s));
+        await provider.PublishNextAsync();
+        Assert.AreEqual(768L, points["ram.used.bytes"].Value!.Value.AsInt64());
+
+        for (mode = 1; mode < 3; mode++)
+        {
+            points.Clear();
+            clock.Utc = clock.Utc.AddSeconds(1);
+            var summary = await provider.PublishNextAsync();
+            Assert.AreEqual("fresh=1 stale=0 unavailable=0 error=4 codes=memory_read_failed:4", summary.ToString());
+            Assert.AreEqual(MetricState.Fresh, points["cpu.total.usage"].State);
+            var memory = points.Values.Where(s => s.MetricId.Value.StartsWith("ram.", StringComparison.Ordinal)).ToArray();
+            Assert.HasCount(4, memory);
+            Assert.IsTrue(memory.All(s => s.State == MetricState.Error && s.Value == null &&
+                s.ObservedAt == clock.Utc && s.Confidence == MetricConfidence.Unknown &&
+                s.ErrorCode == "memory_read_failed"));
+        }
+
+        points.Clear();
+        await provider.PublishNextAsync();
+        Assert.AreEqual(MetricState.Fresh, points["ram.used.bytes"].State);
+        Assert.AreEqual(1024L, points["ram.used.bytes"].Value!.Value.AsInt64());
+    }
+
+    [TestMethod]
+    public async Task MemoryReadCancellationPropagatesWithoutPublishingSpuriousErrors()
+    {
+        using var stop = new CancellationTokenSource();
+        using var bus = new MetricBus(1);
+        var points = new List<MetricSnapshot>();
+        using var tap = bus.Tap(points.Add);
+        using var provider = new HardwareTelemetryProvider(new MetricRegistry(), bus, () => [],
+            () => Cpu(1), readMemory: () =>
+            {
+                stop.Cancel();
+                throw new InvalidOperationException("private-memory-canary");
+            });
+        var error = await Assert.ThrowsExactlyAsync<OperationCanceledException>(
+            () => provider.PublishNextAsync(stop.Token).AsTask());
+        Assert.AreEqual(stop.Token, error.CancellationToken);
+        Assert.IsTrue(points.All(s => !s.MetricId.Value.StartsWith("ram.", StringComparison.Ordinal)));
+    }
+
+    [TestMethod]
     public void CpuNeverGuessesWhenTimeDoesNotAdvanceOrCountersDisagree()
     {
         CpuTimes? baseline = new(1, 10, 100, 100);
