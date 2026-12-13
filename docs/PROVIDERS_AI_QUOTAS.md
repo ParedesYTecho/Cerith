@@ -347,7 +347,11 @@ Buckets are selected by source type, unit, and documented number where the famil
 
 ## CER-M3-004 — GitHub Copilot quota
 
+The [entitlement URL used by VS Code](https://github.com/microsoft/vscode/blob/b282b1ac7d9ade659e4789603d808dba7598f7d8/product.json#L142) is an internal GitHub endpoint, not a public REST contract. Cerith sets [GitHub CLI environment flags](https://cli.github.com/manual/gh_help_environment) on each child process to disable prompts, CLI telemetry and CLI/extension update notices. It does not change the user's CLI configuration.
+
 The accepted provider reuses the official GitHub CLI owner for bounded read-only authentication-status, user-identity, and Copilot quota requests, and accepts the github.com account route only. It checks that the authenticated identity is unchanged around acquisition. A bounded live check used the built production provider constructor and `PollOnceAsync` with the existing official CLI credential owner, without synthetic transport/parser substitutions, and compared available remaining-percent fields against the same account's official included-usage UI; those percentages agreed. This is `LIVE_VERIFIED` for those comparable observations only. The live source omitted per-bucket reset instants, which remain valueless `Unavailable`; a general UI billing reset is not assigned to individual buckets. Credential class/lifetime and automatic renewal remain UNKNOWN, and this evidence does not validate every bucket, entitlement, billing mode, or plan.
+
+On 2026-12-13, a separate production poll with GitHub CLI 2.95.0 and those flags supplied by the harness verified a stable account and a fresh, directly reported percentage. `LIVE_VERIFIED` here covers the provider, `MetricBus` and an in-memory `MetricIpcProtocol` round trip. All 13 descriptors arrived without errors or stale samples. The codec preserved the values and states without transmitting the history scope. This check did not validate a running pipe, widget, persisted history, workspace membership or the legacy Free fallback. Child flag overrides are tested separately with synthetic environments.
 
 | MetricId | Kind / unit / semantic type | Source meaning |
 | --- | --- | --- |

@@ -345,6 +345,10 @@ internal sealed class CopilotQuotaAcquirer
             startInfo.Environment.Remove(variable);
         startInfo.Environment["GH_HOST"] = "github.com";
         startInfo.Environment["GH_PROMPT"] = "disabled";
+        startInfo.Environment["GH_PROMPT_DISABLED"] = "1";
+        startInfo.Environment["GH_TELEMETRY"] = "false";
+        startInfo.Environment["GH_NO_UPDATE_NOTIFIER"] = "1";
+        startInfo.Environment["GH_NO_EXTENSION_UPDATE_NOTIFIER"] = "1";
         startInfo.Environment["GIT_TERMINAL_PROMPT"] = "0";
 
         switch (request)
