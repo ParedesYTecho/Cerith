@@ -72,10 +72,12 @@ refresh a window's timestamp, including when another window changes.
 Readings expire at the reported reset or 15 minutes after first receipt,
 whichever comes first. Both elapsed time and UTC enforce these limits; moving
 the wall clock back cannot extend a retained receipt. The next publication
-removes expired values.
-An identical redraw cannot revive an expired window while retained.
-A changed reading, an intervening absence or a service restart can represent
-a new local receipt, not proof of freshness or a change of account.
+removes expired values. An identical redraw cannot revive an expired or
+withdrawn window. Even after an empty or invalid update the receiver keeps
+one in-memory fingerprint of the last withdrawn scalar set per group until
+a changed reading, revocation or shutdown. An unchanged value after signing
+back in may therefore stay hidden. A changed reading or a service restart
+can represent a new local receipt, not proof of freshness or account identity.
 
 The last callback wins, even across terminals; there is no authenticated
 identity in this protocol. Do not mix accounts. Changed windows receive

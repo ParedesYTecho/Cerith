@@ -177,6 +177,7 @@ internal sealed record StatusLineRelay(string Grant, string Source, IReadOnlyLis
 
         private readonly TimeProvider _clock = clock ?? TimeProvider.System;
         private Dictionary<string, Window> _windows = new(StringComparer.Ordinal);
+        private readonly Dictionary<string, byte[]> _withdrawn = new(StringComparer.Ordinal);
         private string _missing = "callback_waiting";
 
         internal void Receive(ReadOnlyMemory<byte> frame, DateTimeOffset received)
@@ -191,19 +192,51 @@ internal sealed record StatusLineRelay(string Grant, string Source, IReadOnlyLis
                     g.OrderBy(p => p.MetricId.Value, StringComparer.Ordinal).ToArray(), started), StringComparer.Ordinal);
                 // A redraw is not a new account observation. Keep each unchanged window's original
                 // receipt and expiry independently, even when another window has changed.
+                RememberWithdrawals(next);
                 foreach (var (key, window) in next)
+                {
                     if (_windows.TryGetValue(key, out var old) &&
                         window.Rows.Select(Reading).SequenceEqual(old.Rows.Select(Reading)))
                         next[key] = old;
+                    else if (_withdrawn.TryGetValue(key, out var prior) && prior.AsSpan().SequenceEqual(Fingerprint(window)))
+                        next.Remove(key);
+                    else
+                        _withdrawn.Remove(key);
+                }
                 _windows = next;
+                Expire(received);
                 _missing = "callback_waiting";
             }
             catch (Exception ex) when (Invalid(ex))
             {
+                RememberWithdrawals(null);
                 _windows.Clear();
                 _missing = "callback_invalid";
             }
         }
+
+        // A reset may drop a group before the next timer tick. Keep only a replay marker
+        // per withdrawn slot; never preserve an account, raw event or global clock floor.
+        private void RememberWithdrawals(Dictionary<string, Window>? next)
+        {
+            foreach (var (key, window) in _windows)
+                if (next is null || !next.ContainsKey(key))
+                    _withdrawn[key] = Fingerprint(window);
+        }
+
+        private static byte[] Fingerprint(Window window) => SHA256.HashData(JsonSerializer.SerializeToUtf8Bytes(
+            window.Rows.Select(row => new
+            {
+                Id = row.MetricId.Value,
+                Bits = row.Value!.Value.Kind switch
+                {
+                    MetricValueKind.Double => row.Value.Value.AsDouble() == 0d ? 0L :
+                        BitConverter.DoubleToInt64Bits(row.Value.Value.AsDouble()),
+                    MetricValueKind.Int64 => row.Value.Value.AsInt64(),
+                    MetricValueKind.DateTimeOffset => row.Value.Value.AsDateTimeOffset().UtcTicks,
+                    _ => throw new InvalidDataException()
+                }
+            })));
 
         private static string Slot(MetricSnapshot row) => row.MetricId.Value[..row.MetricId.Value.LastIndexOf('.')];
         private static (MetricId, MetricValue?) Reading(MetricSnapshot row) => (row.MetricId, row.Value);
@@ -211,13 +244,13 @@ internal sealed record StatusLineRelay(string Grant, string Source, IReadOnlyLis
         internal MetricSnapshot[] Revoke(DateTimeOffset now)
         {
             _windows.Clear();
+            _withdrawn.Clear();
             _missing = "callback_revoked";
             return Read(now);
         }
 
-        internal MetricSnapshot[] Read(DateTimeOffset now)
+        private void Expire(DateTimeOffset now)
         {
-            var current = new Dictionary<MetricId, MetricSnapshot>();
             foreach (var window in _windows.Values)
             {
                 var rows = window.Rows;
@@ -230,9 +263,16 @@ internal sealed record StatusLineRelay(string Grant, string Source, IReadOnlyLis
                     rows.Any(r => r.Value is { Kind: MetricValueKind.DateTimeOffset } reset &&
                         reset.AsDateTimeOffset() - received <= age))
                     window.Expired = true;
-                foreach (var row in rows)
-                    current[row.MetricId] = window.Expired ? Missing(row.MetricId, "callback_expired") : row;
             }
+        }
+
+        internal MetricSnapshot[] Read(DateTimeOffset now)
+        {
+            Expire(now);
+            var current = new Dictionary<MetricId, MetricSnapshot>();
+            foreach (var window in _windows.Values)
+                foreach (var row in window.Rows)
+                    current[row.MetricId] = window.Expired ? Missing(row.MetricId, "callback_expired") : row;
             return route.Descriptors.Select(d => current.GetValueOrDefault(d.Id) ?? Missing(d.Id, _missing)).ToArray();
 
             MetricSnapshot Missing(MetricId id, string code) => new(id, null, now,

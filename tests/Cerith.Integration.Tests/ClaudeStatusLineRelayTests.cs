@@ -139,6 +139,66 @@ public sealed class ClaudeStatusLineRelayTests
     }
 
     [TestMethod]
+    [DataRow(true)]
+    [DataRow(false)]
+    public void RedrawAtResetCannotResurrectAMeterAfterRollback(bool publish)
+    {
+        var state = new StatusLineRelay.Receipts(Route);
+        state.Receive(Frame(At), At);
+        if (publish) Assert.IsNull(state.Read(At.AddMinutes(10)).Single(row => row.MetricId == Five).Value);
+        state.Receive(Frame(At), At.AddMinutes(10));
+        state.Receive(Frame(At), At.AddMinutes(9));
+        Assert.IsNull(state.Read(At.AddMinutes(9)).Single(row => row.MetricId == Five).Value);
+        Assert.IsNotNull(state.Read(At.AddMinutes(9)).Single(row => row.MetricId == Week).Value);
+        state.Receive(Frame(At, 49m), At.AddMinutes(9));
+        Assert.AreEqual(51d, state.Read(At.AddMinutes(9)).Single(row => row.MetricId == Five).Value!.Value.AsDouble());
+        state.Receive(Frame(At.AddMinutes(9), 49m), At.AddMinutes(9));
+        Assert.IsTrue(state.Read(At.AddMinutes(9)).All(row => row.Value is not null));
+    }
+
+    [TestMethod]
+    public void MissingOrInvalidFrameIsNotPermissionToRetimestampOldMeters()
+    {
+        var state = new StatusLineRelay.Receipts(Route);
+        state.Receive(Frame(At), At);
+        state.Receive("""{"rate_limits":{}}"""u8.ToArray(), At.AddMinutes(1));
+        Assert.IsTrue(state.Read(At.AddMinutes(1)).All(row => row.Value is null));
+        state.Receive(Frame(At), At.AddMinutes(2));
+        Assert.IsTrue(state.Read(At.AddMinutes(2)).All(row => row.Value is null));
+        state.Receive(Frame(At, 49m), At.AddMinutes(3));
+        Assert.IsNotNull(state.Read(At.AddMinutes(3)).Single(row => row.MetricId == Five).Value);
+        Assert.IsNull(state.Read(At.AddMinutes(3)).Single(row => row.MetricId == Week).Value);
+        state.Receive("null"u8.ToArray(), At.AddMinutes(4));
+        state.Receive(Frame(At, 49m), At.AddMinutes(5));
+        Assert.IsTrue(state.Read(At.AddMinutes(5)).All(row => row.Value is null));
+    }
+
+    [TestMethod]
+    public void RedrawBetweenPublicationsLatchesTtlAtTheBoundary()
+    {
+        var state = new StatusLineRelay.Receipts(Route);
+        state.Receive(Frame(At), At);
+        state.Receive(Frame(At), At.AddMinutes(15));
+        state.Receive(Frame(At), At.AddMinutes(14));
+        Assert.IsNull(state.Read(At.AddMinutes(14)).Single(row => row.MetricId == Week).Value);
+        state.Receive(Frame(At, week: 55m), At.AddMinutes(14));
+        Assert.AreEqual(45d, state.Read(At.AddMinutes(14)).Single(row => row.MetricId == Week).Value!.Value.AsDouble());
+    }
+
+    [TestMethod]
+    public void ATemporaryJumpAheadDoesNotBlockANewReadingAfterCorrection()
+    {
+        var state = new StatusLineRelay.Receipts(Route);
+        state.Receive(Frame(At), At);
+        state.Receive(Frame(At), At.AddDays(100));
+        Assert.IsTrue(state.Read(At.AddDays(100)).All(row => row.Value is null));
+        state.Receive(Frame(At), At.AddMinutes(1));
+        Assert.IsTrue(state.Read(At.AddMinutes(1)).All(row => row.Value is null));
+        state.Receive(Frame(At.AddMinutes(1)), At.AddMinutes(1));
+        Assert.IsTrue(state.Read(At.AddMinutes(1)).All(row => row.Value is not null));
+    }
+
+    [TestMethod]
     public void WallClockRollbackAndCachedRedrawCannotRestoreAnExpiredWindow()
     {
         var state = new StatusLineRelay.Receipts(Route);
