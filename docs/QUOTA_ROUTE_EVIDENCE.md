@@ -25,7 +25,7 @@ account panels, model turns or paid calls were used for this inventory.
 
 | Product and primary evidence | Observation and scope | Cerith boundary or next check |
 | --- | --- | --- |
-| [Antigravity](https://antigravity.google/docs/plans/) | Personal plan limits vary. The observed local quota summary separates Gemini and third-party 5h and weekly buckets where supplied. | Adapter: loopback, not a public API. Cached fractions are stale-qualified. Verify owner and age against the installed client, not model names. |
+| [Antigravity](https://antigravity.google/docs/plans/) | Personal plan limits vary. The observed local quota summary separates Gemini and third-party 5h and weekly buckets where supplied. | Historical loopback is retired. The legacy grant remains unavailable; the local CLI import is a separate opt-in and not verified with a live account. |
 | [Ark Agent Plan](https://docs.volcengine.com/docs/ark/get-afp-usage-api?lang=zh) | Personal AFP: 5h, weekly and monthly via CLI, daily via GetAFPUsage (2024-01-01); the latter's reset is in milliseconds. | Adapter: qualify both calls under one profile. No team seat extrapolation. |
 | [Ark Coding Plan](https://github.com/volcengine/ark-cli/blob/v1.0.37/skills/arkcli-usage/references/arkcli-usage-plan.md) | CLI v1.0.37 coding-plan session, weekly and monthly percentage used and times. | Adapter: personal SSO only. Session is not automatically 5h; do not borrow AFP or team windows. |
 | [Claude Code](https://code.claude.com/docs/en/statusline) | Status line exposes applicable 5h and seven-day use and reset seconds. A gateway spend cap is separate. | Candidate: validate subscriber, owner, client version and model-specific SDK buckets separately. A shared percentage is not Opus or Sonnet remaining. |

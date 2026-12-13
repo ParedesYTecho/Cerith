@@ -45,7 +45,7 @@ Evidence classes: **D** = official documented behavior; **O** = official client/
 |---|---|---|---|
 | Claude | Official account/OAuth/CLI behavior | CodexBar, OpenUsage, others | Not implemented |
 | Codex | Official authenticated usage source / CLI | Gengchou, TokenTracker, AI Limits, CodexBar, OpenUsage | DONE via PR #43; implementation, conformance, live validation and Advisor review complete |
-| Antigravity | Official local app/language server quota source | CodexBar, OpenUsage, TokenTracker | Staging implementation accepted at FINAL PASS; live local RPC NOT RUN |
+| Antigravity | Documented CLI quota/statusLine surfaces; private language-server RPC retired | CodexBar, OpenUsage, TokenTracker | Local import requires its own opt-in. The legacy grant reports unavailable; no live-account test. |
 | Copilot | Official GitHub/Copilot usage surfaces | CodexBar, TokenTracker | Future |
 | Cursor | Official usage/billing surfaces | CodexBar, TokenTracker | Staging implementation accepted at FINAL PASS; live-account validation NOT RUN |
 | Grok | Official xAI/Grok usage/billing surfaces | CodexBar, TokenTracker | Future |
