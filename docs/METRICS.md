@@ -209,6 +209,8 @@ Storage read/write throughput is deferred pending validation and source review. 
 
 ## M1 hardware diagnostics
 
+As a precursor to CER-M8-002, a failed LHM inventory refresh after startup reports `Error` / `hardware_rediscovery_failed` without values for the registered GPU, storage and network metrics. CPU and RAM sampling continues. Network rates require two successful samples after the gap. This is covered by synthetic tests, not physical hotplug or standard-account validation.
+
 TelemetryService prints startup counts for discovered CPU, GPU, Storage and Network hardware, followed by aggregate per-sample state counts and known sanitized error-code counts. A zero count means LHM did not discover that category; it does not prove the machine lacks it or identify permissions as the cause. The aggregate is printed when state or code counts change. It is an operational diagnostic, not a new metric or provider health verdict. A metric's own `MetricSnapshot` remains authoritative: `Fresh` with `Measured` includes a value (including real zero), `Unavailable` and `Error` contain no value, and known failures carry sanitized codes. Missing hardware may produce no metric ID at all; missing sensors on discovered hardware produce `Unavailable` snapshots. The console and WidgetHost expose no provider-specific hardware identifiers or raw exceptions. WidgetHost displays an error code where one exists and changes a disconnected or silent subscription to `unavailable` before retrying.
 
 LHM may catch errors internally or retain a prior sensor value. Cerith cannot identify such readings as erroneous or prove physical sensor truth from these diagnostics. Startup discovery does not track new devices; existing hotplug and persistent-identity limits still apply.

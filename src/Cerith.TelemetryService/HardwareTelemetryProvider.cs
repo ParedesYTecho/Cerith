@@ -27,6 +27,7 @@ internal sealed class HardwareTelemetryProvider : IDisposable
     private readonly MetricBus _bus;
     private readonly TimeProvider _clock;
     private readonly Func<CpuTimes?> _readCpu;
+    private readonly Func<(ulong TotalPhysical, ulong AvailablePhysical)?> _readMemory;
     private readonly Func<NetworkInterface[]> _readInterfaces;
     private readonly NetworkCounters[] _network;
     private CpuTimes? _previousCpu;
@@ -37,12 +38,14 @@ internal sealed class HardwareTelemetryProvider : IDisposable
     public (int Cpu, int Gpu, int Storage, int Network) Discovered { get; private set; }
 
     public HardwareTelemetryProvider(MetricRegistry registry, MetricBus bus, Func<IList<IHardware>>? discover = null,
-        Func<CpuTimes?>? readCpu = null, Func<NetworkInterface[]>? readInterfaces = null, TimeProvider? clock = null)
+        Func<CpuTimes?>? readCpu = null, Func<NetworkInterface[]>? readInterfaces = null, TimeProvider? clock = null,
+        Func<(ulong TotalPhysical, ulong AvailablePhysical)?>? readMemory = null)
     {
         ArgumentNullException.ThrowIfNull(registry);
         _bus = bus ?? throw new ArgumentNullException(nameof(bus));
         _clock = clock ?? TimeProvider.System;
         _readCpu = readCpu ?? CpuTimes.Read;
+        _readMemory = readMemory ?? ReadMemory;
         _readInterfaces = readInterfaces ?? NetworkInterface.GetAllNetworkInterfaces;
         try
         {
@@ -129,6 +132,7 @@ internal sealed class HardwareTelemetryProvider : IDisposable
 
     public async ValueTask<HardwareDiagnosticSummary> PublishNextAsync(CancellationToken cancellationToken = default)
     {
+        cancellationToken.ThrowIfCancellationRequested();
         var diagnostics = new HardwareDiagnosticSummary();
         CpuTimes? sample;
         try { sample = _readCpu(); }
@@ -136,14 +140,25 @@ internal sealed class HardwareTelemetryProvider : IDisposable
         var cpu = CpuTimes.Observe(ref _previousCpu, sample);
         await PublishCounter(_total, cpu.Usage, "GetSystemTimes", cpu.Error, _clock.GetUtcNow());
 
-        var present = _discover().ToHashSet(ReferenceEqualityComparer.Instance);
+        HashSet<IHardware> present;
+        string? discoveryError = null;
+        try { present = new(_discover(), ReferenceEqualityComparer.Instance); }
+        catch (Exception)
+        {
+            // Discard any partial inventory. Observe(null) also breaks each NIC interval.
+            present = [];
+            discoveryError = "hardware_rediscovery_failed";
+        }
+        cancellationToken.ThrowIfCancellationRequested();
         if (_network.Length > 0)
         {
             Dictionary<string, NetworkInterface>? adapters;
             try
             {
                 // Enumeration refreshes link status and index; LHM 0.9.6 uses this exact key.
-                adapters = _readInterfaces().ToDictionary(n => new Identifier("nic", n.Id).ToString(), StringComparer.Ordinal);
+                adapters = discoveryError is null
+                    ? _readInterfaces().ToDictionary(n => new Identifier("nic", n.Id).ToString(), StringComparer.Ordinal)
+                    : null;
             }
             catch (Exception) when (!cancellationToken.IsCancellationRequested)
             {
@@ -153,7 +168,7 @@ internal sealed class HardwareTelemetryProvider : IDisposable
 
             foreach (var nic in _network)
             {
-                var error = adapters is null ? "network_refresh_failed" : null;
+                var error = discoveryError ?? (adapters is null ? "network_refresh_failed" : null);
                 (double? Download, double? Upload, double? Usage) rates = default;
                 try
                 {
@@ -173,7 +188,7 @@ internal sealed class HardwareTelemetryProvider : IDisposable
         }
         foreach (var group in _sensors.GroupBy(s => s.Hardware))
         {
-            string? refreshError = null;
+            string? refreshError = discoveryError;
             ISensor[] sensors = [];
             try
             {
@@ -231,8 +246,9 @@ internal sealed class HardwareTelemetryProvider : IDisposable
             }
         }
 
-        var memory = new MemoryStatus { Length = (uint)Marshal.SizeOf<MemoryStatus>() };
-        var memoryError = GlobalMemoryStatusEx(ref memory) ? null : "memory_read_failed";
+        var physical = _readMemory();
+        var memory = physical.GetValueOrDefault();
+        var memoryError = physical is null ? "memory_read_failed" : null;
         var memoryAt = _clock.GetUtcNow();
         if (memoryError is null && (memory.TotalPhysical == 0 || memory.TotalPhysical > long.MaxValue ||
                                     memory.AvailablePhysical > memory.TotalPhysical))
@@ -283,6 +299,12 @@ internal sealed class HardwareTelemetryProvider : IDisposable
     }
 
     public void Dispose() => _computer.Close();
+
+    private static (ulong TotalPhysical, ulong AvailablePhysical)? ReadMemory()
+    {
+        var memory = new MemoryStatus { Length = (uint)Marshal.SizeOf<MemoryStatus>() };
+        return GlobalMemoryStatusEx(ref memory) ? (memory.TotalPhysical, memory.AvailablePhysical) : null;
+    }
 
     [StructLayout(LayoutKind.Sequential)]
     private struct MemoryStatus

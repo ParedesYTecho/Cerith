@@ -981,7 +981,7 @@ public sealed class CodexQuotaProviderTests
         using var codexHarness = new Harness();
         var registry = codexHarness.Registry;
         var bus = codexHarness.Bus;
-        using var hardwareProvider = new HardwareTelemetryProvider(registry, bus, discover: static () => []);
+        using var hardwareProvider = HardwareTelemetryProviderTests.CreateSyntheticProvider(registry, bus);
         var openCodeDatabase = Path.Combine(Path.GetTempPath(), $"missing-opencode-coexistence-{Guid.NewGuid():N}.db");
         var openCodeProvider = new OpenCodeActivityProvider(registry, bus,
             new OpenCodeActivityReader(openCodeDatabase), TimeProvider.System);
@@ -1024,7 +1024,7 @@ public sealed class CodexQuotaProviderTests
         var cpuUnavailable = cpu.State == MetricState.Unavailable && !cpu.Value.HasValue &&
             cpu.Confidence == MetricConfidence.Unknown;
         Assert.IsTrue(cpuMeasured || cpuUnavailable,
-            $"Real CPU telemetry must be measured or truthfully unavailable; received {cpu.State}/{cpu.Confidence}.");
+            $"CPU telemetry must be measured or truthfully unavailable; received {cpu.State}/{cpu.Confidence}.");
 
         Assert.AreEqual(MetricState.Fresh, memoryReader.Current.State);
         Assert.AreEqual(MetricConfidence.Measured, memoryReader.Current.Confidence);
@@ -1072,7 +1072,7 @@ public sealed class CodexQuotaProviderTests
         using var codexHarness = new Harness();
         var registry = codexHarness.Registry;
         var bus = codexHarness.Bus;
-        using var hardwareProvider = new HardwareTelemetryProvider(registry, bus, discover: static () => []);
+        using var hardwareProvider = HardwareTelemetryProviderTests.CreateSyntheticProvider(registry, bus);
         using var presentMonProvider = PresentMonTelemetryProviderTests.CreateSyntheticProvider(registry, bus);
         using var antigravityProvider = AntigravityQuotaProviderTests.CreateSyntheticProvider(registry, bus);
         using var zcodeHarness = new ZCodeQuotaProviderTests.Harness(registry, bus);
@@ -1230,7 +1230,7 @@ public sealed class CodexQuotaProviderTests
             var cpuUnavailable = cpu.State == MetricState.Unavailable && !cpu.Value.HasValue &&
                 cpu.Confidence == MetricConfidence.Unknown;
             Assert.IsTrue(cpuMeasured || cpuUnavailable,
-                $"Real CPU telemetry must be measured or truthfully unavailable; received {cpu.State}/{cpu.Confidence}.");
+                $"CPU telemetry must be measured or truthfully unavailable; received {cpu.State}/{cpu.Confidence}.");
 
             var memory = memoryReader.Current;
             Assert.AreEqual(MetricState.Fresh, memory.State);
