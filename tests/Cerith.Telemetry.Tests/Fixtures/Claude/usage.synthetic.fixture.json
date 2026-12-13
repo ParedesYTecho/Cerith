@@ -1,0 +1,23 @@
+{
+  "_cerith_fixture": {
+    "origin": "SDKUsageReport.rate_limits, @anthropic-ai/claude-agent-sdk 0.3.346, checked 2026-12-13",
+    "sanitization": "Invented rows only. No account, session, transcript, or recorded traffic."
+  },
+  "limits": [
+    {
+      "kind": "weekly_scoped", "group": "weekly", "percent": 74.5,
+      "scope": { "model": { "display_name": "Fable" } },
+      "resets_at": "2030-01-03T02:00:00+02:00", "severity": "warning", "is_active": false
+    },
+    {
+      "kind": "weekly_all", "group": "weekly", "percent": 100,
+      "resets_at": null, "severity": "critical", "is_active": true
+    },
+    {
+      "kind": "weekly_scoped", "group": "weekly", "percent": 0,
+      "scope": { "surface": { "display_name": "synthetic-private-surface" } },
+      "resets_at": null, "severity": "normal", "is_active": false
+    }
+  ],
+  "extra_usage": { "currency": "USD", "monthly_limit": null, "used_credits": 320, "is_enabled": false, "utilization": null }
+}
