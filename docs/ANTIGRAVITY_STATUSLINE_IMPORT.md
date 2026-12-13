@@ -42,10 +42,14 @@ If you control the client and the custom slot is free:
 3. Use your client normally; no prompt or export is required by Cerith.
    The command prints nothing. Google throttles status line scripts to one
    run per 300 ms, stops runs over five seconds and disables the command
-   after 30 consecutive failures for the session. If the receiver is off or
-   disconnected the command can fail. Disable the custom CLI command as well
-   as the corresponding Cerith grant to stop invocations. Do not retry
-   automatically or trigger an inference to test it.
+   after 30 consecutive failures for the session. With the grant enabled
+   but Cerith closed (no service owner), the command exits 0 **without
+   reading stdin or queuing a frame**. This keeps the hook alive for the
+   next event, not an acknowledgement of delivery. Revocation, a running
+   owner with a different policy, invalid input at an active receiver and
+   failed connections still return 2. Disable both the custom CLI command
+   and the Cerith grant to stop invocations. Do not retry automatically
+   or trigger an inference to test it.
 
 The [relay](../src/Cerith.TelemetryService/StatusLineRelay.cs) bounds stdin
 to 256 KiB and depth 16, rejects duplicate properties and clears its input
@@ -56,6 +60,15 @@ counts and reset times. It drops relative countdowns, account, session,
 version and model data. State changes unrelated to a bucket must not advance
 its timestamp. Capture time means local receipt, not a backend observation.
 Values stay **Stale / Unknown**. No AI Credits or proof of account ownership.
+
+An untouched pool can report `remaining_fraction: 1` with
+`reset_time: "1970-01-01T00:00:00Z"`. The callback keeps that reported
+100% **without a reset** only for this exact marker and an absent or
+integer-zero countdown. No known reset date is inferred. This is an
+[observed convention](https://github.com/google-antigravity/antigravity-cli/issues/2140#issuecomment-7500225669),
+also represented in a [CodexBar statusLine fixture](https://github.com/steipete/CodexBar/blob/22b1303e53d924f72eeddfa9b2beb0185ab8565a/Tests/CodexBarTests/AntigravityStatusLineTests.swift#L63-L75),
+not a provider guarantee. An elapsed timestamp on a partial balance or
+count still suppresses the bucket. Manual snapshots are unchanged.
 
 Only the reconstructed map (up to 2 KiB) enters a dedicated local,
 current-user/session pipe. The source `Antigravity.StatusLine.Callback.v1`
@@ -73,11 +86,11 @@ new opaque scopes. History,
 if enabled, retains scalar observations, not the raw callback. No live CLI
 delivery or account parity was verified. See the [synthetic integration tests](../tests/Cerith.Integration.Tests/AntigravityCallbackTests.cs).
 
-[T3 Code](https://github.com/pingdotgg/t3code/blob/2674f6dcaae247f1fc3be39fca85e259c94e72d4/apps/server/src/provider/antigravityUsageLimits.ts#L63-L190)
+[T3 Code](https://github.com/pingdotgg/t3code/blob/7fe13986147bf970ff7d7294b7811d16a46118ef/apps/server/src/provider/antigravityUsageLimits.ts#L137-L208)
 uses a version-gated usage command with group fractions.
-[TokenTracker](https://github.com/xiufengsun/TokenTracker/blob/82a96be90a0f7f3693485b13c881272e036dccfc/src/lib/antigravity-statusline.js#L5-L50)
+[TokenTracker](https://github.com/xiufengsun/TokenTracker/blob/3cf3b8f7ca6948853a4a278a285d1fba0dc4881d/src/lib/antigravity-statusline.js#L15-L55)
 maps four fractions, with a two-minute fresh interval and a cache cutoff at
-30 minutes or the earliest reset. Its [CLI fallback](https://github.com/xiufengsun/TokenTracker/blob/82a96be90a0f7f3693485b13c881272e036dccfc/src/lib/antigravity-cli-limits.js#L19-L48)
+30 minutes or the earliest reset. Its [CLI fallback](https://github.com/xiufengsun/TokenTracker/blob/3cf3b8f7ca6948853a4a278a285d1fba0dc4881d/src/lib/antigravity-cli-limits.js#L22-L55)
 probes command support. Cerith's callback filter does not invoke either route
 or fall back to polling.
 
@@ -115,7 +128,7 @@ backend fetch time. Even a recent import is **Stale / Unknown**.
   [1.5.29 corrected cross-account refresh](https://github.com/google-antigravity/antigravity-cli/blob/c41a9ac00a3e6f59dac39b694747df65e415c404/CHANGELOG.md#L70).
 - Google shows `gemini-weekly` in the statusLine example and documents
   [shared model groups](https://antigravity.google/docs/cli/commands/usage/).
-  [TokenTracker](https://github.com/xiufengsun/TokenTracker/blob/82a96be90a0f7f3693485b13c881272e036dccfc/src/lib/antigravity-statusline.js#L6-L48)
+  [TokenTracker](https://github.com/xiufengsun/TokenTracker/blob/3cf3b8f7ca6948853a4a278a285d1fba0dc4881d/src/lib/antigravity-statusline.js#L6-L48)
   corroborates the exact four statusLine IDs used here: `gemini-5h`,
   `gemini-weekly`, `3p-5h`, `3p-weekly`. Only these map to five hours or
   seven days. Unknown IDs reject this capture. No assumption about Argon in
