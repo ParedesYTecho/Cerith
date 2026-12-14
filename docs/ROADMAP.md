@@ -16,8 +16,8 @@ Pick the smallest vertical slice with a reproducible user outcome. The exits bel
 | --- | --- | --- |
 | M0 · contracts | Registry, MetricId, snapshots, bounded bus and local IPC | State, confidence, units, source and observation time remain distinct. |
 | M1 · hardware | LHM sensors and Windows memory | Topology, drivers and permissions limit availability. No driver installation or blanket elevation. |
-| M2 · gaming | PresentMon displayed FPS, frame time, rolling P1 and application label | Source limitations and the exact statistic are in [METRICS](METRICS.md). |
-| M3 · AI | Eleven quota integrations and one bounded OpenCode activity reader | Dispositions of 17 quota targets and 42 activity targets describe research coverage. See [AI telemetry](AI_TELEMETRY.md) and [quotas](PROVIDERS_AI_QUOTAS.md). |
+| M2 · gaming | PresentMon display interval rate and mean, rolling P1 and application label | Source limitations and the exact statistic are in [METRICS](METRICS.md). |
+| M3 · AI | Opt-in provider quotas and a bounded OpenCode activity reader | Research coverage does not imply live account verification. See [AI telemetry](AI_TELEMETRY.md) and [quotas](PROVIDERS_AI_QUOTAS.md). |
 | M4 · widget | Configurable WinUI readouts, bar, ring, sparkline, compact mode and tray | Physical DPI, contrast and long-value checks carry into M11. |
 
 ## M5 and M6 · Trustworthy recording and unattended operation · P0
@@ -55,7 +55,9 @@ Pick the smallest vertical slice with a reproducible user outcome. The exits bel
 
 **Depends on M4 bindings and M6 target identity.** First build a foreground-only, non-activating external overlay with explicit enablement, click-through and an immediate hide action. Use one subscription per distinct metric. Document unsupported exclusive full screen and protected games. Evaluate Game Bar or a taskbar surface only after testing supportability.
 
-**Not implemented.** The [live binding](ARCHITECTURE.md#widgethost-local-composition-cer-m4-006) clears silent frame readings. That is not evidence of focus. A [selected game](METRICS.md#automatic-target-selection-d-034) can keep publishing after Alt-Tab. Process lifetime checks stay inside the service. Neither the application label nor an open history session identifies the current foreground window. Before drawing, require opt-in and a short-lived, revocable foreground check tied to the proven target and observation. Keep raw process and window identifiers out of IPC and history. Hide on [unknown foreground](https://learn.microsoft.com/en-us/windows/win32/api/winuser/nf-winuser-getforegroundwindow), target change, conflicting evidence, expiry or revocation. Exclusive, protected and unverified modes remain unsupported.
+**Available:** [Second screen](UI_UX.md#second-screen) reuses the active workspace. The tray's ten-second overlay preview draws sample data over Cerith only.
+
+**Live game overlay not implemented.** The [live binding](ARCHITECTURE.md#widgethost-local-composition-cer-m4-006) clears silent frame readings. That is not evidence of focus. A [selected game](METRICS.md#automatic-target-selection-d-034) can keep publishing after Alt-Tab. Process lifetime checks stay inside the service. Neither the application label nor an open history session identifies the current foreground window. Before drawing, require opt-in and a short-lived, revocable foreground check tied to the proven target and observation. Keep raw process and window identifiers out of IPC and history. Hide on [unknown foreground](https://learn.microsoft.com/en-us/windows/win32/api/winuser/nf-winuser-getforegroundwindow), target change, conflicting evidence, expiry or revocation. Exclusive, protected and unverified modes remain unsupported.
 
 For the future external window, require [WS_EX_NOACTIVATE](https://learn.microsoft.com/en-us/windows/win32/winmsg/extended-window-styles), [SWP_NOACTIVATE](https://learn.microsoft.com/en-us/windows/win32/api/winuser/nf-winuser-setwindowpos) on show and reposition, and a [layered window with WS_EX_TRANSPARENT](https://learn.microsoft.com/en-us/windows/win32/winmsg/window-features#layered-windows) for mouse pass-through. Never activate it programmatically. These contracts do not replace physical focus and input tests.
 
@@ -63,19 +65,19 @@ For the future external window, require [WS_EX_NOACTIVATE](https://learn.microso
 
 ## M10 · Rules and profiles · P2
 
-**Depends on M0 state semantics and M7 queries for historical rules.** Start with local thresholds, hold time, hysteresis, cooldown, quiet hours and an explanation of the last evaluation. Define precedence for manual, gaming, coding and desktop profiles. Persist only validated rules. No command execution.
+**Depends on M0 state semantics and M7 queries for historical rules.** [Threshold previews and session-only alerts](THRESHOLD_ALERTS.md) already support hold time, hysteresis, cooldown and quiet hours. Make the last evaluation understandable even when no alert fires. Define precedence for manual, gaming, coding and desktop profiles. Persist only validated rules. No command execution.
 
 **Close when** replayed fixtures produce deterministic transitions across gaps, stale data, restarts and sleep. A user can preview, disable, reset and recover a profile without notification storms.
 
 ## M11 · Identity, accessibility and personalisation · P1 throughout, P2 editor
 
-**Depends on M4 and M7.** Build a native Home with useful presets and source health, compact glance and inspectable details. Reuse shared type, spacing, state and motion tokens. Preserve the orbital mark pending clearance. Make setup and configuration keyboard-first. Test before deciding whether a canvas adds value over a simpler ordered editor.
+**Depends on M4 and M7.** Build a native Home around the [Gaming and AI workspaces](PRODUCT_SPEC.md#two-monitoring-workspaces) with useful presets, source health, compact views and inspectable details. Reuse shared type, spacing, state and motion tokens. Preserve the orbital mark pending clearance. Make setup and configuration keyboard-first. Test before deciding whether a canvas adds value over a simpler ordered editor.
 
 **Close when** a fresh user reaches a real reading or an actionable explanation without setup guesswork. Measure time to first useful view against the 30-second target. Verify light, dark, high contrast, reduced motion, localized long values, text scaling, 100–200% DPI, mixed displays and screen reader navigation. Validate undo or cancel and corrupt layout recovery.
 
 ## M12 · Public distribution · P0 release gate
 
-**Prototype after M6. Release after evidence from M5–M11.** Choose package and runtime deployment using a clean standard-user VM. Test the chosen installer, current and missing runtime, optional PresentMon, first-run source disclosure and controls, upgrade, rollback and uninstall with a data-retention choice. Treat elevation as a separate decision. No silent administrator requests. Establish signed update provenance and an incident response path before shipping updates.
+**Prototype after M6. Release after evidence from M5–M11.** [Local package rehearsal](LOCAL_INSTALL_QA.md) switches portable files only. Choose package and runtime deployment using a clean standard-user VM. Test the chosen installer, current and missing runtime, optional PresentMon, first-run source disclosure and controls, upgrade, rollback and uninstall with a data-retention choice. Treat elevation as a separate decision. No silent administrator requests. Establish signed update provenance and an incident response path before shipping updates.
 
 **Close when** the [release checklist](../PUBLIC_READINESS_CHECKLIST.md) passes on the exact candidate. Include dependency licences, notices and corresponding source, owner clearance for name and signing, sanitized diagnostics, reproducible performance results and a documented support matrix. Any feature cut from the public scope needs an explicit recorded decision. Publishing, purchasing and signing require separate authorization.
 

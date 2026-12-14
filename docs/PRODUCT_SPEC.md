@@ -64,22 +64,23 @@ overlay are separate presentation choices, not additional data sources. Changing
 workspaces must not enable collection, overwrite saved layouts or create a new
 collector. Expose relevant history within each workspace.
 
-- **Gaming:** show the selected game, displayed FPS and frame time first. An
-  optional diagnostic view pairs frame pacing and session extrema with GPU and
+- **Gaming:** lead with the selected game and its
+  [display interval rate and mean](METRICS.md#displayed-gaming-metrics-cer-m2-001). An optional
+  diagnostic view pairs frame pacing and session extrema with GPU and
   CPU load, temperature, clocks, power and memory only where the corresponding
   readings are available. Name the window, range and source. PresentMon's
   displayed-FPS P1 is not interchangeable with another tool's 1% low estimator;
   add a 0.1% low, stutter count or GPU/CPU frame-busy time only after its definition,
   sample coverage and attribution are verified. Co-occurring readings are not a
   diagnosis of cause.
-- **AI:** put remaining quota, window, reset time and source status ahead of
-  less frequent controls. Give activity, credits and spend separate labels and
+- **AI:** prioritise reported remaining or used quota, its window, reset time
+  and source status. Give activity, credits and spend separate labels and
   views; do not infer one from another or mix shared allowances. Keep manual
   imports a fallback. Selecting AI must not automatically grant a provider.
 - **Presentation:** start from a legible layout with an obvious way to reveal
-  more, then let users edit the metric rows, graphs, density and sizing. Adopt
-  the useful parts of MSI Afterburner's sensor selection and benchmark context,
-  and RTSS's overlay preview, grouped statistics and contrast controls. Do not
+  more, then let users edit the metric rows, graphs, density and sizing. Use
+  [Afterburner and RTSS](REFERENCE_PROJECTS.md#msi-afterburner--rtss--hwinfo--rainmeter) as references for sensor
+  selection, benchmark context, overlay preview, grouping and contrast. Do not
   add hardware tuning, frame limiting, game injection or a required RTSS install.
 
 These are product acceptance criteria, not claims about the current candidate.

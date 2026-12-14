@@ -21,12 +21,17 @@
 
 Cerith is a native Windows widget and history viewer. Check a current reading, open **History** and inspect the last 15 minutes through 30 days. The trace leaves missing intervals empty. The history view shows recorded numeric values, sample counts, extrema, sample-weighted averages and recent gaming sessions.
 
+Choose **Gaming** for game and hardware readings or **AI** for configured
+provider metrics. Switching views does not grant access or change what runs
+in the background. **Compact** and **Second screen** use the same selection.
+The tray's **Preview overlay on Cerith** shows sample data, not a live game overlay.
+
 ![CPU history in the native Windows app](docs/assets/history-dark.png)
 
 | Domain | Available in the developer build | Limits |
 | --- | --- | --- |
 | Hardware | CPU, GPU, memory, storage and network metrics | Device and driver coverage varies. Some sensors cannot be read without elevated rights. |
-| Gaming | Displayed FPS, frame time, rolling low statistic and session label | Requires compatible PresentMon. Full-screen detection is heuristic. Windowed games need an explicit target. |
+| Gaming | [Display interval rate (FPS) and mean (ms)](docs/METRICS.md#displayed-gaming-metrics-cer-m2-001), rolling P1 and session label | Requires compatible PresentMon. Full-screen detection is heuristic. Windowed games need an explicit target. |
 | AI | Provider-specific allowances and reset windows, latest eligible OpenCode activity | Coverage depends on source version, local sign-in and routing. Polling may miss events. Usage counters cannot establish a bill. |
 
 [Manual imports](docs/QUOTA_IMPORT_COVERAGE.md) show existing Claude, Antigravity, Muse and Kimi observations, or a private DeepSeek API balance. Each is a separate opt-in. The widget marks these readings as unverified, not live. Recording can retain the amounts after a snapshot expires.
