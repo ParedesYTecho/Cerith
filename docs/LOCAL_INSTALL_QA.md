@@ -32,10 +32,42 @@ $again   = & $tool -Action Restore -Id $id -Saved $retired.Saved
 
 The root is `artifacts/cerith-local-<id>`. `Active` is the proposed executable path in `current/`, not evidence of launch. A displaced copy becomes `saved-<Saved>/`. Restore consumes its selected slot and returns a fresh ID for any copy it displaced. Retire only saves the active folder: no files, data or settings are deleted. Do not mix other files into these slots.
 
+## Check prerequisites before first launch
+
+On the **test account**, use a native x64 PowerShell shell. The commands below check the standard .NET host and the matching App Runtime framework registered for that account. They do not start Cerith, install a runtime, query other users or change Windows. Run them in Windows PowerShell if the Appx command is unavailable in your shell.
+
+```powershell
+if (-not [Environment]::Is64BitProcess -or $env:PROCESSOR_ARCHITECTURE -ne 'AMD64') {
+    throw 'Use an x64 PowerShell shell on the test PC.'
+}
+$hostExe = Join-Path ([Environment]::GetFolderPath('ProgramFiles')) 'dotnet/dotnet.exe'
+$net = 'Not detected at the standard x64 path'
+if ($env:DOTNET_ROOT_X64 -or $env:DOTNET_ROOT) {
+    $net = 'Unverified: a runtime location override is set'
+} elseif (Test-Path -LiteralPath $hostExe -PathType Leaf) {
+    $versions = @(& $hostExe --list-runtimes | ForEach-Object {
+        if ($_ -cmatch '^Microsoft\.NETCore\.App (10\.0\.\d+) ') { $Matches[1] }
+    })
+    if ($LASTEXITCODE -ne 0) { $net = 'Runtime query failed' }
+    elseif ($versions.Count) { $net = $versions -join ', ' }
+}
+$framework = try {
+    $versions = @(Get-AppxPackage -Name Microsoft.WindowsAppRuntime.2.7 -PackageTypeFilter Framework -ErrorAction Stop |
+        Where-Object { $_.IsFramework -and $_.Architecture -eq 'X64' } |
+        Select-Object -ExpandProperty Version)
+    if ($versions.Count) { $versions -join ', ' } else { 'Not registered for this account' }
+} catch { 'Package query unavailable' }
+[pscustomobject]@{ DotNet10X64 = $net; AppRuntime27X64 = $framework }
+```
+
+Detection is not a startup test. A nonstandard runtime location or an unavailable query does not prove a prerequisite is missing. The Appx result describes this account's registration, not other accounts or provisioned packages. Compare against [the candidate prerequisites](../README.md#run-the-local-build), including the x64 Visual C++ redistributable, which this snippet does not test. PresentMon is optional and its service is not packaged.
+
+On an authorized disposable Windows VM, use a standard account with no Cerith data or real provider sign-ins for the first-run gate. Without an isolated profile, leave this gate open. Compare a snapshot without prerequisites with one already provisioned with the required versions. Record the missing-runtime error or prompt; do not install anything as part of the check. With prerequisites present, start only the checked candidate. Verify the widget opens, sources and startup begin off, and enabling one source works without enabling others. Then close both processes before switching binaries. A copied portable slot, a clean first launch and the distribution installer remain separate gates.
+
 ## Recovery boundaries
 
 The marker lock serializes cooperating switches, not Cerith itself or another writer changing directories during a check. A local receipt detects accidental changes, not malicious edits to both files and receipt. Work only in a trusted, private tree.
 
 Each rename stays under the same root. The pair of renames is **not** a crash-atomic transaction. If activation fails, the tool attempts to restore the displaced copy. After interruption or failed recovery, leave the pair stopped. If `current/` is absent, identify an intact `saved-<id>/` against the known good package inventory and use `Restore` with that ID. Do not guess by date, promote an `incoming-*` folder, or overwrite an unrecognized tree. If uncertain, preserve the tree and start a fresh rehearsal under a new ID.
 
-Restoring binaries cannot undo a schema migration. Verify compatibility or recover the pre-upgrade data backup before downgrading. [M12](ROADMAP.md) and the [release checklist](../PUBLIC_READINESS_CHECKLIST.md) still require a clean standard-user Windows VM, present and absent runtimes, first-run controls, real launch, upgrade and power-loss recovery, data retention and removal choices, provenance and signing.
+Restoring binaries cannot undo a schema migration. On the disposable profile, back up the database and any WAL sidecars with both Cerith processes stopped before the first upgrade launch. If the earlier candidate cannot read the upgraded schema, do not launch it against the migrated database. Preserve the upgraded copy and verify the pre-upgrade backup before restoring that data on the disposable profile. [M12](ROADMAP.md) and the [release checklist](../PUBLIC_READINESS_CHECKLIST.md) still require real launch and power-loss recovery, data retention and removal choices, provenance and signing.
