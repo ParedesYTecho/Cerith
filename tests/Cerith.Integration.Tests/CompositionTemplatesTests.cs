@@ -40,6 +40,30 @@ public sealed class CompositionTemplatesTests
     }
 
     [TestMethod]
+    public void FramePacingPairsRateWithTheLongestIntervalInCompactWithoutReplacingAiOrEnablingGaming()
+    {
+        var saved = MetricComposition.Default;
+        var original = saved.Rows.ToArray();
+        var draft = original.ToList();
+        var templates = new CompositionTemplates(draft);
+        Assert.AreEqual(0, templates.PreviewGaming(CompositionTemplates.FramePacing, 1));
+
+        var parsed = MetricComposition.Parse(Encoding.UTF8.GetBytes(new MetricComposition(draft).Serialize()));
+        var game = WidgetWorkspaceProjection.Create(parsed, WidgetWorkspace.Game);
+        CollectionAssert.AreEqual(new[] { "game.fps.display.interval", "game.frametime.display.interval.max" },
+            game.Compact.Select(row => row.Id).ToArray());
+        CollectionAssert.AreEqual(new[] { "game.frametime.display.interval", "game.fps.display.p01" },
+            game.Details.Skip(2).Select(row => row.Id).ToArray());
+        // Different precision could make a 6.24 ms peak appear lower than a 6.23 ms mean.
+        Assert.AreEqual(game.Details[2].Format, game.Compact[1].Format);
+        CollectionAssert.AreEqual(AiRows(original), AiRows(parsed.Rows));
+        var enabled = new HashSet<string> { "codex" };
+        Assert.AreEqual(WorkspaceViewState.ChooseSources, game.State(SourcePolicyState.Valid, enabled, true));
+        Assert.AreEqual(1, templates.Restore());
+        CollectionAssert.AreEqual(original, draft.ToArray());
+    }
+
+    [TestMethod]
     public async Task EditedTrialReloadsWithSharedMetricOrderAndDoesNotMutateTheTemplate()
     {
         var fixture = Directory.CreateTempSubdirectory("CerithLayout-");
@@ -157,6 +181,8 @@ public sealed class CompositionTemplatesTests
         Assert.AreEqual(0, templates.PreviewGaming(CompositionTemplates.Gaming, 12));
         Assert.AreEqual(16, rows.Count);
         var trial = rows.ToArray();
+        Assert.IsNull(templates.PreviewGaming(CompositionTemplates.FramePacing, 0));
+        CollectionAssert.AreEqual(trial, rows.ToArray());
         Assert.IsNull(templates.PreviewGaming(CompositionTemplates.DefaultGaming, 0));
         CollectionAssert.AreEqual(trial, rows.ToArray());
         Assert.AreEqual(12, templates.Restore());

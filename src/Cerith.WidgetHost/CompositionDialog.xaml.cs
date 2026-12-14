@@ -72,6 +72,10 @@ public sealed partial class CompositionDialog : ContentDialog
     private void OnGamingLayout(object sender, RoutedEventArgs args) =>
         PreviewLayout(CompositionTemplates.Gaming, "Display intervals and FPS P1 (10 s). Requires Gaming and PresentMon.");
 
+    private void OnFramePacingLayout(object sender, RoutedEventArgs args) =>
+        PreviewLayout(CompositionTemplates.FramePacing,
+            "Compact shows FPS and the longest display interval (1 s). Expand for the mean and FPS P1 (10 s). Requires Gaming and PresentMon.");
+
     private void OnDefaultLayout(object sender, RoutedEventArgs args) =>
         PreviewLayout(CompositionTemplates.DefaultGaming, "Cerith's starting rows for Gaming.");
 
