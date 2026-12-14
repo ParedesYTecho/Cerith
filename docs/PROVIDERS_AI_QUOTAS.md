@@ -427,6 +427,13 @@ Included, add-on and bonus balances remain separate. Missing source pools remain
 
 The accepted provider makes bounded read-only requests to the fixed Command Code API using the existing environment-key or official local auth-file owner. It does not write credentials or claim automatic renewal.
 
+After each existing five-second local credential check, the provider requests
+publication for widgets that subscribed after a poll. This reuses the original
+observation time and checks expiry again, without polling the API or rechecking
+the organization remotely. The [5-hour and weekly caps](https://commandcode.ai/docs/resources/usage-limits)
+pace included credits, not extra pay-as-you-go credit. Reset metrics use only
+reported timestamps; the local check does not advance either window.
+
 | MetricId | Kind / unit / semantic type | Exact source meaning |
 | --- | --- | --- |
 | `ai.commandcode.quota.5h.used_percent` | double / % / quota_used | `windowLimits.fiveHour.used / cap × 100`. |
