@@ -3,6 +3,7 @@ using System;
 using System.Globalization;
 using System.IO;
 using System.Linq;
+using System.Net.Http;
 using System.Text;
 using System.Threading;
 using System.Threading.Tasks;
@@ -11,6 +12,7 @@ using Cerith.TelemetryService;
 using Cerith.TelemetryService.Providers.AI.ArkAgentPlan;
 using Cerith.TelemetryService.Providers.AI.GitHubCopilot;
 using Cerith.TelemetryService.Providers.AI.Kiro;
+using Cerith.TelemetryService.Providers.AI.MistralBilling;
 using Cerith.WidgetHost;
 using Microsoft.VisualStudio.TestTools.UnitTesting;
 
@@ -60,6 +62,7 @@ public sealed class MetricCompositionTests
                 "github-copilot" => ["ai.github_copilot.quota.account.reset_at", "ai.github_copilot.quota.chat.reset_at",
                     "ai.github_copilot.quota.completions.reset_at", "ai.github_copilot.quota.premium_interactions.reset_at"],
                 "kiro" => ["ai.kiro.credits.included.reset"],
+                "mistral-billing" => ["ai.mistral.billing.api.reset", "ai.mistral.billing.vibe.reset"],
                 "opencode-go" => ["ai.opencode-go.quota.rolling.reset", "ai.opencode-go.quota.weekly.reset",
                     "ai.opencode-go.quota.monthly.reset"],
                 "zcode" => ["ai.zcode.coding_plan.five_hour.reset_at", "ai.zcode.coding_plan.weekly.reset_at",
@@ -100,6 +103,8 @@ public sealed class MetricCompositionTests
         using var cursor = new CursorQuotaProvider(registry, bus);
         using var copilot = new CopilotQuotaProvider(registry, bus);
         using var kiro = new KiroQuotaProvider(registry, bus);
+        using var mistral = new MistralBillingProvider(registry, bus, () => throw new AssertFailedException(),
+            new NoBillingNetwork(), TimeProvider.System);
         using var go = new OpenCodeGoQuotaProvider(registry, bus);
         using var zcode = new ZCodeQuotaProvider(registry, bus);
         foreach (var descriptor in StatusLineRelay.Claude.Descriptors.Concat(StatusLineRelay.Antigravity.Descriptors))
@@ -130,7 +135,7 @@ public sealed class MetricCompositionTests
                 CollectionAssert.AreEqual(waiting.Append(i).ToArray(), page.VisibleRows(index => index == i).ToArray());
             }
         }
-        Assert.AreEqual(29, checkedResets);
+        Assert.AreEqual(31, checkedResets);
     }
 
     [TestMethod]
@@ -585,5 +590,11 @@ public sealed class MetricCompositionTests
         byte[] prefix = Encoding.UTF8.GetBytes("{\"version\":1,\"rows\":[{\"kind\":\"Text\",\"id\":\"");
         byte[] suffix = Encoding.UTF8.GetBytes("\",\"format\":\"0\"}]}");
         Assert.ThrowsExactly<InvalidDataException>(() => MetricComposition.Parse([.. prefix, 0xff, .. suffix]));
+    }
+
+    private sealed class NoBillingNetwork : HttpMessageHandler
+    {
+        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
+            => throw new AssertFailedException("The descriptor inventory must not make requests.");
     }
 }

@@ -15,6 +15,7 @@ using Cerith.TelemetryService.Providers.AI.ArkAgentPlan;
 using Cerith.TelemetryService.Providers.AI.CommandCode;
 using Cerith.TelemetryService.Providers.AI.GitHubCopilot;
 using Cerith.TelemetryService.Providers.AI.Kiro;
+using Cerith.TelemetryService.Providers.AI.MistralBilling;
 using Cerith.TelemetryService.Providers.AI.OpenCode;
 
 namespace Cerith.TelemetryService;
@@ -164,6 +165,11 @@ internal static class Program
             {
                 var qoderCnQuotaProvider = new QoderCnQuotaProvider(registry, bus);
                 await qoderCnQuotaProvider.RunAsync(stop.Token).ConfigureAwait(false);
+            },
+            ["mistral-billing"] = async () =>
+            {
+                using var mistralBilling = new MistralBillingProvider(registry, bus);
+                await mistralBilling.RunAsync(stop.Token).ConfigureAwait(false);
             },
             ["opencode-activity"] = async () =>
             {

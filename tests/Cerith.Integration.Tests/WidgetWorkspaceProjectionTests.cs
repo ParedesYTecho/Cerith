@@ -118,10 +118,10 @@ public sealed class WidgetWorkspaceProjectionTests
     public void OnlyTheConfirmedAiWorkspaceOffersExistingQuotaPagesWithoutRequiringMatchingLayoutRows()
     {
         var enabled = Grants("codex", "hardware", "history", "claude-desktop", "opencode-activity",
-            "antigravity-callback", "deepseek-balance-import", "antigravity");
+            "antigravity-callback", "deepseek-balance-import", "antigravity", "mistral-billing");
         Assert.IsTrue(QuotaPreset.Added(enabled, enabled).IsEmpty, "A no-change save is not an inspection.");
         var available = WidgetWorkspaceProjection.QuotaPages(WidgetWorkspace.Ai, SourcePolicyState.Valid, enabled, true);
-        CollectionAssert.AreEqual(new[] { "antigravity-callback", "claude-desktop", "codex" },
+        CollectionAssert.AreEqual(new[] { "antigravity-callback", "claude-desktop", "codex", "mistral-billing" },
             available.Select(p => p.Grant).ToArray());
         Assert.IsTrue(WidgetWorkspaceProjection.QuotaPages(WidgetWorkspace.Game, SourcePolicyState.Valid, enabled, true).IsEmpty);
         Assert.IsTrue(WidgetWorkspaceProjection.QuotaPages(WidgetWorkspace.Ai, SourcePolicyState.Invalid, enabled, true).IsEmpty);
@@ -139,7 +139,7 @@ public sealed class WidgetWorkspaceProjectionTests
         CollectionAssert.AreEquivalent(new[]
         {
             "codex", "cursor", "ark-coding-plan", "ark-agent-plan", "zcode", "github-copilot",
-            "opencode-go", "kiro", "command-code", "qoder-cn", "claude-desktop", "opencode-activity",
+            "opencode-go", "kiro", "command-code", "qoder-cn", "mistral-billing", "claude-desktop", "opencode-activity",
             "claude-callback", "antigravity-callback", "antigravity-cli", "claude-statusline",
             "muse-import", "kimi-snapshot", "antigravity-statusline", "claude-usage-report", "deepseek-balance-import"
         }, owned[WidgetWorkspace.Ai].ToArray());
