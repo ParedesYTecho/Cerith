@@ -26,10 +26,11 @@ It is not offered as a new choice or silently converted into a callback
 or import grant. With only this retired permission and optional history,
 the draft shows zero sources and the overview invites you to choose one.
 
-Selector previews: [light, 440 × 460](assets/antigravity-guide-light-default.png)
+Earlier selector previews: [light, 440 × 460](assets/antigravity-guide-light-default.png)
 and [dark, 360 × 296](assets/antigravity-guide-dark-small.png). Scroll inside
 the list for the IDs at smaller sizes. Both are offscreen WinUI renders with
-synthetic selections, not live account evidence.
+synthetic selections, not live account evidence. The current guide puts
+`--statusline antigravity-callback` on its own line for copying.
 
 ## Passive callback boundary
 

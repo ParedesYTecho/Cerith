@@ -15,15 +15,15 @@
                            Style="{StaticResource CerithLabelTextStyle}" />
                 <StackPanel x:Name="LocalChoices" Spacing="4" />
                 <Border Height="1" Background="{ThemeResource CerithSeparatorBrush}" Margin="0,8" />
-                <TextBlock Text="Local imports" FontSize="16" FontWeight="SemiBold" TextWrapping="Wrap"
-                           Foreground="{ThemeResource CerithTextBrush}" AutomationProperties.HeadingLevel="Level2" />
-                <StackPanel x:Name="ImportChoices" Spacing="4" />
-                <Border Height="1" Background="{ThemeResource CerithSeparatorBrush}" Margin="0,8" />
-                <TextBlock Text="AI allowances" FontSize="16" FontWeight="SemiBold"
+                <TextBlock Text="AI allowances" FontSize="16" FontWeight="SemiBold" TextWrapping="Wrap"
                            Foreground="{ThemeResource CerithTextBrush}" AutomationProperties.HeadingLevel="Level2" />
                 <TextBlock Text="Each choice allows account access for that provider only. Requests may use your existing sign-in."
                            Style="{StaticResource CerithLabelTextStyle}" />
                 <StackPanel x:Name="AccountChoices" Spacing="4" />
+                <Border Height="1" Background="{ThemeResource CerithSeparatorBrush}" Margin="0,8" />
+                <TextBlock Text="Local imports (manual)" FontSize="16" FontWeight="SemiBold" TextWrapping="Wrap"
+                           Foreground="{ThemeResource CerithTextBrush}" AutomationProperties.HeadingLevel="Level2" />
+                <StackPanel x:Name="ImportChoices" Spacing="4" />
             </StackPanel>
         </ScrollViewer>
         <Border Grid.Row="1" BorderThickness="0,1,0,0" BorderBrush="{ThemeResource CerithSeparatorBrush}" Padding="0,6,0,0">
