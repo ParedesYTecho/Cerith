@@ -1,7 +1,9 @@
 using System;
 using System.Globalization;
+using System.IO;
 using System.Linq;
 using System.Text;
+using Cerith.Core;
 using Cerith.Core.History;
 using Cerith.WidgetHost;
 using Microsoft.VisualStudio.TestTools.UnitTesting;
@@ -234,6 +236,80 @@ public sealed class HistoryChartTests
         StringAssert.Contains(single, "ms");
         StringAssert.Contains(single, "1 sample");
         Assert.IsFalse(single.Contains("1 samples"));
+    }
+
+    [TestMethod]
+    public void RecordedSlowdownIdentifiesTheVisibleExtremesAndProjectsTheSameSessionToCsv()
+    {
+        var start = new DateTimeOffset(2026, 10, 25, 0, 0, 0, TimeSpan.Zero);
+        var fps = new MetricId("game.fps.display");
+        var frameTime = new MetricId("game.frametime.display");
+        var registry = new MetricRegistry();
+        Assert.IsTrue(registry.TryRegister(new(fps, "Displayed FPS", "rate", MetricValueKind.Double, unit: "FPS")));
+        Assert.IsTrue(registry.TryRegister(new(frameTime, "Displayed frame time", "duration", MetricValueKind.Double, unit: "ms")));
+        MetricSnapshot App(string name, int second) =>
+            new(HistoryStore.SessionMetric, MetricValue.From(name), start.AddSeconds(second),
+                MetricState.Fresh, MetricConfidence.Measured, "Windows");
+        MetricSnapshot Sample(MetricId id, double? value, int second) =>
+            new(id, value is double number ? MetricValue.From(number) : null, start.AddSeconds(second),
+                value is null ? MetricState.Unavailable : MetricState.Fresh,
+                value is null ? MetricConfidence.Unknown : MetricConfidence.Measured, "PresentMon");
+
+        var dir = Directory.CreateTempSubdirectory("cerith-slowdown-");
+        try
+        {
+            var path = Path.Combine(dir.FullName, "history.db");
+            using (var writer = HistoryStore.OpenWriter(path, registry))
+                writer.Append([App("game-a", 1), Sample(fps, 60, 1), Sample(frameTime, 16, 1),
+                    Sample(fps, 25, 2), Sample(frameTime, 40, 2),
+                    Sample(fps, null, 3), Sample(frameTime, null, 3),
+                    Sample(fps, 60, 4), Sample(frameTime, 16, 4),
+                    App("game-b", 5), Sample(fps, 10, 5), Sample(frameTime, 100, 5)]);
+
+            using var reader = HistoryStore.OpenReader(path);
+            var end = start.AddSeconds(6);
+            var game = reader.ReadRecentSessions(start, end, 5).Single(item => item.Label == "game-a");
+            foreach (var (id, unit, baseline, slowdown, extreme) in new[]
+            {
+                (fps, "FPS", 60, 25, "Lowest in view"),
+                (frameTime, "ms", 16, 40, "Highest in view")
+            })
+            {
+                var metric = reader.ReadCatalog(numericOnly: true).Single(item => item.MetricId == id);
+                var detail = reader.ReadSessionSeries(game, metric, start, end);
+                Assert.IsNotNull(detail);
+                Assert.AreEqual(unit, metric.Unit);
+                var chart = new HistoryChart(detail.Series);
+                StringAssert.Contains(chart.DescribePoint(1, metric.Unit, TimeZoneInfo.Utc), extreme);
+                StringAssert.Contains(chart.DescribePoint(2, metric.Unit, TimeZoneInfo.Utc), "after gap");
+                var csv = chart.ProjectChartCsv(detail.From, detail.ToExclusive);
+                Assert.AreEqual(
+                    "schema,at_utc,level,after_gap,samples,value,mean,min,max\r\n" +
+                    $"chart.v1,2026-10-25T00:00:01.000Z,raw,0,1,{baseline},,,\r\n" +
+                    $"chart.v1,2026-10-25T00:00:02.000Z,raw,0,1,{slowdown},,,\r\n" +
+                    $"chart.v1,2026-10-25T00:00:04.000Z,raw,1,1,{baseline},,,", csv);
+                Assert.AreEqual(csv, chart.PreviewCsv(detail.From, detail.ToExclusive)?.Csv);
+            }
+        }
+        finally { dir.Delete(recursive: true); }
+    }
+
+    [TestMethod]
+    public void BucketCanContainBothExtremesWhileInteriorAndFlatReadingsGetNoMarker()
+    {
+        var at = DateTimeOffset.UnixEpoch;
+        var chart = new HistoryChart(new(HistoryResolution.Minute, [
+            new(at, 10, 40, 25, 2), new(at.AddMinutes(1), 20, 25, 22.5, 2)
+        ]));
+        var first = chart.DescribePoint(0, "ms", TimeZoneInfo.Utc);
+        StringAssert.Contains(first, "minute bucket");
+        StringAssert.Contains(first, "Contains view minimum and maximum");
+        Assert.IsFalse(chart.DescribePoint(1, "ms", TimeZoneInfo.Utc).Contains("view"));
+
+        var flat = new HistoryChart(new(HistoryResolution.Raw, [
+            new(at, 10, 10, 10), new(at.AddSeconds(1), 10, 10, 10)
+        ]));
+        Assert.IsFalse(flat.DescribePoint(1, "ms", TimeZoneInfo.Utc).Contains("view"));
     }
 
     [TestMethod]
