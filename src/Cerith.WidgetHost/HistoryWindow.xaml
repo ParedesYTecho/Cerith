@@ -60,6 +60,11 @@
                 </Grid>
                 <TextBlock x:Name="Interval" Style="{StaticResource Note}" Margin="0,8,0,0"
                            TextWrapping="Wrap" AutomationProperties.LiveSetting="Polite" />
+                <StackPanel x:Name="TimeComparison" Visibility="Collapsed" Spacing="6" Margin="0,8,0,0">
+                    <Button x:Name="ClearPin" Content="Clear pin" Click="OnClearPin" />
+                    <TextBlock x:Name="PinnedReadout" TextWrapping="Wrap"
+                               AutomationProperties.LiveSetting="Polite" Style="{StaticResource Note}" />
+                </StackPanel>
                 <TextBlock x:Name="Message" Text="Reading history…" Margin="0,24,0,0"
                            Style="{StaticResource CerithLabelTextStyle}" AutomationProperties.LiveSetting="Polite" />
                 <StackPanel x:Name="ActivityRows" Spacing="14" Visibility="Collapsed" Margin="0,14,0,0" />
@@ -97,6 +102,8 @@
                             <Path x:Name="Trace" StrokeThickness="1.6" Stroke="{ThemeResource CerithAccentBrush}" StrokeLineJoin="Round" />
                             <Border x:Name="Marker" HorizontalAlignment="Left" Width="1" Background="{ThemeResource CerithTextBrush}"
                                     IsHitTestVisible="False" Visibility="Collapsed" />
+                            <Border x:Name="PinnedMarker" HorizontalAlignment="Left" Width="2" Background="{ThemeResource CerithAccentBrush}"
+                                    IsHitTestVisible="False" Visibility="Collapsed" />
                         </Grid>
                     </Grid>
                     <Grid ColumnDefinitions="*,*,*" ColumnSpacing="10" Margin="46,2,0,0">
@@ -104,15 +111,19 @@
                         <TextBlock Grid.Column="1" x:Name="MidTime" Style="{StaticResource Note}" TextAlignment="Center" />
                         <TextBlock Grid.Column="2" x:Name="EndTime" Style="{StaticResource Note}" TextAlignment="Right" />
                     </Grid>
-                    <Grid Margin="0,12,0,0" ColumnDefinitions="Auto,108,*" ColumnSpacing="12">
-                        <TextBlock Text="Point" Style="{StaticResource Note}" VerticalAlignment="Center" />
-                        <Slider Grid.Column="1" x:Name="PointIndex" Minimum="1" Maximum="1" StepFrequency="1" SnapsTo="StepValues"
-                                SmallChange="1" LargeChange="10" IsThumbToolTipEnabled="False"
-                                AutomationProperties.Name="Recorded point" AutomationProperties.HelpText="Use the arrow keys to inspect readings."
-                                ToolTipService.ToolTip="Use the arrow keys to inspect readings." />
-                        <TextBlock Grid.Column="2" x:Name="PointReadout" VerticalAlignment="Center" TextWrapping="Wrap"
+                    <StackPanel Margin="0,12,0,0" Spacing="6">
+                        <Grid ColumnDefinitions="Auto,108,Auto" ColumnSpacing="12">
+                            <TextBlock Text="Point" Style="{StaticResource Note}" VerticalAlignment="Center" />
+                            <Slider Grid.Column="1" x:Name="PointIndex" Minimum="1" Maximum="1" StepFrequency="1" SnapsTo="StepValues"
+                                    SmallChange="1" LargeChange="10" IsThumbToolTipEnabled="False"
+                                    AutomationProperties.Name="Recorded point" AutomationProperties.HelpText="Use the arrow keys to inspect readings."
+                                    ToolTipService.ToolTip="Use the arrow keys to inspect readings." />
+                            <Button Grid.Column="2" x:Name="PinTime" Content="Pin time" Click="OnPinTime"
+                                    Visibility="Collapsed" ToolTipService.ToolTip="Compare retained readings at this time across metrics in this session." />
+                        </Grid>
+                        <TextBlock x:Name="PointReadout" TextWrapping="Wrap"
                                    AutomationProperties.LiveSetting="Polite" Style="{StaticResource Note}" />
-                    </Grid>
+                    </StackPanel>
                     <Grid ColumnDefinitions="*,Auto" ColumnSpacing="10" Margin="0,8,0,0">
                         <TextBlock x:Name="Caption" TextWrapping="Wrap" VerticalAlignment="Center" Style="{StaticResource Note}" />
                         <ToggleButton x:Name="Preview" Grid.Column="1" Content="Preview CSV"

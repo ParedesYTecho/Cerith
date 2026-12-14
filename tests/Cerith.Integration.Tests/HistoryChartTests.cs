@@ -14,6 +14,70 @@ namespace Cerith.Integration.Tests;
 public sealed class HistoryChartTests
 {
     [TestMethod]
+    public void PinUsesActualRawSamplesWithReproducibleTiesAndNoExtrapolation()
+    {
+        var start = DateTimeOffset.UnixEpoch;
+        var chart = new HistoryChart(new(HistoryResolution.Raw, [
+            new(start, 15, 15, 15), new(start.AddSeconds(1), 80, 80, 80), new(start.AddSeconds(3), 20, 20, 20)
+        ]));
+        Assert.AreEqual(0, chart.MatchPinnedTime(start.AddMilliseconds(500)));
+        Assert.AreEqual(1, chart.MatchPinnedTime(start.AddMilliseconds(950)));
+        Assert.AreEqual(1, chart.MatchPinnedTime(start.AddSeconds(2)));
+        Assert.AreEqual(2, chart.MatchPinnedTime(start.AddMilliseconds(2100)));
+        Assert.AreEqual(2, chart.MatchPinnedTime(start.AddSeconds(3)));
+        Assert.IsNull(chart.MatchPinnedTime(start.AddMilliseconds(-1)));
+        Assert.IsNull(chart.MatchPinnedTime(start.AddMilliseconds(3001)));
+        StringAssert.Contains(chart.DescribePinnedTime(start.AddMilliseconds(950), "ms"), "+50 ms");
+        StringAssert.Contains(chart.DescribePinnedTime(start.AddMilliseconds(1050), "ms"), "-50 ms");
+        StringAssert.Contains(chart.DescribePinnedTime(start.AddSeconds(3), "ms"), "Same stored timestamp");
+    }
+
+    [TestMethod]
+    public void ExplicitAndInferredGapsRejectNearbySamplesButNotAnExactObservation()
+    {
+        var start = DateTimeOffset.UnixEpoch;
+        var chart = new HistoryChart(new(HistoryResolution.Raw, [
+            new(start, 15, 15, 15), new(start.AddSeconds(1), 23, 23, 23, BreakBefore: true),
+            new(start.AddMilliseconds(3001), 80, 80, 80)
+        ]));
+        Assert.IsNull(chart.MatchPinnedTime(start.AddMilliseconds(950)));
+        Assert.IsNull(chart.MatchPinnedTime(start.AddMilliseconds(1050)));
+        Assert.IsNull(chart.MatchPinnedTime(start.AddSeconds(3)));
+        Assert.AreEqual(1, chart.MatchPinnedTime(start.AddSeconds(1)));
+        Assert.AreEqual(2, chart.MatchPinnedTime(start.AddMilliseconds(3001)));
+    }
+
+    [TestMethod]
+    [DataRow(HistoryResolution.Minute)]
+    [DataRow(HistoryResolution.Hour)]
+    public void PinDoesNotConfuseAClippedBucketStartWithASample(HistoryResolution resolution)
+    {
+        var at = DateTimeOffset.UnixEpoch.AddMilliseconds(1111);
+        var chart = new HistoryChart(new(resolution, [new(at, 10, 40, 25, 2)]));
+        Assert.IsNull(chart.MatchPinnedTime(at));
+        StringAssert.Contains(chart.DescribePinnedTime(at, "ms"), "Only bucket summaries");
+    }
+
+    [TestMethod]
+    public void PinKeepsOriginalUtcInstantAndDoesNotApplyToANewSessionWithSameName()
+    {
+        var time = new DateTimeOffset(2026, 10, 25, 2, 30, 0, TimeSpan.FromHours(2));
+        var secondOccurrence = new DateTimeOffset(2026, 10, 25, 2, 30, 0, TimeSpan.FromHours(1));
+        var game = new HistorySessionHeader(1, "Game", time.AddMinutes(-3), time.AddMinutes(2), IsOpen: true);
+        var pin = new HistoryTimePin(game, time);
+        Assert.IsTrue(pin.IsFor(game with { Boundary = game.Boundary.AddMinutes(1), IsOpen = false }));
+        Assert.IsFalse(pin.IsFor(game with { Id = 2 }));
+        Assert.IsFalse(pin.IsFor(game with { Start = secondOccurrence }));
+        var chart = new HistoryChart(new(HistoryResolution.Raw, [
+            new(time.AddMilliseconds(-250), 10, 10, 10), new(time.AddMilliseconds(100), 12, 12, 12),
+            new(secondOccurrence, 99, 99, 99)
+        ]));
+        Assert.AreEqual(1, chart.MatchPinnedTime(pin.At));
+        Assert.AreEqual(0, chart.MatchPinnedTime(pin.At.AddMilliseconds(-100)));
+        Assert.AreEqual(time.UtcDateTime, pin.At.UtcDateTime);
+    }
+
+    [TestMethod]
     public void PreviewRejectsBadPointsBeyondTheVisibleEight()
     {
         var start = DateTimeOffset.UnixEpoch;
@@ -290,6 +354,51 @@ public sealed class HistoryChartTests
                     $"chart.v1,2026-10-25T00:00:04.000Z,raw,1,1,{baseline},,,", csv);
                 Assert.AreEqual(csv, chart.PreviewCsv(detail.From, detail.ToExclusive)?.Csv);
             }
+        }
+        finally { dir.Delete(recursive: true); }
+    }
+
+    [TestMethod]
+    public void PinComparesRecentRecordedSeriesButNotAcrossAGapOrSessionHandoff()
+    {
+        var start = DateTimeOffset.UnixEpoch.AddDays(1);
+        var frame = new MetricId("game.frametime.display.interval");
+        var gpu = new MetricId("gpu.0.usage");
+        var registry = new MetricRegistry();
+        Assert.IsTrue(registry.TryRegister(new(frame, "Display interval mean", "duration", MetricValueKind.Double, unit: "ms")));
+        Assert.IsTrue(registry.TryRegister(new(gpu, "GPU use", "percentage", MetricValueKind.Double, unit: "%")));
+        MetricSnapshot App(int ms, string name) =>
+            new(HistoryStore.SessionMetric, MetricValue.From(name), start.AddMilliseconds(ms),
+                MetricState.Fresh, MetricConfidence.Measured, "Windows");
+        MetricSnapshot Sample(MetricId id, double? value, int ms, string source) =>
+            new(id, value is double number ? MetricValue.From(number) : null, start.AddMilliseconds(ms),
+                value is null ? MetricState.Unavailable : MetricState.Fresh,
+                value is null ? MetricConfidence.Unknown : MetricConfidence.Measured, source);
+        var dir = Directory.CreateTempSubdirectory("cerith-history-pinned-");
+        try
+        {
+            var path = Path.Combine(dir.FullName, "history.db");
+            using (var writer = HistoryStore.OpenWriter(path, registry))
+                writer.Append([App(0, "ExampleGame"),
+                    Sample(frame, 80, 950, "PresentMon"), Sample(gpu, 25, 1000, "LibreHardwareMonitor"),
+                    Sample(frame, 40, 1750, "PresentMon"), Sample(gpu, 90, 1800, "LibreHardwareMonitor"),
+                    Sample(gpu, null, 2200, "LibreHardwareMonitor"), Sample(frame, 50, 2250, "PresentMon"),
+                    Sample(gpu, 15, 2400, "LibreHardwareMonitor"), Sample(frame, 16, 2800, "PresentMon"),
+                    App(3000, "OtherGame"), Sample(gpu, 100, 3000, "LibreHardwareMonitor")]);
+            using var reader = HistoryStore.OpenReader(path);
+            var end = start.AddSeconds(5);
+            var game = reader.ReadRecentSessions(start, end, 5).Single(item => item.Label == "ExampleGame");
+            var catalog = reader.ReadCatalog(numericOnly: true);
+            var frames = reader.ReadSessionSeries(game, catalog.Single(item => item.MetricId == frame), start, end)!;
+            var pin = new HistoryTimePin(game, frames.Series.Points[1].At);
+            var other = reader.ReadSessionSeries(game, catalog.Single(item => item.MetricId == gpu), start, end)!;
+            var chart = new HistoryChart(other.Series);
+            Assert.AreEqual(start.AddMilliseconds(1750), pin.At);
+            StringAssert.Contains(chart.DescribePinnedTime(pin.At, "%"), "90");
+            StringAssert.Contains(chart.DescribePinnedTime(pin.At, "%"), "+50 ms");
+            Assert.IsNull(chart.MatchPinnedTime(frames.Series.Points[2].At));
+            Assert.IsNull(chart.MatchPinnedTime(frames.Series.Points[3].At));
+            Assert.IsFalse(other.Series.Points.Any(point => point.Average == 100));
         }
         finally { dir.Delete(recursive: true); }
     }
