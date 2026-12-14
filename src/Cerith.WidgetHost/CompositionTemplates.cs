@@ -8,13 +8,13 @@ namespace Cerith.WidgetHost;
 // Operate only on the editor's private list. A trial never edits the live layout or source grants.
 internal sealed class CompositionTemplates(List<CompositionRow> rows)
 {
-    internal static MetricComposition Pc { get; } = new([
+    internal static MetricComposition Pc { get; } = new((CompositionRow[])[
         new(CompositionKind.Text, "cpu.total.usage", "0.0"),
         new(CompositionKind.Text, "ram.usage", "0.0"),
         MetricComposition.UptimeExample
     ]);
 
-    internal static MetricComposition Gaming { get; } = new([
+    internal static MetricComposition Gaming { get; } = new((CompositionRow[])[
         new(CompositionKind.Text, "game.fps.display.interval", "0.0"),
         new(CompositionKind.Text, "game.frametime.display.interval", "0.00"),
         new(CompositionKind.Text, "game.fps.display.p01", "0.0")
