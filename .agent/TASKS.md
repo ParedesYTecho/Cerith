@@ -13,9 +13,8 @@ Pick one independently verifiable outcome. [Roadmap](../docs/ROADMAP.md) defines
 
 ## CER14 candidate journeys
 
-- Complete the exact #157 OpenCode history change, including the contrast and scroll fix. Preserve a clear distinction between observed activity and subscription quota. Verify alternate themes and window sizes on the reviewed commit.
-- Verify recent FPS and frame-time readings expire rather than freeze, without disconnecting the widget. Confirm session attribution through focus changes and match one reproducible slowdown with its time range and history preview.
-- Exercise every viable automatic quota route through Cerith with explicit source opt-in and no prompts, spend or import step. Record reset-window and freshness semantics; distinguish real readings, fixtures and missing-client guidance.
+- Use #158 to confirm physical game session attribution through focus changes and verify that a slowdown, its data gaps and the history preview agree. Validate the accessible history interaction on the candidate.
+- Exercise every viable automatic quota route through Cerith with explicit source opt-in and no prompts, spend or import step. Validate the account reset separately from category clocks and never treat local activity as remaining quota. Record reset-window and freshness semantics; distinguish real readings, fixtures and missing-client guidance.
 - Validate a compact mode, an opt-in external overlay, a responsive second-screen panel and editable presets on the shared metrics contract. Check focus, click-through, mixed DPI and display unplug/replug; record measured cost and unsupported paths.
 - Compare visible and hidden pair measurements from the same verified candidate. Preserve the 24-hour use test and standard-account clean installation as separate gates; a portable fixture is not either one.
 

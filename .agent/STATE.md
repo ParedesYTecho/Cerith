@@ -15,7 +15,7 @@ Updated 2026-12-14. Direction and release gates are in [ROADMAP](../docs/ROADMAP
 
 - #108 through #112 integrated sample freshness, catalog v5, sanitized diagnostics, per-source opt-in and SQLite failure handling. #154 preserves observed history gaps; #155 saves threshold preview preferences without alerting; #156 adds Windows uptime using the existing history source identity so rollback remains readable.
 - The local #156 x64 ZIP was verified against its 66-file manifest. A separate disposable Core-only fixture using the pinned #156 Core proved v4/WAL migration, restore and refusal of a newer schema. This is not a clean-account install, signed release or real-day test.
-- CER14 targets three Windows journeys: play with reliable frames, open a provider's automatic quota, and investigate a slowdown in history. Active local work on the OpenCode history PR, overlay, second-screen UI, presets and installer is not part of main until verified and merged.
+- CER14 targets three Windows journeys: play with reliable frames, open a provider's automatic quota, and investigate a slowdown in history. #157 makes observed OpenCode activity independently browsable with bounded reads, redacted labels and a corrected view switch. #158 expires silent frame readings without reconnecting and checks foreground identity before confirming a session. The overlay, second-screen UI, editable presets and installer are not part of main until verified and merged.
 
 ## Verification limits
 
