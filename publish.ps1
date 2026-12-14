@@ -26,14 +26,15 @@ foreach ($file in 'LICENSE', 'LICENSE-EXCEPTION.md', 'THIRD-PARTY-NOTICES.md') {
 # Never package untracked sidecars. Re-pin the manifest only after reviewing the upstream texts.
 $notices = Join-Path $stage 'notices'
 $null = New-Item -ItemType Directory -Path $notices
-foreach ($file in 'SHA256SUMS', 'HidSharp-2.6.4.txt', 'MPL-2.0.txt', 'PawnIO.Modules-0.2.2.txt') {
+foreach ($file in 'SHA256SUMS', 'HidSharp-2.6.4.txt', 'MPL-2.0.txt', 'PawnIO.Modules-0.2.2.txt',
+    'WebView2-1.0.3719.77-LICENSE.txt', 'WebView2-1.0.3719.77-NOTICE.txt') {
     $source = Join-Path $PSScriptRoot "notices/$file"
     if (-not [IO.File]::Exists($source)) { throw "Missing notice: $file" }
     $target = Join-Path $notices $file
     [IO.File]::Copy($source, $target)
     $hash = (Get-FileHash -LiteralPath $target -Algorithm SHA256).Hash
     if ($file -eq 'SHA256SUMS') {
-        if ($hash -ne '35CA35789FFBD985610F41CB387BBF51C08A1C9B5D69685F1ECC2456AF06F70B') {
+        if ($hash -ne 'CA94C303BB7168E5F9DB6563B911E57333668D356439D50768F213B6B7C68637') {
             throw 'Unexpected notice manifest.'
         }
         $checksums = [IO.File]::ReadAllLines($target)
