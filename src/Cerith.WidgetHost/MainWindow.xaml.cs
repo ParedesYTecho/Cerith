@@ -79,7 +79,8 @@ public sealed partial class MainWindow : Window
         Install(Prepare(_active));
         Root.Loaded += OnLoaded;
         AppWindow.Closing += OnClosing;
-        _tray = new TrayIcon(this, () => _compact, ToggleCompact, ShowHistory);
+        _tray = new TrayIcon(this, () => _compact, ToggleCompact, ShowHistory,
+            () => (CanSetScreen, OnScreen), TrySetScreen);
     }
 
     internal static void ApplyCaptionTheme(Window window)
@@ -333,11 +334,18 @@ public sealed partial class MainWindow : Window
         if (OnScreen) Screen.SetListening(ScreenVisible);
     }
 
-    private void OnToggleScreen(object sender, RoutedEventArgs args)
+    private bool CanSetScreen => !_closing && !_busy && !_compact && ScreenButton.IsEnabled
+        && NormalShell.Visibility == Visibility.Visible && Selector.Visibility != Visibility.Visible;
+
+    private void OnToggleScreen(object sender, RoutedEventArgs args) => TrySetScreen(!OnScreen);
+
+    private bool TrySetScreen(bool show)
     {
-        if (_closing || _busy || _compact || !ScreenButton.IsEnabled) return;
-        SetScreen(!OnScreen);
-        if (OnScreen) Screen.FocusReadings();
+        if (!CanSetScreen) return false;
+        if (show == OnScreen) return true;
+        SetScreen(show);
+        if (show && ScreenVisible) Screen.FocusReadings();
+        return true;
     }
 
     private void OnWindowKeyDown(object sender, KeyRoutedEventArgs args)

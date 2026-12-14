@@ -11,6 +11,16 @@ namespace Cerith.Integration.Tests;
 public sealed class WindowsIntegrationTests
 {
     [TestMethod]
+    [DataRow(true, true, "Restore")]
+    [DataRow(false, true, "Restore")]
+    [DataRow(false, false, "Show")]
+    [DataRow(true, false, "Hide")]
+    public void TrayPrimaryCommandDistinguishesMinimizedAndHiddenWindows(bool visible, bool minimized, string command)
+    {
+        Assert.AreEqual(command, TrayWindowVisibility.Next(visible, minimized).ToString());
+    }
+
+    [TestMethod]
     public void StartWithWindowsWritesTheQuotedPathAndRemovesItAgain()
     {
         // A throwaway key: the real Run key is never touched by tests.
