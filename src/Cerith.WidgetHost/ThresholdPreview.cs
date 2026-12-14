@@ -5,7 +5,7 @@ using Cerith.Core;
 
 namespace Cerith.WidgetHost;
 
-// Session-only evaluation of one live percentage. No persisted rule or alert.
+// Session-only evaluation of one live percentage. No I/O or notifications.
 internal sealed class ThresholdPreview
 {
     internal const int HoldSeconds = 5, CooldownSeconds = 30, ClearPoints = 5;
@@ -52,8 +52,13 @@ internal sealed class ThresholdPreview
         return true;
     }
 
-    internal string Observe(MetricDescriptor? descriptor, MetricSnapshot? sample, DateTimeOffset now, TimeSpan elapsed)
+    internal string Observe(MetricDescriptor? descriptor, MetricSnapshot? sample, DateTimeOffset now, TimeSpan elapsed) =>
+        Observe(descriptor, sample, now, elapsed, out _);
+
+    internal string Observe(MetricDescriptor? descriptor, MetricSnapshot? sample, DateTimeOffset now, TimeSpan elapsed,
+        out bool matchedNow)
     {
+        matchedNow = false;
         if (sample is null) return ResetEvidence("Waiting for a reading.");
         if (descriptor?.Id != _id || !Supports(descriptor) || sample.MetricId != _id)
             return ResetEvidence("Incompatible metric.");
@@ -99,6 +104,7 @@ internal sealed class ThresholdPreview
         _active = true;
         _matched = elapsed;
         _start = null;
+        matchedNow = true;
         return "Matched. Hold completed.";
     }
 
@@ -110,5 +116,28 @@ internal sealed class ThresholdPreview
         _window = null;
         _active = false;
         return reason;
+    }
+}
+
+internal sealed class ThresholdAlert(MetricId id)
+{
+    private ThresholdPreview? _rule;
+    private DateTimeOffset _armedAfter;
+    internal ThresholdPreset? Armed { get; private set; }
+
+    internal void Configure(ThresholdPreset? preset, DateTimeOffset now)
+    {
+        _rule = preset?.Start(id);
+        Armed = preset;
+        _armedAfter = now;
+    }
+
+    internal DateTimeOffset? Observe(MetricDescriptor? descriptor, MetricSnapshot? sample, DateTimeOffset now,
+        TimeSpan elapsed)
+    {
+        if (_rule is not { } rule) return null;
+        if (sample is not null && sample.ObservedAt <= _armedAfter) sample = null;
+        rule.Observe(descriptor, sample, now, elapsed, out bool matched);
+        return matched ? sample?.ObservedAt : null;
     }
 }

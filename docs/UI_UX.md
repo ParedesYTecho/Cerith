@@ -407,10 +407,14 @@ only new updates from that row's existing subscription. It never sends an alert 
 
 **Save preset** remembers just the threshold and optional quiet hours for this
 exact metric, including other Text rows with the same ID. Reopen the preview to
-use them. Closing discards unsaved edits and all evaluation state. **Forget**
+use them. Closing discards unsaved preview edits and preview state. **Forget**
 removes that metric's preset and resets the open preview to 80% with quiet hours
-off. Neither action enables collection or runs a rule in the background. If a
+off. Neither action enables collection or turns on an alert. If a
 preset cannot be read, the live preview still works without saving.
+
+For an explicitly enabled row status that outlives the preview, see
+[in-app threshold alerts](THRESHOLD_ALERTS.md). Alerts are off by default and last
+only for the current widget layout and session.
 
 **Quiet hours** are off by default. Choose two different local times in half-hour
 steps (initially 22:00 to 07:00). The start is included and the end excluded;

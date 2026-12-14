@@ -1,9 +1,11 @@
 #nullable enable
 
 using System;
+using System.Diagnostics;
 using Cerith.Core;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Automation;
+using Microsoft.UI.Xaml.Automation.Peers;
 using Microsoft.UI.Xaml.Controls;
 
 namespace Cerith.WidgetHost;
@@ -16,6 +18,9 @@ public sealed partial class MetricReadout : UserControl
     private readonly bool _offerPreview;
     private Button? _previewButton;
     private ThresholdPreviewPane? _preview;
+    private ThresholdAlert? _alert;
+    private Stopwatch? _alertClock;
+    private TextBlock? _alertNotice;
     internal event Action? PresentationChanged;
 
     internal MetricReadout(MetricPresentationSpec spec, bool separator = true, bool overview = false, bool offerPreview = false)
@@ -47,7 +52,9 @@ public sealed partial class MetricReadout : UserControl
         {
             var supported = subscription.Descriptor?.Id == _spec.MetricId && ThresholdPreview.Supports(subscription.Descriptor);
             if (supported) _previewButton ??= AddPreviewButton();
-            if (_previewButton is { } button && button.IsEnabled != supported) button.IsEnabled = supported;
+            bool canOpen = supported || _alert?.Armed is not null;
+            if (_previewButton is { } button && button.IsEnabled != canOpen) button.IsEnabled = canOpen;
+            ApplyAlert(subscription);
         }
         var presentation = MetricPresentation.Create(_spec, subscription);
         var label = subscription.Descriptor?.DisplayName ?? _spec.MetricId.Value;
@@ -82,7 +89,7 @@ public sealed partial class MetricReadout : UserControl
         var flyout = new Flyout { Content = host };
         flyout.Opening += async (_, _) =>
         {
-            var pane = new ThresholdPreviewPane(_spec.MetricId, LabelText.Text);
+            var pane = new ThresholdPreviewPane(_spec.MetricId, LabelText.Text, _alert?.Armed, ConfigureAlert);
             host.Content = _preview = pane;
             await pane.LoadPresetsAsync(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData));
         };
@@ -97,11 +104,56 @@ public sealed partial class MetricReadout : UserControl
             Content = "Preview threshold", Flyout = flyout, FontSize = 12, Margin = new Thickness(0, 4, 0, 0)
         };
         AutomationProperties.SetName(button, $"Preview threshold for {_spec.MetricId.Value}");
+        AutomationProperties.SetHelpText(button, "Preview a threshold or set an alert for this session.");
         Grid.SetRow(button, ContentLayout.RowDefinitions.Count);
         Grid.SetColumnSpan(button, 2);
         ContentLayout.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
         ContentLayout.Children.Add(button);
         return button;
+    }
+
+    private void ConfigureAlert(ThresholdPreset? draft)
+    {
+        if (draft is null)
+        {
+            _alert = null;
+            _alertClock = null;
+            if (_alertNotice is { } notice)
+            {
+                notice.Visibility = Visibility.Collapsed;
+                notice.Text = "";
+            }
+            return;
+        }
+
+        var alert = new ThresholdAlert(_spec.MetricId);
+        alert.Configure(draft, DateTimeOffset.UtcNow);
+        _alertClock = Stopwatch.StartNew();
+        _alert = alert;
+        if (_alertNotice is null)
+        {
+            _alertNotice = new TextBlock
+            {
+                Style = (Style)Application.Current.Resources["CerithCaptionTextStyle"],
+                Margin = new Thickness(0, 4, 0, 0)
+            };
+            AutomationProperties.SetLiveSetting(_alertNotice, AutomationLiveSetting.Polite);
+            Grid.SetRow(_alertNotice, ContentLayout.RowDefinitions.Count);
+            Grid.SetColumnSpan(_alertNotice, 2);
+            ContentLayout.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+            ContentLayout.Children.Add(_alertNotice);
+        }
+        _alertNotice.Visibility = Visibility.Visible;
+        _alertNotice.Text = $"Session alert on: {draft.Threshold}% threshold.";
+    }
+
+    private void ApplyAlert(MetricSubscription subscription)
+    {
+        if (_alert is not { Armed: { } armed } alert || _alertClock is not { } clock ||
+            _alertNotice is not { } notice) return;
+        if (alert.Observe(subscription.Descriptor, subscription.Snapshot, DateTimeOffset.UtcNow, clock.Elapsed)
+            is DateTimeOffset matched)
+            notice.Text = $"Last session alert: {armed.Threshold}% threshold matched {matched.ToLocalTime():d MMM HH:mm:ss zzz}.";
     }
 
     private void DrawTrend()
