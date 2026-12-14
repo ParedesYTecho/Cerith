@@ -17,6 +17,7 @@ namespace Cerith.Telemetry.Tests.Providers.AI.GitHubCopilot;
 public sealed class CopilotQuotaProviderTests
 {
     private const string BillingModeId = "ai.github_copilot.billing.token_based";
+    private const string AccountResetId = "ai.github_copilot.quota.account.reset_at";
     private const string ChatPercentId = "ai.github_copilot.quota.chat.percent_remaining";
     private const string ChatResetId = "ai.github_copilot.quota.chat.reset_at";
     private const string ChatUnlimitedId = "ai.github_copilot.quota.chat.unlimited";
@@ -33,7 +34,7 @@ public sealed class CopilotQuotaProviderTests
         await provider.PollOnceAsync();
         var snapshots = await Task.WhenAll(pending);
 
-        Assert.AreEqual(13, context.Registry.Count);
+        Assert.AreEqual(14, context.Registry.Count);
         Assert.IsFalse(context.Registry.GetSnapshot().Any(item =>
             item.Id.Value.EndsWith(".entitlement", StringComparison.Ordinal) ||
             item.Id.Value.EndsWith(".credits_used", StringComparison.Ordinal) ||
@@ -54,6 +55,88 @@ public sealed class CopilotQuotaProviderTests
         Assert.IsFalse(snapshots[3].Value!.Value.AsBoolean());
         Assert.IsFalse(snapshots[4].Value!.Value.AsBoolean());
         Assert.IsTrue(snapshots.All(item => item.Confidence == MetricConfidence.Measured));
+    }
+
+    [TestMethod]
+    public async Task AccountResetExpiresOnItsOwnWithoutFillingOrInvalidatingBucketClocks()
+    {
+        const string payload = """
+            {"id":24680,"quota_reset_date_utc":"2026-10-01T00:00:10.125Z","quota_snapshots":{
+              "chat":{"unlimited":false,"percent_remaining":73},
+              "completions":{"unlimited":false,"quota_reset_at":1893456000}
+            }}
+            """;
+        const string completionsReset = "ai.github_copilot.quota.completions.reset_at";
+        using var context = new RegistryAndBus();
+        var time = new TestTimeProvider(InitialUtc);
+        var script = new Queue<ScriptedResponse>();
+        EnqueueSuccessfulRound(script, 24680, payload);
+        EnqueueSuccessfulRound(script, 24680, payload);
+        using var provider = new CopilotQuotaProvider(context.Registry, context.Bus,
+            CreateScriptedAcquirer(script, []), time);
+        var readings = new Dictionary<string, MetricSnapshot>();
+        using var tap = context.Bus.Tap(s => readings[s.MetricId.Value] = s);
+        var untilReset = TimeSpan.FromMilliseconds(10125);
+        await provider.PollOnceAsync();
+        Assert.IsTrue(readings.ContainsKey(AccountResetId));
+        Assert.AreEqual(MetricState.Fresh, readings[AccountResetId].State);
+        Assert.AreEqual(MetricConfidence.Measured, readings[AccountResetId].Confidence);
+        Assert.AreEqual(InitialUtc + untilReset, readings[AccountResetId].Value!.Value.AsDateTimeOffset());
+        Assert.AreEqual(MetricState.Unavailable, readings[ChatResetId].State);
+        Assert.IsNull(readings[ChatResetId].Value);
+
+        time.Advance(untilReset);
+        await provider.ObserveValidityOnceAsync();
+        AssertExpired();
+        readings.Clear();
+        time.Advance(CopilotQuotaProvider.PollInterval);
+        await provider.PollOnceAsync();
+        AssertExpired();
+
+        void AssertExpired()
+        {
+            Assert.AreEqual(MetricState.Unavailable, readings[AccountResetId].State);
+            Assert.IsNull(readings[AccountResetId].Value);
+            Assert.AreEqual("reset_elapsed", readings[AccountResetId].ErrorCode);
+            Assert.AreEqual(MetricState.Fresh, readings[ChatPercentId].State);
+            Assert.AreEqual(73d, readings[ChatPercentId].Value!.Value.AsDouble());
+            Assert.AreEqual(DateTimeOffset.FromUnixTimeSeconds(1893456000), readings[completionsReset].Value!.Value.AsDateTimeOffset());
+        }
+    }
+
+    [TestMethod]
+    [DataRow("null")]
+    [DataRow("1893456000")]
+    [DataRow("\"2027-01-01\"")]
+    [DataRow("\"2027-01-01T00:00:00\"")]
+    [DataRow("\"2027-01-01T00:00:00+02:00\"")]
+    [DataRow("\"2027-01-01T00:00:00.12345678Z\"")]
+    [DataRow("\"2027-01-01T00:00:00.Z\"")]
+    [DataRow("\"not-a-time\"")]
+    public async Task NoExactUtcAccountResetDropsOldTimestampWithoutDiscardingQuotas(string reset)
+    {
+        using var context = new RegistryAndBus();
+        var time = new TestTimeProvider(InitialUtc);
+        var script = new Queue<ScriptedResponse>();
+        EnqueueSuccessfulRound(script, 24680, """{"id":24680,"quota_reset_date_utc":"2027-01-01T00:00:00+00:00"}""");
+        EnqueueSuccessfulRound(script, 24680, $$$$"""
+            {"id":24680,"quota_reset_date_utc":{{{{reset}}}},"quota_reset_date":"2027-01-01",
+             "limited_user_reset_date":"2027-01-01","quota_snapshots":{"chat":{"unlimited":false,"percent_remaining":15}}}
+            """);
+        using var provider = new CopilotQuotaProvider(context.Registry, context.Bus,
+            CreateScriptedAcquirer(script, []), time);
+        var readings = new Dictionary<string, MetricSnapshot>();
+        using var tap = context.Bus.Tap(s => readings[s.MetricId.Value] = s);
+        await provider.PollOnceAsync();
+        Assert.IsTrue(readings.ContainsKey(AccountResetId));
+        Assert.AreEqual(MetricState.Fresh, readings[AccountResetId].State);
+
+        time.Advance(CopilotQuotaProvider.PollInterval);
+        readings.Clear();
+        await provider.PollOnceAsync();
+        Assert.AreEqual(MetricState.Unavailable, readings[AccountResetId].State);
+        Assert.IsNull(readings[AccountResetId].Value);
+        Assert.AreEqual(15d, readings[ChatPercentId].Value!.Value.AsDouble());
     }
 
     [TestMethod]

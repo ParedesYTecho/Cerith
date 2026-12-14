@@ -353,9 +353,17 @@ The accepted provider reuses the official GitHub CLI owner for bounded read-only
 
 On 2026-12-13, a separate production poll with GitHub CLI 2.95.0 and those flags supplied by the harness verified a stable account and a fresh, directly reported percentage. `LIVE_VERIFIED` here covers the provider, `MetricBus` and an in-memory `MetricIpcProtocol` round trip. All 13 descriptors arrived without errors or stale samples. The codec preserved the values and states without transmitting the history scope. This check did not validate a running pipe, widget, persisted history, workspace membership or the legacy Free fallback. Child flag overrides are tested separately with synthetic environments.
 
+**Account reset.** [VS Code's entitlement contract](https://github.com/microsoft/vscode/blob/b282b1ac7d9ade659e4789603d808dba7598f7d8/src/vs/base/common/defaultAccount.ts#L29-L41)
+distinguishes the account timestamp from two date-only fields. Its
+[reset resolver](https://github.com/microsoft/vscode/blob/b282b1ac7d9ade659e4789603d808dba7598f7d8/src/vs/workbench/services/chat/common/chatEntitlementService.ts#L839-L862)
+gives individual category clocks precedence. Cerith displays the account reset on a separate row in **New quota readings**, in local time with the UTC offset. It uses only an explicit UTC instant with seconds from the same entitlement request. It never substitutes this value for a missing category reset, derives a clock from a calendar date, or treats a [billing date](https://docs.github.com/en/copilot/reference/copilot-billing/license-changes#included-monthly-allowance-reset) as renewal of the allowance.
+
+An elapsed account clock disappears independently of the category percentages. A missing or malformed clock in a successful response clears the previous one without discarding valid percentages. No extra request, grant or settings change is needed. The timestamp is eligible for raw history under the existing optional history grant, not a numeric balance chart.
+
 | MetricId | Kind / unit / semantic type | Source meaning |
 | --- | --- | --- |
 | `ai.github_copilot.billing.token_based` | boolean / none / billing_mode | Direct, optional account `token_based_billing` indicator. |
+| `ai.github_copilot.quota.account.reset_at` | DateTimeOffset / timestamp | Account-level `quota_reset_date_utc`, independent of category clocks. |
 | `ai.github_copilot.quota.chat.percent_remaining` | double / % / quota_percent_remaining | Direct chat `percent_remaining` or the explicit Free counter ratio below. |
 | `ai.github_copilot.quota.chat.reset_at` | DateTimeOffset / timestamp | Direct chat `quota_reset_at`. |
 | `ai.github_copilot.quota.chat.unlimited` | boolean / none / quota_unlimited | Direct chat `unlimited` flag. |

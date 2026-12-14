@@ -61,8 +61,7 @@ public sealed partial class QuotaPreviewPane : UserControl
                     {
                         var reading = readings[i];
                         // Do not display a raw ID in lieu of an as-yet-unregistered descriptor.
-                        var show = visible.Contains(i) && reading.Descriptor?.ValueKind is
-                            MetricValueKind.Double or MetricValueKind.Decimal or MetricValueKind.Int64;
+                        var show = visible.Contains(i) && preset.CanDisplay(i, reading.Descriptor);
                         if (show) rows[i].Apply(reading);
                         rows[i].Visibility = show ? Visibility.Visible : Visibility.Collapsed;
                         any |= show;

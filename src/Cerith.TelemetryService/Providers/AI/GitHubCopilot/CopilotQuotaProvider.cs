@@ -22,6 +22,7 @@ internal sealed class CopilotQuotaProvider : IDisposable
     private static readonly TimeSpan OwnerObservationInterval = TimeSpan.FromSeconds(30);
 
     private const string Source = "GitHubCopilot.GhCli.ReadOnly.v1";
+    private const string AccountResetId = "ai.github_copilot.quota.account.reset_at";
 
     private static readonly string[] Buckets = ["chat", "completions", "premium_interactions"];
     private static readonly MetricDefinition[] Definitions = CreateDefinitions();
@@ -492,6 +493,9 @@ internal sealed class CopilotQuotaProvider : IDisposable
             _cache[pair.Key] = new CachedMetric(pair.Value, observedAt, timestamp, bucketName, resetAt);
         }
 
+        if (reading.AccountResetAt is DateTimeOffset accountReset)
+            _cache[AccountResetId] = new CachedMetric(MetricValue.From(accountReset), observedAt, timestamp, null, accountReset);
+
         if (reading.FreePercentages is null) return;
         foreach (var pair in reading.FreePercentages)
         {
@@ -537,9 +541,11 @@ internal sealed class CopilotQuotaProvider : IDisposable
 
         foreach (var pair in _cache.ToArray())
         {
-            if (_timeProvider.GetElapsedTime(pair.Value.Timestamp, timestamp) < MaximumCacheAge) continue;
+            bool elapsed = pair.Value.ResetAt <= utcNow;
+            if (!elapsed && _timeProvider.GetElapsedTime(pair.Value.Timestamp, timestamp) < MaximumCacheAge) continue;
             _cache.Remove(pair.Key);
-            _missing[pair.Key] = new MissingMetric(MetricState.Unavailable, "cache_expired", utcNow);
+            _missing[pair.Key] = new MissingMetric(MetricState.Unavailable,
+                elapsed ? "reset_elapsed" : "cache_expired", utcNow);
             _activePublicationStop?.Cancel();
             changed = true;
         }
@@ -775,7 +781,9 @@ internal sealed class CopilotQuotaProvider : IDisposable
         var definitions = new List<MetricDefinition>
         {
             new("ai.github_copilot.billing.token_based", "Copilot token-based billing", "billing_mode",
-                MetricValueKind.Boolean, "Whether the source reports token-based billing.", null)
+                MetricValueKind.Boolean, "Whether the source reports token-based billing.", null),
+            new(AccountResetId, "Copilot account quota reset", "timestamp", MetricValueKind.DateTimeOffset,
+                "Reported account reset, independent of category resets and billing dates.", null)
         };
 
         foreach (var bucket in Buckets)

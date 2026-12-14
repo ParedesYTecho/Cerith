@@ -1,5 +1,6 @@
 #nullable enable
 using System;
+using System.Globalization;
 using System.IO;
 using System.Linq;
 using System.Text;
@@ -7,6 +8,7 @@ using System.Threading;
 using System.Threading.Tasks;
 using Cerith.Core;
 using Cerith.TelemetryService;
+using Cerith.TelemetryService.Providers.AI.GitHubCopilot;
 using Cerith.WidgetHost;
 using Microsoft.VisualStudio.TestTools.UnitTesting;
 
@@ -40,7 +42,8 @@ public sealed class MetricCompositionTests
             Assert.IsTrue(rows.Length is > 0 and <= 16);
             Assert.AreEqual(rows.Length, page.Composition.OverviewRows().Length);
             Assert.IsTrue(rows.All(r => r.Kind == CompositionKind.Text && r.Id.StartsWith("ai.", StringComparison.Ordinal)));
-            Assert.IsTrue(rows.All(r => r.Id.Split('.').Last() is
+            Assert.IsTrue(rows.All(r => (page.Grant == "github-copilot" && r.Id == "ai.github_copilot.quota.account.reset_at")
+                || r.Id.Split('.').Last() is
                 "remaining" or "remaining_count" or "remaining_percent" or "percent_remaining" or "used" or "used_percent"));
         }
         var codex = pages.Single(p => p.Grant == "codex");
@@ -55,6 +58,57 @@ public sealed class MetricCompositionTests
                 ? TelemetryService.StatusLineRelay.Claude : TelemetryService.StatusLineRelay.Antigravity;
             CollectionAssert.AreEquivalent(route.Descriptors.Where(d => d.SemanticType is "quota_remaining" or "quota_remaining_count")
                 .Select(d => d.Id.Value).ToArray(), page.Composition.Rows.Select(r => r.Id).ToArray());
+        }
+    }
+
+    [TestMethod]
+    public async Task CopilotAccountResetReachesThePreviewByPipeWithItsOwnLabelAndLocalOffset()
+    {
+        const string resetId = "ai.github_copilot.quota.account.reset_at";
+        var page = QuotaPreset.Added([], ["github-copilot"]).Single();
+        Assert.IsTrue(page.Composition.Rows.Any(r => r.Id == resetId));
+        var row = page.Composition.Rows.Single(r => r.Id == resetId);
+        var spec = new MetricPresentationSpec(new MetricId(row.Id), row.Format);
+        var acquirer = new CopilotQuotaAcquirer((request, _) => Task.FromResult(Encoding.UTF8.GetBytes(request switch
+        {
+            CopilotGhRequest.AuthStatus => """{"state":"success"}""",
+            CopilotGhRequest.AuthenticatedUser => """{"id":42}""",
+            CopilotGhRequest.Quota => """{"id":42,"quota_reset_date_utc":"2090-02-01T00:00:00.000Z"}""",
+            _ => throw new InvalidOperationException()
+        })));
+        var registry = new MetricRegistry();
+        using var bus = new MetricBus(2);
+        using var provider = new CopilotQuotaProvider(registry, bus, acquirer, TimeProvider.System);
+        using var stop = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+        var pipe = "cerith-copilot-test-" + Guid.NewGuid().ToString("N");
+        var server = new NamedPipeMetricServer(pipe, bus, registry).RunAsync(stop.Token);
+        try
+        {
+            await using var client = new NamedPipeMetricClient(pipe);
+            await client.ConnectAsync(spec.MetricId, stop.Token);
+            Assert.AreEqual("Copilot account quota reset", client.Descriptor?.DisplayName);
+            Assert.AreEqual(MetricValueKind.DateTimeOffset, client.Descriptor!.ValueKind);
+            Assert.IsNull(client.Descriptor.Unit);
+            int resetIndex = page.Composition.Rows.IndexOf(row);
+            Assert.IsTrue(page.CanDisplay(resetIndex, client.Descriptor));
+            Assert.IsFalse(page.CanDisplay(resetIndex, new(spec.MetricId, "Observed", "timestamp",
+                MetricValueKind.DateTimeOffset, unit: "%")));
+            var percent = new MetricId(page.Composition.Rows[0].Id);
+            Assert.IsFalse(page.CanDisplay(0, new(percent, "Observed", "timestamp", MetricValueKind.DateTimeOffset)));
+            Assert.IsFalse(page.CanDisplay(0, client.Descriptor));
+            await provider.PollOnceAsync(stop.Token);
+            await using var stream = client.ReadSnapshotsAsync(stop.Token).GetAsyncEnumerator();
+            Assert.IsTrue(await stream.MoveNextAsync());
+            Assert.IsNull(stream.Current.Scope);
+            var result = MetricPresentation.Create(spec, client.Descriptor, stream.Current);
+            Assert.AreEqual(MetricState.Fresh, result.State);
+            var expected = new DateTimeOffset(2090, 2, 1, 0, 0, 0, TimeSpan.Zero).ToLocalTime();
+            Assert.AreEqual(expected.ToString("d MMM yyyy HH:mm:ss.FFFFFFF zzz", CultureInfo.CurrentCulture), result.ValueText);
+        }
+        finally
+        {
+            await stop.CancelAsync();
+            await server;
         }
     }
 
