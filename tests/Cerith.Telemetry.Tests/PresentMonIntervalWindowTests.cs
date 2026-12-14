@@ -30,6 +30,26 @@ public sealed class PresentMonIntervalWindowTests
     }
 
     [TestMethod]
+    public void MaximumKeepsTheWholeCrossingIntervalUntilItsEndLeavesTheWindow()
+    {
+        var window = Create();
+        window.BeginPoll(2000, overflow: false);
+        Observe(window, 1000);
+        window.Observe(1, 1030, 1, double.NaN, 0);
+        window.Observe(1, 1070, 0, 10, 80);
+        for (var screen = 1100; screen <= 2000; screen += 20) Observe(window, screen);
+
+        AssertFresh(window, 2000, 47, 1000d / 47, maximum: 80);
+        window.BeginPoll(2060, overflow: false);
+        for (var screen = 2020; screen <= 2060; screen += 20) Observe(window, screen);
+        AssertFresh(window, 2060, 1000d / 21.2, 21.2, maximum: 80);
+
+        window.BeginPoll(2080, overflow: false);
+        Observe(window, 2080);
+        AssertFresh(window, 2080, 50, 20);
+    }
+
+    [TestMethod]
     public void DistinctDisplaysOfOnePresentSurviveABatchBoundary()
     {
         var window = Create();
@@ -192,12 +212,13 @@ public sealed class PresentMonIntervalWindowTests
     private static void Observe(PresentMonIntervalWindow window, int screen, ulong chain = 1) =>
         window.Observe(chain, (ulong)(screen - 10), 0, 10, 20);
 
-    private static void AssertFresh(PresentMonIntervalWindow window, long now, double rate, double mean)
+    private static void AssertFresh(PresentMonIntervalWindow window, long now, double rate, double mean, double maximum = 20)
     {
         var result = window.Read(now);
         Assert.AreEqual(MetricState.Fresh, result.State);
         Assert.AreEqual(rate, result.Rate!.Value, 0.000001);
         Assert.AreEqual(mean, result.Mean!.Value, 0.000001);
+        Assert.AreEqual(maximum, result.Maximum!.Value, 0.000001);
         Assert.IsNull(result.Code);
     }
 
@@ -208,6 +229,7 @@ public sealed class PresentMonIntervalWindowTests
         Assert.AreEqual(MetricState.Unavailable, result.State);
         Assert.IsNull(result.Rate);
         Assert.IsNull(result.Mean);
+        Assert.IsNull(result.Maximum);
         Assert.IsNull(result.Age);
         Assert.AreEqual(code, result.Code);
     }

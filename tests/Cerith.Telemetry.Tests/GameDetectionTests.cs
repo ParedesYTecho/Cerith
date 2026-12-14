@@ -255,8 +255,9 @@ public sealed class GameDetectionTests
     public async Task FirstConfirmedFrameBelongsToTheSessionAndSharesItsTimestamp()
     {
         using var bus = new MetricBus(1);
+        var observed = DateTimeOffset.UtcNow;
         using var provider = new PresentMonTelemetryProvider(new MetricRegistry(), bus, Environment.ProcessId,
-            _ => new SteadyCapture(), _ => "Chosen");
+            _ => new SteadyCapture(observedAt: observed), _ => "Chosen", receiptClock: () => observed);
         var samples = new List<MetricSnapshot>();
         using var tap = bus.Tap(samples.Add);
 
@@ -274,7 +275,9 @@ public sealed class GameDetectionTests
             var game = store.ReadSessions(DateTimeOffset.UnixEpoch, DateTimeOffset.UtcNow.AddSeconds(1)).Single();
             var stat = game.Stats.Single(s => s.MetricId.Value == "game.fps.display.interval");
             Assert.AreEqual((1L, 60d), (stat.Count, stat.Average));
-            Assert.AreEqual(6, samples.Count);
+            var maximum = game.Stats.Single(s => s.MetricId.Value == "game.frametime.display.interval.max");
+            Assert.AreEqual((1L, 24d), (maximum.Count, maximum.Max));
+            Assert.AreEqual(7, samples.Count);
             Assert.AreEqual(1, samples.Select(s => s.ObservedAt).Distinct().Count());
         }
         finally { dir.Delete(recursive: true); }
@@ -424,12 +427,13 @@ public sealed class GameDetectionTests
         throw new AssertFailedException("Metric subscription ended before a snapshot arrived.");
     }
 
-    private sealed class SteadyCapture(bool withholdIntervals = false) : IPresentMonCapture
+    private sealed class SteadyCapture(bool withholdIntervals = false, DateTimeOffset? observedAt = null) : IPresentMonCapture
     {
         public PresentMonReading Poll() => withholdIntervals
             ? new(MetricState.Unavailable, ErrorCode: PresentMonIntervalWindow.Unverified,
                 HasRecentDisplayEvidence: true)
-            : new(MetricState.Fresh, 60, 16.6, HasRecentDisplayEvidence: true);
+            : new(MetricState.Fresh, 60, 16.6, HasRecentDisplayEvidence: true,
+                IntervalObservedAt: observedAt, MaximumIntervalMilliseconds: 24);
         public void Dispose() { }
     }
 }

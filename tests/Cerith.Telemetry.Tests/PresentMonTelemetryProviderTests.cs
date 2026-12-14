@@ -19,23 +19,33 @@ public sealed class PresentMonTelemetryProviderTests
 {
     private static readonly MetricId FpsId = new("game.fps.display.interval");
     private static readonly MetricId FrameTimeId = new("game.frametime.display.interval");
+    private static readonly MetricId MaximumId = new("game.frametime.display.interval.max");
     private static readonly MetricId P1Id = new("game.fps.display.p01");
     private static readonly MetricId ApplicationId = new("game.session.application");
 
     [TestMethod]
-    public async Task RegistersAndPublishesTheFourMeasuredDisplayedMetrics()
+    public async Task RegistersAndPublishesTheMeasuredDisplayMetrics()
     {
         using var bus = new MetricBus(1);
         var registry = new MetricRegistry();
+        var now = DateTimeOffset.UnixEpoch.AddDays(1);
         using var capture = new FakeCapture(new PresentMonReading(MetricState.Fresh, 144.5, 6.92,
-            P1State: MetricState.Fresh, P1Fps: 35.25));
+            P1State: MetricState.Fresh, P1Fps: 35.25, IntervalObservedAt: now, MaximumIntervalMilliseconds: 48.5));
         using var provider = new PresentMonTelemetryProvider(registry, bus, Environment.ProcessId,
-            process => { Assert.AreEqual(Environment.ProcessId, process.Id); return capture; });
+            process => { Assert.AreEqual(Environment.ProcessId, process.Id); return capture; }, receiptClock: () => now);
+        Assert.IsTrue(registry.TryGet(MaximumId, out var maximumDescriptor));
+        StringAssert.Contains(maximumDescriptor!.Description!, "Overlapping windows");
+        using var cancellation = new CancellationTokenSource(TimeSpan.FromSeconds(5));
+        var maximumTask = ReadNextAsync(bus, MaximumId, cancellation.Token);
 
         var (fps, frameTime, p1, application) = await PublishAndReadAsync(provider, bus);
+        var maximum = await maximumTask;
 
         AssertSnapshot(registry, fps, FpsId, 144.5, "Display interval rate", "FPS", "rate");
         AssertSnapshot(registry, frameTime, FrameTimeId, 6.92, "Display interval mean", "ms", "duration");
+        AssertSnapshot(registry, maximum, MaximumId, 48.5, "Longest display interval", "ms", "duration");
+        Assert.AreEqual(frameTime.ObservedAt, maximum.ObservedAt);
+        Assert.AreEqual(TimeSpan.FromSeconds(1), maximum.WindowDuration!.Value);
         AssertSnapshot(registry, p1, P1Id, 35.25, "Displayed FPS P1 (10 s)", "FPS", "rate");
         Assert.IsTrue(registry.TryGet(P1Id, out var descriptor));
         StringAssert.Contains(descriptor!.Description!, "linearly interpolated 99th percentile");
@@ -51,6 +61,32 @@ public sealed class PresentMonTelemetryProviderTests
 
         provider.Dispose();
         Assert.IsTrue(capture.IsDisposed);
+    }
+
+    [TestMethod]
+    [DataRow(double.NaN)]
+    [DataRow(double.PositiveInfinity)]
+    [DataRow(0d)]
+    [DataRow(2001d)]
+    public async Task InvalidMaximumNeverInvalidatesOtherReadings(double invalid)
+    {
+        using var bus = new MetricBus(1);
+        var now = DateTimeOffset.UnixEpoch.AddDays(1);
+        using var capture = new FakeCapture(new PresentMonReading(MetricState.Fresh, 50, 20,
+            P1State: MetricState.Fresh, P1Fps: 25, IntervalObservedAt: now, MaximumIntervalMilliseconds: invalid));
+        using var provider = new PresentMonTelemetryProvider(new MetricRegistry(), bus, Environment.ProcessId,
+            _ => capture, receiptClock: () => now);
+        using var cancellation = new CancellationTokenSource(TimeSpan.FromSeconds(5));
+        var maximumTask = ReadNextAsync(bus, MaximumId, cancellation.Token);
+
+        var (fps, mean, p1, _) = await PublishAndReadAsync(provider, bus);
+        var maximum = await maximumTask;
+
+        AssertValueless(maximum, MaximumId, MetricState.Error);
+        Assert.AreEqual("invalid_reading", maximum.ErrorCode);
+        Assert.AreEqual(MetricState.Fresh, fps.State);
+        Assert.AreEqual(MetricState.Fresh, mean.State);
+        Assert.AreEqual(MetricState.Fresh, p1.State);
     }
 
     [TestMethod]
@@ -108,8 +144,8 @@ public sealed class PresentMonTelemetryProviderTests
         var registry = new MetricRegistry();
         using var capture = new FakeCapture(
             new(MetricState.Fresh, 99, 10.1, P1State: MetricState.Fresh, P1Fps: 25,
-                IntervalObservedAt: start.AddMilliseconds(-250)),
-            new(MetricState.Fresh, 60, 16.67, IntervalObservedAt: start.AddMilliseconds(250)));
+                IntervalObservedAt: start.AddMilliseconds(-250), MaximumIntervalMilliseconds: 200),
+            new(MetricState.Fresh, 60, 16.67, IntervalObservedAt: start.AddMilliseconds(250), MaximumIntervalMilliseconds: 42));
         using var provider = new PresentMonTelemetryProvider(registry, bus, Environment.ProcessId, _ => capture,
             _ => "ExampleGame", receiptClock: () => receipt);
         var directory = Directory.CreateTempSubdirectory("cerith-display-confirmation-");
@@ -135,6 +171,9 @@ public sealed class PresentMonTelemetryProviderTests
             var totals = store.ReadSessions(start, end).Single().Stats.Single(s => s.MetricId == FpsId);
             Assert.AreEqual(1L, totals.Count);
             Assert.AreEqual(60d, totals.Average);
+            var peaks = store.ReadSessions(start, end).Single().Stats.Single(s => s.MetricId == MaximumId);
+            Assert.AreEqual(1L, peaks.Count);
+            Assert.AreEqual(42d, peaks.Max);
             var metric = store.ReadCatalog(numericOnly: true).Single(m => m.MetricId == FpsId);
             var timeline = store.ReadSessionSeries(session, metric, start, end);
             Assert.IsNotNull(timeline);
@@ -151,9 +190,9 @@ public sealed class PresentMonTelemetryProviderTests
         using var bus = new MetricBus(1);
         var registry = new MetricRegistry();
         using var capture = new FakeCapture(
-            new(MetricState.Fresh, 60, 16.67, IntervalObservedAt: start),
+            new(MetricState.Fresh, 60, 16.67, IntervalObservedAt: start, MaximumIntervalMilliseconds: 80),
             new(MetricState.Unavailable, ErrorCode: PresentMonIntervalWindow.Unverified),
-            new(MetricState.Fresh, 55, 18.18, IntervalObservedAt: start.AddMilliseconds(900)));
+            new(MetricState.Fresh, 55, 18.18, IntervalObservedAt: start.AddMilliseconds(900), MaximumIntervalMilliseconds: 22));
         using var provider = new PresentMonTelemetryProvider(registry, bus, Environment.ProcessId, _ => capture,
             _ => "ExampleGame", receiptClock: () => receipt);
         var directory = Directory.CreateTempSubdirectory("cerith-display-gap-");
@@ -174,13 +213,18 @@ public sealed class PresentMonTelemetryProviderTests
                 recorder.Flush();
             }
             using var store = HistoryStore.OpenReader(path);
-            foreach (var id in new[] { FpsId, FrameTimeId })
+            var peak = store.ReadCatalog(numericOnly: true).Single(m => m.MetricId == MaximumId);
+            Assert.AreEqual("PresentMon", peak.Source);
+            Assert.AreEqual("ms", peak.Unit);
+            Assert.AreEqual(TimeSpan.FromSeconds(1), peak.WindowDuration!.Value);
+            foreach (var id in new[] { FpsId, FrameTimeId, MaximumId })
             {
                 Assert.AreEqual(1, store.ReadCatalog(numericOnly: true).Count(m => m.MetricId == id));
                 var series = store.ReadSeries(id, start, start.AddSeconds(2));
                 Assert.AreEqual(2, series.Points.Count);
                 Assert.IsFalse(series.Points[0].BreakBefore);
                 Assert.IsTrue(series.Points[1].BreakBefore);
+                Assert.AreEqual(start.AddMilliseconds(900), series.Points[1].At);
             }
         }
         finally { directory.Delete(recursive: true); }
@@ -235,11 +279,14 @@ public sealed class PresentMonTelemetryProviderTests
         using var bus = new MetricBus(1);
         using var provider = new PresentMonTelemetryProvider(new MetricRegistry(), bus, null,
             _ => throw new AssertFailedException("A missing target must not open PresentMon."));
+        using var cancellation = new CancellationTokenSource(TimeSpan.FromSeconds(5));
+        var maximum = ReadNextAsync(bus, MaximumId, cancellation.Token);
 
         var (fps, frameTime, p1, application) = await PublishAndReadAsync(provider, bus);
 
         AssertValueless(fps, FpsId, MetricState.Stopped);
         AssertValueless(frameTime, FrameTimeId, MetricState.Stopped);
+        AssertValueless(await maximum, MaximumId, MetricState.Stopped);
         AssertValueless(p1, P1Id, MetricState.Stopped);
         AssertValueless(application, ApplicationId, MetricState.Stopped);
     }

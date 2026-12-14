@@ -325,11 +325,12 @@ public sealed class MetricSubscriptionTests
     [DataRow("game.fps.display.p01", "rate", "FPS")]
     [DataRow("game.fps.display.interval", "rate", "FPS")]
     [DataRow("game.frametime.display.interval", "duration", "ms")]
+    [DataRow("game.frametime.display.interval.max", "duration", "ms")]
     public async Task SilentMeasuredFrameClearsBothConsumersAndRecoversOnTheSamePipe(
         string metric, string semantic, string unit)
     {
         using var stop = new CancellationTokenSource(TimeSpan.FromSeconds(10));
-        var observedInterval = metric.EndsWith(".interval", StringComparison.Ordinal);
+        var observedInterval = metric.Contains(".interval", StringComparison.Ordinal);
         var clock = new FrameClock(observedInterval);
         var id = new MetricId(metric);
         var name = Name();
@@ -412,21 +413,23 @@ public sealed class MetricSubscriptionTests
     }
 
     [TestMethod]
-    public async Task IntervalSourceAgeConsumesTheDisplayBudgetAndExpiredRowsNeverFlash()
+    [DataRow("game.fps.display.interval", "rate", "FPS")]
+    [DataRow("game.frametime.display.interval.max", "duration", "ms")]
+    public async Task IntervalSourceAgeConsumesTheDisplayBudgetAndExpiredRowsNeverFlash(string metric, string semantic, string unit)
     {
         using var stop = new CancellationTokenSource(TimeSpan.FromSeconds(10));
         var clock = new FrameClock(allowUtc: true);
-        var id = new MetricId("game.fps.display.interval");
+        var id = new MetricId(metric);
         var name = Name();
         using var peer = Peer(name);
-        var accepted = Accept(peer, new(id, "Frames", "rate", MetricValueKind.Double, unit: "FPS"), stop.Token);
+        var accepted = Accept(peer, new(id, "Frames", semantic, MetricValueKind.Double, unit: unit), stop.Token);
         var subscription = new MetricSubscription(id, new(), name, clock);
         var updates = Channel.CreateUnbounded<MetricSnapshot?>();
         subscription.Updated += row => updates.Writer.TryWrite(row.Snapshot);
         var run = subscription.RunAsync(stop.Token);
         Task Send(double amount, double ageMs) => MetricIpcProtocol.WriteSnapshotAsync(peer,
             new(id, MetricValue.From(amount), clock.GetUtcNow() - TimeSpan.FromMilliseconds(ageMs),
-                MetricState.Fresh, MetricConfidence.Measured, "PresentMon"), stop.Token);
+                MetricState.Fresh, MetricConfidence.Measured, "PresentMon") { WindowDuration = TimeSpan.FromSeconds(1) }, stop.Token);
         try
         {
             Assert.AreEqual(id, await accepted.WaitAsync(stop.Token));
@@ -441,6 +444,12 @@ public sealed class MetricSubscriptionTests
 
             await Send(90, 600);
             Assert.AreEqual(90d, (await updates.Reader.ReadAsync(stop.Token))!.Value!.Value.AsDouble());
+            var composition = new MetricComposition([new(CompositionKind.Text, metric, "0.0")]);
+            var row = WidgetWorkspaceProjection.Create(composition, WidgetWorkspace.Game).Overview.Single();
+            Assert.IsTrue(WidgetWorkspaceProjection.Create(composition, WidgetWorkspace.Ai).Details.IsEmpty);
+            var rendered = MetricPresentation.Create(new MetricPresentationSpec(new MetricId(row.Id), row.Format), subscription);
+            Assert.AreEqual("90.0 " + unit, rendered.ValueText);
+            StringAssert.Contains(rendered.StateText, "1 s window");
             var deadline = await clock.Next(stop.Token);
             Assert.AreEqual(TimeSpan.FromMilliseconds(1400), deadline.Due);
             clock.Advance(deadline.Due);

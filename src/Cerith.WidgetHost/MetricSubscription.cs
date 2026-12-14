@@ -119,13 +119,12 @@ internal sealed class MetricSubscription(MetricId metricId, MetricConnectionAtte
     internal static bool IsMeasuredFrame(MetricSnapshot sample) => sample is
     {
         Source: "PresentMon", State: MetricState.Fresh, Confidence: MetricConfidence.Measured,
-        Value: { Kind: MetricValueKind.Double },
-        MetricId.Value: "game.fps.display" or "game.frametime.display" or "game.fps.display.p01" or
-            "game.fps.display.interval" or "game.frametime.display.interval"
-    };
+        Value: { Kind: MetricValueKind.Double }
+    } && (IsObservedInterval(sample.MetricId) ||
+        sample.MetricId.Value is "game.fps.display" or "game.frametime.display" or "game.fps.display.p01");
 
     private static bool IsObservedInterval(MetricId id) => id.Value is
-        "game.fps.display.interval" or "game.frametime.display.interval";
+        "game.fps.display.interval" or "game.frametime.display.interval" or "game.frametime.display.interval.max";
 
     private async ValueTask<bool> WaitForFrameAsync(
         Task<bool> next, long arrival, TimeSpan remainingAtArrival, CancellationToken stop)

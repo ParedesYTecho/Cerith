@@ -36,6 +36,10 @@ internal sealed class PresentMonTelemetryProvider : IDisposable
         "duration", MetricValueKind.Double,
         description: "Mean sampled positive display-change interval in the observed 1-second window of one swap chain. Non-displayed rows and unverifiable windows do not contribute.",
         unit: "ms");
+    private readonly MetricDescriptor _maximumInterval = new(new MetricId("game.frametime.display.interval.max"), "Longest display interval",
+        "duration", MetricValueKind.Double,
+        description: "Longest sampled positive display-change interval in the same observed 1-second window as the mean. Overlapping windows can include the same interval. Not a stutter count or a percentile.",
+        unit: "ms");
     private readonly MetricDescriptor _legacyFps = new(new MetricId("game.fps.display"), "Legacy Displayed FPS",
         "rate", MetricValueKind.Double, description: "History only. Add Display interval rate in Configure metrics for new measurements.", unit: "FPS");
     private readonly MetricDescriptor _legacyFrameTime = new(new MetricId("game.frametime.display"), "Legacy Displayed Frame Time",
@@ -82,8 +86,8 @@ internal sealed class PresentMonTelemetryProvider : IDisposable
         _clock = clock ?? (() => started.Elapsed);
         _receiptClock = receiptClock ?? (static () => DateTimeOffset.UtcNow);
         if (!registry.TryRegister(_fps) || !registry.TryRegister(_frameTime) || !registry.TryRegister(_p1) ||
-            !registry.TryRegister(_legacyFps) || !registry.TryRegister(_legacyFrameTime) ||
-            !registry.TryRegister(_application))
+            !registry.TryRegister(_maximumInterval) || !registry.TryRegister(_legacyFps) ||
+            !registry.TryRegister(_legacyFrameTime) || !registry.TryRegister(_application))
             throw new InvalidOperationException("PresentMon metric registration failed.");
     }
 
@@ -115,13 +119,19 @@ internal sealed class PresentMonTelemetryProvider : IDisposable
             _confirmedSessionAt is DateTimeOffset sessionAt && sampleAt < sessionAt)
             reading = reading with
             {
-                State = MetricState.Unavailable, Fps = null, FrameTimeMilliseconds = null,
+                State = MetricState.Unavailable, Fps = null, FrameTimeMilliseconds = null, MaximumIntervalMilliseconds = null,
                 ErrorCode = PresentMonIntervalWindow.Unverified, IntervalObservedAt = null
             };
         var intervalObservedAt = reading.IntervalObservedAt ?? observedAt;
         await PublishAsync(_fps, reading.State, reading.Fps, reading.ErrorCode, intervalObservedAt, cancellationToken, IntervalWindow)
             .ConfigureAwait(false);
         await PublishAsync(_frameTime, reading.State, reading.FrameTimeMilliseconds, reading.ErrorCode,
+            intervalObservedAt, cancellationToken, IntervalWindow).ConfigureAwait(false);
+        var maximum = NormalizeMetric(reading.State, reading.MaximumIntervalMilliseconds,
+            reading.IntervalObservedAt is not null &&
+            reading.MaximumIntervalMilliseconds is > 0 and <= PresentMonIntervalWindow.MaxIntervalMilliseconds,
+            reading.ErrorCode);
+        await PublishAsync(_maximumInterval, maximum.State, maximum.Value, maximum.ErrorCode,
             intervalObservedAt, cancellationToken, IntervalWindow).ConfigureAwait(false);
         await PublishAsync(_p1, reading.P1State, reading.P1Fps, reading.P1ErrorCode, observedAt, cancellationToken)
             .ConfigureAwait(false);
@@ -354,7 +364,8 @@ internal sealed class PresentMonTelemetryProvider : IDisposable
         return new PresentMonReading(averages.State, averages.Value,
             averages.State == MetricState.Fresh ? reading.FrameTimeMilliseconds : null,
             averages.ErrorCode, p1.State, p1.Value, p1.ErrorCode, reading.HasRecentDisplayEvidence,
-            averages.State == MetricState.Fresh ? reading.IntervalObservedAt : null);
+            averages.State == MetricState.Fresh ? reading.IntervalObservedAt : null,
+            averages.State == MetricState.Fresh ? reading.MaximumIntervalMilliseconds : null);
     }
 
     private static bool IsFinitePositive(double? value) =>
