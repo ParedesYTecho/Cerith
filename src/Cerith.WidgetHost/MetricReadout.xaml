@@ -10,7 +10,7 @@
                 <VisualState x:Name="Stale">
                     <VisualState.Setters>
                         <Setter Target="StateDot.Fill" Value="{ThemeResource CerithStaleBrush}" />
-                        <Setter Target="ValueText.Opacity" Value="0.6" />
+                        <Setter Target="ValueText.Foreground" Value="{ThemeResource CerithMutedTextBrush}" />
                     </VisualState.Setters>
                 </VisualState>
                 <VisualState x:Name="Error">

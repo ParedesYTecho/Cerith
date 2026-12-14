@@ -392,7 +392,9 @@ The first distinct metric from **Configure metrics** starts large. Select anothe
 
 The panel listens to the existing subscriptions. It neither enables sources nor adds a recorder or pipe client. It uses overview formatting, confidence and state. Percentage traces start when the panel opens and move with their readings. A short stack hides the lead trace to make room for the next value and its state. Hiding or minimizing the window pauses only the panel's listeners. Restoring it shows the latest readings with the same selection and starts new traces. The panel mode and lead are temporary; reopening the panel or saving a new composition starts again from the first metric. Window position and size still follow the normal saving rules above.
 
-Verify actual focus, keyboard and screen-reader behavior, text scaling, high contrast, mixed DPI and display unplug/replug on Windows. The window should remain reachable without taking focus or losing the preferred display. A hidden render cannot establish those behaviors.
+Hidden native renders with synthetic readings: [game, landscape](assets/second-screen-game-dark.png), [portrait](assets/second-screen-portrait-light.png) and [minimum size](assets/second-screen-minimum-dark.png).
+
+Verify actual focus, keyboard and screen-reader behavior, [Windows text scaling](https://learn.microsoft.com/windows/apps/develop/input/text-scaling), high contrast, mixed DPI and display unplug/replug. The window should remain reachable without taking focus or losing the preferred display. At minimum size, enlarged text can require vertical scrolling even for the first reading's status. Enlarging fonts in a hidden render is not a system scaling test.
 
 ### Live threshold preview
 
