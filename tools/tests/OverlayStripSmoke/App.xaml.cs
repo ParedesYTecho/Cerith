@@ -40,6 +40,7 @@ public partial class App : Application
             Directory.CreateDirectory(output);
             var hidden = new Window();
             VerifyGate(hidden);
+            VerifyEscapeOrder();
             foreach (var theme in new[] { ElementTheme.Dark, ElementTheme.Light })
             {
                 await VerifyAsync(hidden, theme, output);
@@ -82,6 +83,26 @@ public partial class App : Application
         Check(!OverlayPreview.Eligible(area, area with { X = 100 }, TimeSpan.Zero));
         Check(!OverlayPreview.Eligible(area, area with { Dpi = 144 }, TimeSpan.Zero));
         Check(!OverlayPreview.Eligible(area, area with { Height = 50 }, TimeSpan.Zero));
+    }
+
+    private void VerifyEscapeOrder()
+    {
+        bool preview = true;
+        int returns = 0;
+        bool Dismiss()
+        {
+            if (!preview) return false;
+            preview = false;
+            return true;
+        }
+        void LeaveScreen() => returns++;
+
+        Check(OverlayPreview.HandleEscape(false, Dismiss, LeaveScreen) && !preview && returns == 0);
+        Check(!OverlayPreview.HandleEscape(true, Dismiss, LeaveScreen) && returns == 0);
+        Check(OverlayPreview.HandleEscape(false, Dismiss, LeaveScreen) && returns == 1);
+        Check(!OverlayPreview.HandleEscape(false, Dismiss, null));
+        preview = true;
+        Check(OverlayPreview.HandleEscape(false, Dismiss, null) && !preview);
     }
 
     private async Task VerifyPopupAsync(Window hidden, ElementTheme theme, string output)

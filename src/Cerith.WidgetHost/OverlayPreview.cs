@@ -7,12 +7,10 @@ using Microsoft.UI.Dispatching;
 using Microsoft.UI.Windowing;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
-using Microsoft.UI.Xaml.Input;
 using Microsoft.UI.Xaml.Media;
 using Microsoft.UI.Xaml.Media.Imaging;
 using Windows.Foundation;
 using Windows.Storage.Streams;
-using VirtualKey = Windows.System.VirtualKey;
 
 namespace Cerith.WidgetHost;
 
@@ -23,7 +21,6 @@ internal sealed class OverlayPreview(Window owner)
     private static readonly TimeSpan Duration = TimeSpan.FromSeconds(10);
     private DispatcherQueueTimer? _timer;
     private OverlayPopup? _popup;
-    private KeyEventHandler? _escape;
     private OverlayPopup.Area _area;
     private long _start;
     private string? _notice;
@@ -68,8 +65,6 @@ internal sealed class OverlayPreview(Window owner)
             timer.Tick += OnTimeout;
             owner.Activated += OnActivation;
             owner.AppWindow.Changed += OnChange;
-            _escape = OnKeyDown;
-            root.AddHandler(UIElement.KeyDownEvent, _escape, true);
             timer.Start();
 
             var image = await RenderAsync(area, root.ActualTheme);
@@ -153,11 +148,14 @@ internal sealed class OverlayPreview(Window owner)
         if (timer == _timer) Dismiss();
     }
 
-    private void OnKeyDown(object sender, KeyRoutedEventArgs e)
+    // One physical press may dismiss only the frontmost layer.
+    internal static bool HandleEscape(bool repeated, Func<bool> dismissPreview, Action? leaveScreen)
     {
-        if (_timer is null || e.Key != VirtualKey.Escape) return;
-        e.Handled = true;
-        Dismiss();
+        if (repeated) return false;
+        if (dismissPreview()) return true;
+        if (leaveScreen is null) return false;
+        leaveScreen();
+        return true;
     }
 
     private void OnActivation(object sender, WindowActivatedEventArgs e)
@@ -177,9 +175,9 @@ internal sealed class OverlayPreview(Window owner)
         Dismiss();
     }
 
-    internal void Dismiss()
+    internal bool Dismiss()
     {
-        if (_timer is not { } timer) return;
+        if (_timer is not { } timer) return false;
         _timer = null;
         _popup?.Dispose();
         _popup = null;
@@ -187,7 +185,6 @@ internal sealed class OverlayPreview(Window owner)
         timer.Tick -= OnTimeout;
         owner.Activated -= OnActivation;
         owner.AppWindow.Changed -= OnChange;
-        if (_escape is not null) owner.Content?.RemoveHandler(UIElement.KeyDownEvent, _escape);
-        _escape = null;
+        return true;
     }
 }

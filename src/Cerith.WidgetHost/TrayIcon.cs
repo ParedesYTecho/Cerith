@@ -50,6 +50,8 @@ internal sealed class TrayIcon : IDisposable
         AddIcon();
     }
 
+    internal bool DismissPreview() => _preview.Dismiss();
+
     public void Dispose()
     {
         if (_disposed) return;

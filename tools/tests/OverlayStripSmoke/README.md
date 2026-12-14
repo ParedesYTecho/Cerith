@@ -4,7 +4,10 @@ Right-click the Cerith tray icon with the widget visible, restored and unpinned.
 Choose **Preview overlay on Cerith (sample data, 10 s)**. The menu cannot start
 a preview over a hidden, minimized, pinned or unfocused owner. A cancelled
 start explains the precondition on the next tray menu. Press **Esc**, change
-focus or move the window to dismiss. Reopening Cerith does not restore it.
+focus or move the window to dismiss. Focused controls can consume Esc first.
+With the second-screen panel open, the first unhandled press dismisses only
+the preview. Release Esc and press it again to return to the widget.
+Reopening Cerith does not restore the preview.
 
 **PREVIEW · SAMPLE DATA** labels every rendering. The numbers are fixed text,
 not telemetry. The narrow design shows displayed FPS and frame time. At a
@@ -55,6 +58,7 @@ system DPI or captures the desktop. It checks:
 
 - hidden-owner refusal, geometry, DPI, loss of eligibility and the 10-second
   boundary; the timer and physical key presses are not simulated;
+- Escape routing with a synthetic press, auto-repeat and second press;
 - minimum and default layouts in both themes at synthetic 96, 144 and 192 DPI;
 - actual owned, hidden HWND creation, extended styles, bitmap sizing, staging
   and disposal, including 16 more stages checked for GDI or USER handle growth;
