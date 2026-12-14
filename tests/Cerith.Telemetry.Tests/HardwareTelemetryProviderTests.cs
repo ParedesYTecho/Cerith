@@ -4,6 +4,7 @@ using System;
 using System.Collections.Generic;
 using System.Linq;
 using System.Net.NetworkInformation;
+using System.Reflection;
 using System.Threading;
 using System.Threading.Tasks;
 using Cerith.Core;
@@ -115,6 +116,132 @@ public sealed class HardwareTelemetryProviderTests
         Assert.IsNull(values[2].Value);
         Assert.AreEqual(3900d, values[3].Value!.Value.AsDouble());
         Assert.AreEqual(MetricState.Fresh, cpu[1].State);
+    }
+
+    private static (ISensor Sensor, Action<float> Report) VramSensor(Device gpu, bool capacity = false)
+    {
+        // Exercise the real Sensor setter without opening Computer, a driver or the AMD provider.
+        var assembly = typeof(ISensor).Assembly;
+        var type = assembly.GetType("LibreHardwareMonitor.Hardware.Sensor", throwOnError: true)!;
+        var index = capacity ? 2 : 0;
+        var name = capacity ? "GPU Memory Total" : "GPU Memory Used";
+        var key = new Identifier(gpu.Identifier, "smalldata",
+            index.ToString(System.Globalization.CultureInfo.InvariantCulture), "values");
+        var sensor = Activator.CreateInstance(type, name, index, SensorType.SmallData, gpu,
+            new Settings(key.ToString())) as ISensor;
+        Assert.IsNotNull(sensor);
+        var value = type.GetProperty(nameof(ISensor.Value))!;
+        return (sensor, reading => value.SetValue(sensor, reading));
+    }
+
+    [TestMethod]
+    public void AmdVramMarkerDistinguishesARepeatedAssignmentFromARetainedValueInPinnedLhm()
+    {
+        Assert.AreEqual("0.9.6+3d331e3370efb858411f19511373eff65a218701",
+            typeof(ISensor).Assembly.GetCustomAttribute<AssemblyInformationalVersionAttribute>()?.InformationalVersion);
+        var (sensor, report) = VramSensor(new Device("gpu", HardwareType.GpuAmd));
+        for (var i = 0; i < 4; i++) report(2048f);
+        var history = sensor.Values.ToArray();
+        Assert.AreEqual(1, history.Length);
+
+        sensor.ResetMin();
+        Assert.IsNull(sensor.Min);
+        Assert.AreEqual<float?>(2048f, sensor.Value);
+        Assert.AreEqual<float?>(2048f, sensor.Max);
+        CollectionAssert.AreEqual(history, sensor.Values.ToArray());
+
+        report(2048f);
+        Assert.AreEqual<float?>(2048f, sensor.Min);
+        CollectionAssert.AreEqual(history, sensor.Values.ToArray());
+        sensor.ResetMin();
+        report(0f);
+        Assert.AreEqual<float?>(0f, sensor.Min);
+        Assert.AreEqual<float?>(2048f, sensor.Max);
+    }
+
+    [TestMethod]
+    public async Task AmdVramUsedNeedsANewAssignmentEvenIfTheDriverRepeatsTheValue()
+    {
+        using var bus = new MetricBus(1);
+        var gpu = new Device("a", HardwareType.GpuAmd);
+        var other = new Device("b", HardwareType.GpuNvidia);
+        var (used, report) = VramSensor(gpu);
+        var (total, capacity) = VramSensor(gpu, capacity: true);
+        var (unrelated, otherReport) = VramSensor(other);
+        capacity(16384f);
+        otherReport(512f);
+        gpu.Expose(total);
+        gpu.Expose("GPU Memory Used", 50);
+        other.Expose(unrelated);
+        using var provider = new HardwareTelemetryProvider(new MetricRegistry(), bus, () => [gpu, other],
+            () => Cpu(1), () => [], readMemory: Memory, readUptimeMs: UptimeMs);
+        var points = new Dictionary<string, MetricSnapshot>();
+        using var tap = bus.Tap(s => points.Add(s.MetricId.Value, s));
+        async Task<MetricSnapshot> Poll(Action? refresh)
+        {
+            points.Clear();
+            gpu.Refresh = refresh;
+            await provider.PublishNextAsync();
+            return points["gpu.0.vram.used.bytes"];
+        }
+
+        report(2048f);
+        var activated = await Poll(() => gpu.Expose(used));
+        var current = await Poll(() => report(2048f));
+        Assert.AreEqual(MetricState.Fresh, current.State);
+        Assert.AreEqual(MetricConfidence.Measured, current.Confidence);
+        Assert.AreEqual(2_147_483_648d, current.Value!.Value.AsDouble());
+        var retained = await Poll(null);
+        Assert.AreEqual(MetricState.Unavailable, retained.State);
+        Assert.AreEqual(MetricConfidence.Unknown, retained.Confidence);
+        Assert.IsNull(retained.Value);
+        Assert.AreEqual(MetricState.Unavailable, activated.State);
+        Assert.IsNull(activated.Value);
+        Assert.AreEqual<float?>(2048f, used.Value);
+        Assert.AreEqual<float?>(16384f, total.Min);
+        Assert.AreEqual<float?>(512f, unrelated.Min);
+        Assert.AreEqual(MetricState.Fresh, points["gpu.0.vram.total.bytes"].State);
+
+        var recovered = await Poll(() => report(2048f));
+        Assert.AreEqual(MetricState.Fresh, recovered.State);
+        var zero = await Poll(() => report(0f));
+        Assert.AreEqual(0d, zero.Value!.Value.AsDouble());
+        Assert.AreEqual(MetricConfidence.Measured, zero.Confidence);
+        var bad = await Poll(() => report(float.NaN));
+        Assert.AreEqual("invalid_reading", bad.ErrorCode);
+        Assert.IsNull(bad.Value);
+    }
+
+    [TestMethod]
+    public async Task AmdVramEvidenceCannotCrossAReplacementOrAmbiguousSensors()
+    {
+        using var bus = new MetricBus(1);
+        var gpu = new Device("gpu", HardwareType.GpuAmd);
+        var (first, report) = VramSensor(gpu);
+        var (second, replacement) = VramSensor(gpu);
+        gpu.Expose(first);
+        using var provider = new HardwareTelemetryProvider(new MetricRegistry(), bus, () => [gpu],
+            () => Cpu(1), () => [], readMemory: Memory, readUptimeMs: UptimeMs);
+        var points = new List<MetricSnapshot>();
+        using var tap = bus.Tap(s => { if (s.MetricId.Value == "gpu.0.vram.used.bytes") points.Add(s); });
+        gpu.Refresh = () =>
+        {
+            report(512f);
+            gpu.Clear();
+            replacement(512f);
+            gpu.Expose(second);
+        };
+        await provider.PublishNextAsync();
+        gpu.Refresh = () => replacement(512f);
+        await provider.PublishNextAsync();
+        gpu.Expose(first);
+        await provider.PublishNextAsync();
+
+        CollectionAssert.AreEqual(new[] { MetricState.Unavailable, MetricState.Fresh, MetricState.Error },
+            points.Select(x => x.State).ToArray());
+        Assert.IsNull(points[0].Value);
+        Assert.AreEqual("ambiguous_sensor", points[2].ErrorCode);
+        Assert.IsNull(points[2].Value);
     }
 
     [TestMethod]
@@ -564,17 +691,23 @@ public sealed class HardwareTelemetryProviderTests
         type == HardwareType.Network ? new Identifier("nic", name) : new Identifier(name), new Settings())
     {
         public override HardwareType HardwareType => type;
-        public override void Update() { }
+        public Action? Refresh { get; set; }
+        public override void Update() => Refresh?.Invoke();
+        public void Expose(ISensor sensor) => ActivateSensor(sensor);
         public void Expose(string sensor, float load) => ActivateSensor(new Load(this, sensor, load));
         public void Clear() => _active.Clear();
     }
 
-    private sealed class Settings : ISettings
+    private sealed class Settings(string? emptyHistoryKey = null) : ISettings
     {
         public bool Contains(string name) => false;
         public void SetValue(string name, string value) => throw new NotSupportedException();
         public string GetValue(string name, string value) => value;
-        public void Remove(string name) => throw new NotSupportedException();
+        public void Remove(string name)
+        {
+            // Sensor removes its own previous history key on construction even for an empty store.
+            if (emptyHistoryKey is null || name != emptyHistoryKey) throw new NotSupportedException();
+        }
     }
 
     private sealed class Load(IHardware device, string name, float load) : ISensor

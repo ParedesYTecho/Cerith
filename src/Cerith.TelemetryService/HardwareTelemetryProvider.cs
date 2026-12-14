@@ -4,6 +4,7 @@ using System;
 using System.Collections.Generic;
 using System.Linq;
 using System.Net.NetworkInformation;
+using System.Reflection;
 using System.Runtime.InteropServices;
 using System.Threading;
 using System.Threading.Tasks;
@@ -16,6 +17,10 @@ internal sealed class HardwareTelemetryProvider : IDisposable
 {
     private const string HardwareSource = "LibreHardwareMonitor";
     private const string MemorySource = "GlobalMemoryStatusEx";
+    private const string VramUsed = "GPU Memory Used";
+    private static readonly bool KnownAmdVramSetter =
+        typeof(ISensor).Assembly.GetCustomAttribute<AssemblyInformationalVersionAttribute>()?.InformationalVersion
+            == "0.9.6+3d331e3370efb858411f19511373eff65a218701";
     private const double Mebibyte = 1024d * 1024d;
     private const double Gibibyte = 1024d * 1024d * 1024d;
     private const double Gigabyte = 1_000_000_000d;
@@ -88,7 +93,7 @@ internal sealed class HardwareTelemetryProvider : IDisposable
                 Add(gpu, $"{prefix}.clock.core", $"GPU {index} Core Clock", "frequency", "MHz", MetricValueKind.Double,
                     SensorType.Clock, "GPU Core");
                 Add(gpu, $"{prefix}.vram.used.bytes", $"GPU {index} VRAM Used", "bytes", "B", MetricValueKind.Double,
-                    SensorType.SmallData, "GPU Memory Used");
+                    SensorType.SmallData, VramUsed);
                 Add(gpu, $"{prefix}.vram.total.bytes", $"GPU {index} VRAM Total", "bytes", "B", MetricValueKind.Double,
                     SensorType.SmallData, "GPU Memory Total");
                 Add(gpu, $"{prefix}.fan.rpm", $"GPU {index} Fan", "rate", "RPM", MetricValueKind.Double,
@@ -215,10 +220,13 @@ internal sealed class HardwareTelemetryProvider : IDisposable
         {
             string? refreshError = discoveryError;
             ISensor[] sensors = [];
+            ISensor? amdVram = null;
             try
             {
                 if (present.Contains(group.Key))
                 {
+                    if (group.Key.HardwareType == HardwareType.GpuAmd)
+                        amdVram = MarkAmdVram(group.Key);
                     group.Key.Update();
                     sensors = group.Key.Sensors;
                 }
@@ -257,12 +265,15 @@ internal sealed class HardwareTelemetryProvider : IDisposable
                     {
                         var positive = binding.Hardware.HardwareType == HardwareType.Storage &&
                             binding.Descriptor.Id.Value.EndsWith(".total.bytes", StringComparison.Ordinal);
-                        if (TryNormalize(binding.Hardware.HardwareType, binding.Type, reading, positive, out var normalized))
+                        if (!TryNormalize(binding.Hardware.HardwareType, binding.Type, reading, positive, out var normalized))
+                            error = binding.Type == SensorType.Load ? "invalid_percentage" : "invalid_reading";
+                        else if (binding.Hardware.HardwareType != HardwareType.GpuAmd ||
+                            binding.Type != SensorType.SmallData || binding.Name != VramUsed ||
+                            (ReferenceEquals(match, amdVram) && match.Min == reading))
                         {
                             value = MetricValue.From(normalized);
                             state = MetricState.Fresh;
                         }
-                        else error = binding.Type == SensorType.Load ? "invalid_percentage" : "invalid_reading";
                     }
                 }
                 catch (Exception) when (!cancellationToken.IsCancellationRequested) { error = "sensor_read_failed"; }
@@ -311,6 +322,27 @@ internal sealed class HardwareTelemetryProvider : IDisposable
             Publish(descriptor.Id, reading is double value ? MetricValue.From(value) : null,
                 error is not null ? MetricState.Error : reading.HasValue ? MetricState.Fresh : MetricState.Unavailable,
                 source, error, at, diagnostics, cancellationToken);
+    }
+
+    // On ADL failure LHM keeps the old Value. Its pinned setter restores Min even for an
+    // identical finite assignment. Cerith owns this sensor and never uses its session minimum.
+    private static ISensor? MarkAmdVram(IHardware gpu)
+    {
+        if (!KnownAmdVramSetter) return null;
+        try
+        {
+            ISensor? used = null;
+            foreach (var sensor in gpu.Sensors)
+            {
+                if (sensor.SensorType != SensorType.SmallData || sensor.Name != VramUsed) continue;
+                if (used is not null || sensor.Index != 0 || !ReferenceEquals(sensor.Hardware, gpu) ||
+                    sensor.GetType().Assembly != typeof(ISensor).Assembly) return null;
+                used = sensor;
+            }
+            used?.ResetMin();
+            return used?.Min is null ? used : null;
+        }
+        catch (Exception) { return null; }
     }
 
     internal static bool TryNormalize(HardwareType hardwareType, SensorType type, float reading, bool positive, out double value)
