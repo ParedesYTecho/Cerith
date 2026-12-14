@@ -60,18 +60,34 @@ internal sealed class MetricSubscription(MetricId metricId, MetricConnectionAtte
 
                     await using var frames = client.ReadSnapshotsAsync(cancellationToken).GetAsyncEnumerator();
                     long? frameArrival = null;
+                    var frameRemaining = FrameSilence;
                     while (true)
                     {
                         var next = frames.MoveNextAsync();
                         bool received = frameArrival is long arrival
-                            ? await WaitForFrameAsync(next.AsTask(), arrival, cancellationToken)
+                            ? await WaitForFrameAsync(next.AsTask(), arrival, frameRemaining, cancellationToken)
                             : await next;
                         if (!received) break;
                         cancellationToken.ThrowIfCancellationRequested();
                         Descriptor = client.Descriptor;
-                        Snapshot = frames.Current;
-                        frameArrival = IsMeasuredFrame(Snapshot) ? _clock.GetTimestamp() : null;
-                        ConnectionState = MetricConnectionState.Connected;
+                        var candidate = frames.Current;
+                        var isMeasured = IsMeasuredFrame(candidate);
+                        var receivedAt = isMeasured ? _clock.GetTimestamp() : (long?)null;
+                        var sourceAge = isMeasured && IsObservedInterval(candidate.MetricId)
+                            ? _clock.GetUtcNow() - candidate.ObservedAt : TimeSpan.Zero;
+                        if (sourceAge < TimeSpan.Zero || sourceAge >= FrameSilence)
+                        {
+                            Snapshot = null;
+                            frameArrival = null;
+                            ConnectionState = MetricConnectionState.Waiting;
+                        }
+                        else
+                        {
+                            Snapshot = candidate;
+                            frameArrival = receivedAt;
+                            frameRemaining = FrameSilence - sourceAge;
+                            ConnectionState = MetricConnectionState.Connected;
+                        }
                         Notify();
                     }
                     connectionAttempt.MarkUnavailable();
@@ -104,19 +120,24 @@ internal sealed class MetricSubscription(MetricId metricId, MetricConnectionAtte
     {
         Source: "PresentMon", State: MetricState.Fresh, Confidence: MetricConfidence.Measured,
         Value: { Kind: MetricValueKind.Double },
-        MetricId.Value: "game.fps.display" or "game.frametime.display" or "game.fps.display.p01"
+        MetricId.Value: "game.fps.display" or "game.frametime.display" or "game.fps.display.p01" or
+            "game.fps.display.interval" or "game.frametime.display.interval"
     };
 
-    private async ValueTask<bool> WaitForFrameAsync(Task<bool> next, long arrival, CancellationToken stop)
+    private static bool IsObservedInterval(MetricId id) => id.Value is
+        "game.fps.display.interval" or "game.frametime.display.interval";
+
+    private async ValueTask<bool> WaitForFrameAsync(
+        Task<bool> next, long arrival, TimeSpan remainingAtArrival, CancellationToken stop)
     {
         var elapsed = _clock.GetElapsedTime(arrival);
-        if (elapsed >= TimeSpan.Zero && elapsed < FrameSilence)
+        if (elapsed >= TimeSpan.Zero && elapsed < remainingAtArrival)
         {
             try
             {
-                var received = await next.WaitAsync(FrameSilence - elapsed, _clock);
+                var received = await next.WaitAsync(remainingAtArrival - elapsed, _clock);
                 // After a pause the pipe can win the race with a delayed timer callback.
-                if (!received || _clock.GetElapsedTime(arrival) < FrameSilence) return received;
+                if (!received || _clock.GetElapsedTime(arrival) < remainingAtArrival) return received;
             }
             catch (TimeoutException) { }
         }

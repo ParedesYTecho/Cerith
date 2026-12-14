@@ -206,7 +206,7 @@ public sealed class MetricCompositionTests
         CollectionAssert.AreEqual(new[] { "CPU", "ram", "cpu" }, overview.Select(row => row.Id).ToArray());
         Assert.AreEqual("0.000", overview[0].Format);
         Assert.AreEqual(saved, composition.Serialize());
-        Assert.AreEqual(4, MetricComposition.Default.OverviewRows().Length);
+        Assert.AreEqual(5, MetricComposition.Default.OverviewRows().Length);
     }
 
     [TestMethod]
@@ -246,7 +246,7 @@ public sealed class MetricCompositionTests
     public void ReconfigurationAndChangingHeightsProduceFreshPagesWithoutMutatingOldSelection()
     {
         var original = MetricComposition.Default.OverviewRows();
-        var oldPages = MetricComposition.OverviewPages([70, 70, 70, 70], 280);
+        var oldPages = MetricComposition.OverviewPages([70, 70, 70, 70, 70], 280);
         var replacement = new MetricComposition([
             new(CompositionKind.Ring, "ram.usage", "0.00", 0, 100),
             new(CompositionKind.Text, "ram.usage", "0"),
@@ -256,16 +256,16 @@ public sealed class MetricCompositionTests
         CollectionAssert.AreEqual(new[] { (0, 2, true) }, MetricComposition.OverviewPages([70, 70], 280).ToArray());
         CollectionAssert.AreEqual(new[] { (0, 1, true), (1, 1, true) },
             MetricComposition.OverviewPages([220, 70], 280).ToArray());
-        Assert.AreEqual(4, original.Length);
-        CollectionAssert.AreEqual(new[] { (0, 4, true) }, oldPages.ToArray());
+        Assert.AreEqual(5, original.Length);
+        CollectionAssert.AreEqual(new[] { (0, 4, true), (4, 1, true) }, oldPages.ToArray());
     }
 
     [TestMethod]
-    public void DefaultRoundTripPreservesSevenOrderedRows()
+    public void DefaultRoundTripPreservesEightOrderedRows()
     {
         var original = MetricComposition.Default;
         var copy = MetricComposition.Parse(Encoding.UTF8.GetBytes(original.Serialize()));
-        Assert.AreEqual(7, copy.Rows.Length);
+        Assert.AreEqual(8, copy.Rows.Length);
         CollectionAssert.AreEqual(original.Rows.ToArray(), copy.Rows.ToArray());
         Assert.AreEqual(CompositionKind.Ring, copy.Rows[2].Kind);
     }
@@ -290,8 +290,22 @@ public sealed class MetricCompositionTests
         var json = original.Serialize();
         StringAssert.Contains(json, "\"version\":1");
         CollectionAssert.AreEqual(original.Rows.ToArray(), MetricComposition.Parse(Encoding.UTF8.GetBytes(json)).Rows.ToArray());
-        Assert.AreEqual(7, MetricComposition.Default.Rows.Length);
+        Assert.AreEqual(8, MetricComposition.Default.Rows.Length);
         Assert.IsFalse(MetricComposition.Default.Rows.Any(row => row.Kind == CompositionKind.Sparkline));
+    }
+
+    [TestMethod]
+    public void DefaultsUseObservedDisplayMetricsWithoutRemappingASavedLegacyMetric()
+    {
+        var defaults = MetricComposition.Default.Rows.Select(row => row.Id).ToArray();
+        CollectionAssert.Contains(defaults, "game.fps.display.interval");
+        CollectionAssert.Contains(defaults, "game.frametime.display.interval");
+        CollectionAssert.DoesNotContain(defaults, "game.fps.display");
+        CollectionAssert.DoesNotContain(defaults, "game.frametime.display");
+
+        var composition = new MetricComposition([new(CompositionKind.Text, "game.fps.display", "0.0")]);
+        var saved = MetricComposition.Parse(Encoding.UTF8.GetBytes(composition.Serialize()));
+        Assert.AreEqual("game.fps.display", saved.Rows.Single().Id);
     }
 
     [TestMethod]

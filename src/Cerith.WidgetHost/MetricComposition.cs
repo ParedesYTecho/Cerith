@@ -159,7 +159,8 @@ internal sealed class MetricComposition
         new(CompositionKind.Bar, "cpu.total.usage", "0.0", 0, 100),
         new(CompositionKind.Ring, "cpu.total.usage", "0.0", 0, 100),
         new(CompositionKind.Text, "ram.usage", "0.0"),
-        new(CompositionKind.Text, "game.fps.display", "0.0"),
+        new(CompositionKind.Text, "game.fps.display.interval", "0.0"),
+        new(CompositionKind.Text, "game.frametime.display.interval", "0.0"),
         new(CompositionKind.Text, "ai.codex.quota.primary.remaining", "0.0"),
         new(CompositionKind.Bar, "ai.codex.quota.primary.remaining", "0.0", 0, 100)
     ]);

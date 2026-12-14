@@ -13,10 +13,12 @@ namespace Cerith.TelemetryService;
 internal sealed class PresentMonTelemetryProvider : IDisposable
 {
     private static readonly TimeSpan RetryDelay = TimeSpan.FromSeconds(5);
+    private static readonly TimeSpan IntervalWindow = TimeSpan.FromSeconds(1);
     private readonly MetricBus _bus;
     // Null with an explicit --pid: the target is then fixed for the lifetime of the service.
     private readonly Func<ForegroundSample?>? _readForeground;
     private readonly Func<TimeSpan> _clock;
+    private readonly Func<DateTimeOffset> _receiptClock;
     private readonly GameTargetSelector _selector = new();
     private int? _processId;
     private long _createdAt;
@@ -25,10 +27,19 @@ internal sealed class PresentMonTelemetryProvider : IDisposable
     private readonly Func<Process, IPresentMonCapture> _openCapture;
     private readonly Func<Process, string?> _readApplicationName;
     private readonly Func<int, Process> _getProcessById;
-    private readonly MetricDescriptor _fps = new(new MetricId("game.fps.display"), "Displayed FPS",
-        "rate", MetricValueKind.Double, unit: "FPS");
-    private readonly MetricDescriptor _frameTime = new(new MetricId("game.frametime.display"), "Displayed Frame Time",
-        "duration", MetricValueKind.Double, unit: "ms");
+    internal const string LegacyAverageSuperseded = "display_average_superseded";
+    private readonly MetricDescriptor _fps = new(new MetricId("game.fps.display.interval"), "Display interval rate",
+        "rate", MetricValueKind.Double,
+        description: "1000 divided by the mean sampled positive display-change interval in the observed 1-second window of one swap chain. Not a count of screen updates per wall-clock second.",
+        unit: "FPS");
+    private readonly MetricDescriptor _frameTime = new(new MetricId("game.frametime.display.interval"), "Display interval mean",
+        "duration", MetricValueKind.Double,
+        description: "Mean sampled positive display-change interval in the observed 1-second window of one swap chain. Non-displayed rows and unverifiable windows do not contribute.",
+        unit: "ms");
+    private readonly MetricDescriptor _legacyFps = new(new MetricId("game.fps.display"), "Legacy Displayed FPS",
+        "rate", MetricValueKind.Double, description: "History only. Add Display interval rate in Configure metrics for new measurements.", unit: "FPS");
+    private readonly MetricDescriptor _legacyFrameTime = new(new MetricId("game.frametime.display"), "Legacy Displayed Frame Time",
+        "duration", MetricValueKind.Double, description: "History only. Add Display interval mean in Configure metrics for new measurements.", unit: "ms");
     private readonly MetricDescriptor _p1 = new(new MetricId("game.fps.display.p01"), "Displayed FPS P1 (10 s)",
         "rate", MetricValueKind.Double,
         description: "PresentMon PM_STAT_PERCENTILE_01 over a requested trailing 10-second window: reciprocal of the linearly interpolated 99th percentile of display-change intervals, including zero-valued samples for non-displayed frames. Warm-up begins with the first positive displayed-change observation and resets after more than two seconds without recent evidence. PresentMon retains at most 4096 frame samples per swap chain, so actual history can be shorter.",
@@ -42,6 +53,7 @@ internal sealed class PresentMonTelemetryProvider : IDisposable
     private string? _applicationName;
     private string? _applicationErrorCode;
     private DateTimeOffset _retryAt;
+    private DateTimeOffset? _confirmedSessionAt;
     private bool _targetStopped;
     private bool _targetIdentityFailed;
     private bool _disposed;
@@ -56,7 +68,7 @@ internal sealed class PresentMonTelemetryProvider : IDisposable
     internal PresentMonTelemetryProvider(MetricRegistry registry, MetricBus bus, int? processId,
         Func<Process, IPresentMonCapture> openCapture, Func<Process, string?>? readApplicationName = null,
         Func<int, Process>? getProcessById = null, Func<ForegroundSample?>? readForeground = null,
-        Func<TimeSpan>? clock = null)
+        Func<TimeSpan>? clock = null, Func<DateTimeOffset>? receiptClock = null)
     {
         ArgumentNullException.ThrowIfNull(registry);
         _bus = bus ?? throw new ArgumentNullException(nameof(bus));
@@ -68,7 +80,9 @@ internal sealed class PresentMonTelemetryProvider : IDisposable
         _readForeground = processId is null ? readForeground : null;
         var started = Stopwatch.StartNew();
         _clock = clock ?? (() => started.Elapsed);
+        _receiptClock = receiptClock ?? (static () => DateTimeOffset.UtcNow);
         if (!registry.TryRegister(_fps) || !registry.TryRegister(_frameTime) || !registry.TryRegister(_p1) ||
+            !registry.TryRegister(_legacyFps) || !registry.TryRegister(_legacyFrameTime) ||
             !registry.TryRegister(_application))
             throw new InvalidOperationException("PresentMon metric registration failed.");
     }
@@ -87,22 +101,34 @@ internal sealed class PresentMonTelemetryProvider : IDisposable
         if (_probation)
         {
             // A capture can keep returning frames after Alt-Tab. Never use those to start a session.
-            var afterFreshFrame = _lastReading.State == MetricState.Fresh && foreground?.ProcessId == _processId
+            var afterDisplayEvidence = _lastReading.HasRecentDisplayEvidence && foreground?.ProcessId == _processId
                 ? _readForeground?.Invoke() : null;
-            SelectTarget(_selector.Observe(foreground, afterFreshFrame, _clock()));
+            SelectTarget(_selector.Observe(foreground, afterDisplayEvidence, _clock()));
             if (_processId is null) StopTarget();
         }
 
         // Open or close the history session before the frame measurements from this same poll.
-        var observedAt = DateTimeOffset.UtcNow;
+        var observedAt = _receiptClock();
         await PublishApplicationAsync(observedAt, cancellationToken).ConfigureAwait(false);
         var reading = _probation && !_targetStopped ? new PresentMonReading(MetricState.Unavailable) : _lastReading;
-        await PublishAsync(_fps, reading.State, reading.Fps, reading.ErrorCode, observedAt, cancellationToken)
+        if (reading.IntervalObservedAt is DateTimeOffset sampleAt &&
+            _confirmedSessionAt is DateTimeOffset sessionAt && sampleAt < sessionAt)
+            reading = reading with
+            {
+                State = MetricState.Unavailable, Fps = null, FrameTimeMilliseconds = null,
+                ErrorCode = PresentMonIntervalWindow.Unverified, IntervalObservedAt = null
+            };
+        var intervalObservedAt = reading.IntervalObservedAt ?? observedAt;
+        await PublishAsync(_fps, reading.State, reading.Fps, reading.ErrorCode, intervalObservedAt, cancellationToken, IntervalWindow)
             .ConfigureAwait(false);
         await PublishAsync(_frameTime, reading.State, reading.FrameTimeMilliseconds, reading.ErrorCode,
-            observedAt, cancellationToken).ConfigureAwait(false);
+            intervalObservedAt, cancellationToken, IntervalWindow).ConfigureAwait(false);
         await PublishAsync(_p1, reading.P1State, reading.P1Fps, reading.P1ErrorCode, observedAt, cancellationToken)
             .ConfigureAwait(false);
+        var legacyState = reading.State == MetricState.Stopped ? MetricState.Stopped : MetricState.Unavailable;
+        var legacyCode = legacyState == MetricState.Unavailable && !_probation ? LegacyAverageSuperseded : null;
+        await PublishAsync(_legacyFps, legacyState, null, legacyCode, observedAt, cancellationToken).ConfigureAwait(false);
+        await PublishAsync(_legacyFrameTime, legacyState, null, legacyCode, observedAt, cancellationToken).ConfigureAwait(false);
     }
 
     private void SelectTarget(GameTarget target)
@@ -121,6 +147,7 @@ internal sealed class PresentMonTelemetryProvider : IDisposable
         _applicationState = MetricState.Unavailable;
         _applicationName = null;
         _applicationErrorCode = null;
+        _confirmedSessionAt = null;
     }
 
     private void ReadNext(CancellationToken cancellationToken)
@@ -326,7 +353,8 @@ internal sealed class PresentMonTelemetryProvider : IDisposable
             IsFinitePositive(reading.P1Fps), reading.P1ErrorCode);
         return new PresentMonReading(averages.State, averages.Value,
             averages.State == MetricState.Fresh ? reading.FrameTimeMilliseconds : null,
-            averages.ErrorCode, p1.State, p1.Value, p1.ErrorCode);
+            averages.ErrorCode, p1.State, p1.Value, p1.ErrorCode, reading.HasRecentDisplayEvidence,
+            averages.State == MetricState.Fresh ? reading.IntervalObservedAt : null);
     }
 
     private static bool IsFinitePositive(double? value) =>
@@ -349,13 +377,15 @@ internal sealed class PresentMonTelemetryProvider : IDisposable
                 state = MetricState.Error;
                 errorCode = "presentmon_invalid_state";
             }
-            else errorCode = null;
+            else if (state != MetricState.Unavailable ||
+                errorCode is not (PresentMonIntervalWindow.Unverified or PresentMonIntervalWindow.Unsupported or
+                    "multiple_swap_chains")) errorCode = null;
         }
         return (state, value, errorCode);
     }
 
     private async ValueTask PublishAsync(MetricDescriptor descriptor, MetricState state, double? value,
-        string? errorCode, DateTimeOffset observedAt, CancellationToken cancellationToken)
+        string? errorCode, DateTimeOffset observedAt, CancellationToken cancellationToken, TimeSpan? window = null)
     {
         var hasValue = state == MetricState.Fresh && value.HasValue;
         var snapshot = new MetricSnapshot(descriptor.Id,
@@ -364,7 +394,8 @@ internal sealed class PresentMonTelemetryProvider : IDisposable
             state,
             hasValue ? MetricConfidence.Measured : MetricConfidence.Unknown,
             source: "PresentMon",
-            errorCode: state == MetricState.Error ? errorCode : null);
+            errorCode: state is MetricState.Error or MetricState.Unavailable ? errorCode : null)
+            { WindowDuration = window };
         await _bus.PublishAsync(snapshot, cancellationToken).ConfigureAwait(false);
     }
 
@@ -372,6 +403,7 @@ internal sealed class PresentMonTelemetryProvider : IDisposable
     {
         var state = _probation && !_targetStopped ? MetricState.Unavailable : _applicationState;
         var hasValue = state == MetricState.Fresh && _applicationName is not null;
+        _confirmedSessionAt = hasValue ? _confirmedSessionAt ?? observedAt : null;
         var snapshot = new MetricSnapshot(_application.Id,
             hasValue ? MetricValue.From(_applicationName!) : null,
             observedAt,
