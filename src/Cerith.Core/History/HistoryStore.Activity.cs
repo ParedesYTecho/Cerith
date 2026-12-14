@@ -2,6 +2,8 @@
 
 using System;
 using System.Collections.Generic;
+using System.IO;
+using System.Linq;
 
 namespace Cerith.Core.History;
 
@@ -18,6 +20,51 @@ public sealed partial class HistoryStore
         ["tokens.input", "tokens.output", "tokens.reasoning", "tokens.cache.read", "tokens.cache.write"];
 
     private readonly Dictionary<string, MetricSnapshot> _latestActivity = new(StringComparer.Ordinal);
+
+    // Keep source first so SQLite can walk the (source, at) primary key backwards without sorting.
+    // Older private aliases must not even cross the SQLite boundary. Only generate placeholders, never SQL values.
+    internal static readonly string RecentOpenCodeSql =
+        $"SELECT at, CASE WHEN model COLLATE BINARY IN ({Slots(OpenCodeActivityFields.Models.Length)}) THEN model END, " +
+        $"CASE WHEN provider COLLATE BINARY IN ({Slots(OpenCodeActivityFields.Providers.Length)}) THEN provider END, " +
+        "input, output, reasoning, cache_read, cache_write FROM ai_event " +
+        "WHERE source=? AND at>=? AND at<? ORDER BY at DESC LIMIT ?";
+
+    private static string Slots(int count) => string.Join(',', Enumerable.Repeat("?", count));
+
+    /// <summary>Saved OpenCode observations in [from, to), latest first. Not a complete activity ledger.</summary>
+    public IReadOnlyList<HistoryAiEvent> ReadRecentOpenCodeEvents(
+        DateTimeOffset from, DateTimeOffset to, int limit, out bool hasMore)
+    {
+        if (limit is < 1 or > 128) throw new ArgumentOutOfRangeException(nameof(limit));
+        using var query = _db.Prepare(RecentOpenCodeSql);
+        var index = 1;
+        foreach (var model in OpenCodeActivityFields.Models) query.Bind(index++, model);
+        foreach (var provider in OpenCodeActivityFields.Providers) query.Bind(index++, provider);
+        query.Bind(index++, OpenCodeSource);
+        query.Bind(index++, CeilingMilliseconds(from));
+        query.Bind(index++, CeilingMilliseconds(to));
+        query.Bind(index, limit + 1L);
+        var events = new List<HistoryAiEvent>();
+        while (events.Count < limit && query.Step())
+        {
+            if (!query.IsInteger(0)) throw new InvalidDataException("Invalid activity timestamp.");
+            events.Add(new HistoryAiEvent(DateTimeOffset.FromUnixTimeMilliseconds(query.Int64(0)), OpenCodeSource,
+                OpenCodeActivityFields.PublicModel(query.Text(1)), OpenCodeActivityFields.PublicProvider(query.Text(2)),
+                Count(3), Count(4), Count(5), Count(6), Count(7)));
+        }
+        hasMore = events.Count == limit && query.Step();
+        return events;
+
+        static long CeilingMilliseconds(DateTimeOffset at) =>
+            at.ToUnixTimeMilliseconds() + (at.UtcTicks % TimeSpan.TicksPerMillisecond == 0 ? 0 : 1);
+
+        long Count(int column)
+        {
+            if (query.IsInteger(column) && query.Int64(column) is >= 0 and <= OpenCodeActivityFields.MaxExactJsonInteger)
+                return query.Int64(column);
+            throw new InvalidDataException("Invalid activity token count.");
+        }
+    }
 
     /// <summary>
     /// Activity events observed in the range, oldest first. An event is one distinct "latest activity" the OpenCode collector
