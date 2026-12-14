@@ -4,15 +4,54 @@
     xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
     Title="Configure live metrics" PrimaryButtonText="Save and apply" CloseButtonText="Cancel"
     DefaultButton="Primary">
-    <ScrollViewer MaxHeight="520" VerticalScrollBarVisibility="Auto">
+    <ScrollViewer x:Name="EditorScroll" MaxHeight="520" VerticalScrollBarVisibility="Auto">
         <StackPanel Spacing="9">
+            <Grid ColumnDefinitions="*,*" ColumnSpacing="8">
+                <DropDownButton x:Name="TryLayoutButton" HorizontalAlignment="Stretch" MinWidth="0" Padding="8,4,8,6"
+                                AutomationProperties.Name="Gaming layouts"
+                                AutomationProperties.AutomationId="CompositionLayouts"
+                                AutomationProperties.HelpText="Try different Gaming rows before saving. AI rows and Sources stay unchanged.">
+                    <DropDownButton.Flyout>
+                        <MenuFlyout>
+                            <MenuFlyoutItem Text="PC essentials" Click="OnPcLayout"
+                                            AutomationProperties.AutomationId="CompositionPcLayout" />
+                            <MenuFlyoutItem Text="Game performance" Click="OnGamingLayout"
+                                            AutomationProperties.AutomationId="CompositionGamingLayout" />
+                            <MenuFlyoutItem Text="Default gaming rows" Click="OnDefaultLayout"
+                                            AutomationProperties.AutomationId="CompositionDefaultLayout" />
+                        </MenuFlyout>
+                    </DropDownButton.Flyout>
+                    <TextBlock Text="Gaming layouts" TextWrapping="Wrap" TextAlignment="Center" />
+                </DropDownButton>
+                <Button x:Name="RestoreDraftButton" Grid.Column="1" IsEnabled="False" Padding="8,4,8,6"
+                        HorizontalAlignment="Stretch" MinWidth="0" Click="OnRestoreDraft"
+                        AutomationProperties.Name="Restore draft"
+                        AutomationProperties.AutomationId="CompositionRestoreDraft"
+                        AutomationProperties.HelpText="Return to the rows and selection before trying layouts.">
+                    <TextBlock Text="Restore draft" TextWrapping="Wrap" TextAlignment="Center" />
+                </Button>
+            </Grid>
+            <TextBlock x:Name="LayoutNotice" TextWrapping="Wrap" Visibility="Collapsed"
+                       AutomationProperties.LiveSetting="Polite" />
             <ListView x:Name="RowsList" Height="156" SelectionMode="Single" SelectionChanged="OnSelected" AutomationProperties.Name="Ordered metric rows" />
-            <StackPanel Orientation="Horizontal" Spacing="8">
-                <Button Content="Add" AutomationProperties.AutomationId="CompositionAdd" Click="OnAdd" />
-                <Button Content="Remove" AutomationProperties.AutomationId="CompositionRemove" Click="OnRemove" />
-                <Button Content="Up" AutomationProperties.AutomationId="CompositionUp" Click="OnUp" />
-                <Button Content="Down" AutomationProperties.AutomationId="CompositionDown" Click="OnDown" />
-            </StackPanel>
+            <Grid ColumnDefinitions="3*,5*,Auto,Auto" ColumnSpacing="6">
+                <Button HorizontalAlignment="Stretch" Padding="4,4,4,6" Click="OnAdd"
+                        AutomationProperties.Name="Add row" AutomationProperties.AutomationId="CompositionAdd">
+                    <TextBlock Text="Add" TextWrapping="Wrap" TextAlignment="Center" />
+                </Button>
+                <Button Grid.Column="1" HorizontalAlignment="Stretch" Padding="4,4,4,6" Click="OnRemove"
+                        AutomationProperties.Name="Remove row" AutomationProperties.AutomationId="CompositionRemove">
+                    <TextBlock Text="Remove" TextWrapping="Wrap" TextAlignment="Center" />
+                </Button>
+                <Button Grid.Column="2" MinWidth="32" VerticalAlignment="Stretch" Padding="6,4" AutomationProperties.AutomationId="CompositionUp" Click="OnUp"
+                        AutomationProperties.Name="Move row up" ToolTipService.ToolTip="Move row up">
+                    <FontIcon Glyph="&#xE70E;" FontSize="14" />
+                </Button>
+                <Button Grid.Column="3" MinWidth="32" VerticalAlignment="Stretch" Padding="6,4" AutomationProperties.AutomationId="CompositionDown" Click="OnDown"
+                        AutomationProperties.Name="Move row down" ToolTipService.ToolTip="Move row down">
+                    <FontIcon Glyph="&#xE70D;" FontSize="14" />
+                </Button>
+            </Grid>
             <TextBlock Text="Component" />
             <ComboBox x:Name="KindField" SelectionChanged="OnKindChanged" AutomationProperties.Name="Component type">
                 <ComboBoxItem Content="Text"/><ComboBoxItem Content="Bar"/><ComboBoxItem Content="Ring"/><ComboBoxItem Content="Sparkline"/>

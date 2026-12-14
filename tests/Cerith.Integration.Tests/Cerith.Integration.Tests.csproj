@@ -18,6 +18,7 @@
     <Compile Include="..\..\src\Cerith.WidgetHost\MetricSubscription.cs" Link="MetricSubscription.cs" />
     <Compile Include="..\..\src\Cerith.WidgetHost\MetricComposition.cs" Link="MetricComposition.cs" />
     <Compile Include="..\..\src\Cerith.WidgetHost\WidgetWorkspaceProjection.cs" Link="WidgetWorkspaceProjection.cs" />
+    <Compile Include="..\..\src\Cerith.WidgetHost\CompositionTemplates.cs" Link="CompositionTemplates.cs" />
     <Compile Include="..\..\src\Cerith.WidgetHost\MetricSparklineSequence.cs" Link="MetricSparklineSequence.cs" />
     <Compile Include="..\..\src\Cerith.WidgetHost\SecondScreenLayout.cs" Link="SecondScreenLayout.cs" />
     <Compile Include="..\..\src\Cerith.WidgetHost\MetricCompositionStore.cs" Link="MetricCompositionStore.cs" />

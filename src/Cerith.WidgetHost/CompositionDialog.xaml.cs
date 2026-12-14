@@ -12,6 +12,7 @@ namespace Cerith.WidgetHost;
 public sealed partial class CompositionDialog : ContentDialog
 {
     private readonly List<CompositionRow> _rows;
+    private readonly CompositionTemplates _templates;
     private int _selected = -1;
     private bool _updating;
     internal MetricComposition? Result { get; private set; }
@@ -20,6 +21,7 @@ public sealed partial class CompositionDialog : ContentDialog
     {
         InitializeComponent();
         _rows = current.Rows.ToList();
+        _templates = new(_rows);
         PrimaryButtonClick += OnSave;
         Refresh(0);
     }
@@ -29,6 +31,7 @@ public sealed partial class CompositionDialog : ContentDialog
         _updating = true;
         RowsList.ItemsSource = _rows.Select((row, i) => $"{i + 1}. {row.Kind} · {row.Id}").ToArray();
         RowsList.SelectedIndex = index;
+        if (RowsList.IsLoaded && index > 0) RowsList.ScrollIntoView(RowsList.SelectedItem);
         _selected = index;
         var row = _rows[index];
         KindField.SelectedIndex = (int)row.Kind;
@@ -61,6 +64,48 @@ public sealed partial class CompositionDialog : ContentDialog
             ValidationMessage.Text = "Check MetricId, numeric format and finite increasing range.";
             return false;
         }
+    }
+
+    private void OnPcLayout(object sender, RoutedEventArgs args) =>
+        PreviewLayout(CompositionTemplates.Pc, "CPU, RAM and uptime. Requires Hardware.");
+
+    private void OnGamingLayout(object sender, RoutedEventArgs args) =>
+        PreviewLayout(CompositionTemplates.Gaming, "Display intervals and FPS P1 (10 s). Requires Gaming and PresentMon.");
+
+    private void OnDefaultLayout(object sender, RoutedEventArgs args) =>
+        PreviewLayout(CompositionTemplates.DefaultGaming, "Cerith's starting rows for Gaming.");
+
+    private void PreviewLayout(MetricComposition template, string description)
+    {
+        if (!Capture())
+        {
+            EditorScroll.UpdateLayout();
+            EditorScroll.ChangeView(null, EditorScroll.ScrollableHeight, null, disableAnimation: true);
+            return;
+        }
+        if (_templates.PreviewGaming(template, _selected) is not int firstRow)
+        {
+            LayoutNotice.Text = "This preset cannot fit beside your AI rows (16 total). Your draft is unchanged.";
+            LayoutNotice.Visibility = Visibility.Visible;
+            EditorScroll.ChangeView(null, 0, null, disableAnimation: true);
+            return;
+        }
+        Refresh(firstRow);
+        RestoreDraftButton.IsEnabled = true;
+        LayoutNotice.Text = description + " AI rows and Sources unchanged.";
+        LayoutNotice.Visibility = Visibility.Visible;
+        EditorScroll.ChangeView(null, 0, null, disableAnimation: true);
+    }
+
+    private void OnRestoreDraft(object sender, RoutedEventArgs args)
+    {
+        if (_templates.Restore() is not int index) return;
+        Refresh(index);
+        var focus = RestoreDraftButton.FocusState;
+        if (focus != FocusState.Unfocused) TryLayoutButton.Focus(focus);
+        RestoreDraftButton.IsEnabled = false;
+        LayoutNotice.Text = "Your previous draft is back.";
+        EditorScroll.ChangeView(null, 0, null, disableAnimation: true);
     }
 
     private void OnSelected(object sender, SelectionChangedEventArgs args)
