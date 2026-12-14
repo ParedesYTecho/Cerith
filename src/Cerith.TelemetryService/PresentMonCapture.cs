@@ -21,7 +21,8 @@ internal readonly record struct PresentMonReading(
     double? P1Fps = null,
     string? P1ErrorCode = null,
     bool HasRecentDisplayEvidence = false,
-    DateTimeOffset? IntervalObservedAt = null);
+    DateTimeOffset? IntervalObservedAt = null,
+    double? MaximumIntervalMilliseconds = null);
 
 internal sealed class PresentMonCaptureException(MetricState state, string errorCode) : Exception
 {
@@ -207,12 +208,12 @@ internal sealed class PresentMonCapture : IPresentMonCapture
 
         var completedUtc = DateTimeOffset.UtcNow;
         var completedQpc = Stopwatch.GetTimestamp();
-        var intervals = _intervals?.Read(completedQpc) ??
-            (MetricState.Unavailable, (double?)null, (double?)null, PresentMonIntervalWindow.Unsupported, (TimeSpan?)null);
-        var intervalObservedAt = intervals.Item5 is TimeSpan elapsed ? completedUtc - elapsed : (DateTimeOffset?)null;
-        return new PresentMonReading(intervals.Item1, intervals.Item2, intervals.Item3, intervals.Item4,
+        var (state, rate, mean, maximum, code, age) = _intervals?.Read(completedQpc) ??
+            (MetricState.Unavailable, null, null, null, PresentMonIntervalWindow.Unsupported, null);
+        var intervalObservedAt = age is TimeSpan elapsed ? completedUtc - elapsed : (DateTimeOffset?)null;
+        return new PresentMonReading(state, rate, mean, code,
             p1.Item1, p1.Item2, p1.Item3, !frameOverflow && HasRecentDisplayEvidence(_lastDisplayedQpc, completedQpc),
-            intervalObservedAt);
+            intervalObservedAt, maximum);
     }
 
     private (MetricState State, double? Value, string? ErrorCode) PollP1(long now, bool hasRecentDisplayEvidence)

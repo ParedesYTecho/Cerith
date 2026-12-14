@@ -10,6 +10,7 @@ internal sealed class PresentMonIntervalWindow(long frequency, int capacity)
 {
     internal const string Unverified = "display_interval_window_unverified";
     internal const string Unsupported = "display_interval_source_unsupported";
+    internal const double MaxIntervalMilliseconds = 2000;
 
     private readonly Queue<(long End, double Milliseconds)> _intervals = new();
     private readonly long _recent = checked(2 * frequency);
@@ -100,26 +101,31 @@ internal sealed class PresentMonIntervalWindow(long frequency, int capacity)
         _added = true;
     }
 
-    internal (MetricState State, double? Rate, double? Mean, string? Code, TimeSpan? Age) Read(long completedAt)
+    internal (MetricState State, double? Rate, double? Mean, double? Maximum, string? Code, TimeSpan? Age) Read(long completedAt)
     {
-        if (_rejected is string reason) return (MetricState.Unavailable, null, null, reason, null);
+        if (_rejected is string reason) return (MetricState.Unavailable, null, null, null, reason, null);
         if (!_added || _intervals.Count < 2 || _last - _left < frequency ||
             completedAt < _last || completedAt - _last > _fresh)
-            return (MetricState.Unavailable, null, null, Unverified, null);
+            return (MetricState.Unavailable, null, null, null, Unverified, null);
 
         var sum = 0d;
-        foreach (var item in _intervals) sum += item.Milliseconds;
+        var maximum = 0d;
+        foreach (var item in _intervals)
+        {
+            sum += item.Milliseconds;
+            maximum = Math.Max(maximum, item.Milliseconds);
+        }
         var mean = sum / _intervals.Count;
         var rate = 1000d / mean;
         return double.IsFinite(rate) && rate > 0
-            ? (MetricState.Fresh, rate, mean, null, TimeSpan.FromSeconds((completedAt - _last) / (double)frequency))
-            : (MetricState.Unavailable, null, null, Unverified, null);
+            ? (MetricState.Fresh, rate, mean, maximum, null, TimeSpan.FromSeconds((completedAt - _last) / (double)frequency))
+            : (MetricState.Unavailable, null, null, null, Unverified, null);
     }
 
     private bool TryTicks(double milliseconds, out long ticks)
     {
         ticks = 0;
-        if (!double.IsFinite(milliseconds) || milliseconds <= 0 || milliseconds > 2000d) return false;
+        if (!double.IsFinite(milliseconds) || milliseconds <= 0 || milliseconds > MaxIntervalMilliseconds) return false;
         ticks = (long)Math.Round(milliseconds * frequency / 1000d);
         return ticks > 0;
     }
