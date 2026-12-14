@@ -3,9 +3,12 @@
 using System;
 using System.Collections.Generic;
 using System.Diagnostics;
+using System.IO;
+using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
 using Cerith.Core;
+using Cerith.Core.History;
 using Cerith.TelemetryService;
 using Microsoft.VisualStudio.TestTools.UnitTesting;
 
@@ -94,6 +97,93 @@ public sealed class PresentMonTelemetryProviderTests
         Assert.AreEqual(PresentMonTelemetryProvider.LegacyAverageSuperseded, (await oldFrameTime).ErrorCode);
         Assert.IsTrue(registry.TryGet(oldFpsId, out var legacyDescriptor));
         StringAssert.Contains(legacyDescriptor!.Description!, "Display interval rate");
+    }
+
+    [TestMethod]
+    public async Task APreConfirmationIntervalCannotBecomeAHiddenSessionStatistic()
+    {
+        var start = DateTimeOffset.UnixEpoch.AddDays(1);
+        var receipt = start;
+        using var bus = new MetricBus(1);
+        var registry = new MetricRegistry();
+        using var capture = new FakeCapture(
+            new(MetricState.Fresh, 99, 10.1, P1State: MetricState.Fresh, P1Fps: 25,
+                IntervalObservedAt: start.AddMilliseconds(-250)),
+            new(MetricState.Fresh, 60, 16.67, IntervalObservedAt: start.AddMilliseconds(250)));
+        using var provider = new PresentMonTelemetryProvider(registry, bus, Environment.ProcessId, _ => capture,
+            _ => "ExampleGame", receiptClock: () => receipt);
+        var directory = Directory.CreateTempSubdirectory("cerith-display-confirmation-");
+        try
+        {
+            var path = Path.Combine(directory.FullName, "history.db");
+            using (var recorder = new HistoryRecorder(bus, HistoryStore.OpenWriter(path, registry),
+                HistoryRetention.Default, TimeSpan.FromSeconds(30), 32))
+            {
+                var (before, mean, p1, app) = await PublishAndReadAsync(provider, bus);
+                AssertValueless(before, FpsId, MetricState.Unavailable);
+                AssertValueless(mean, FrameTimeId, MetricState.Unavailable);
+                Assert.AreEqual(MetricState.Fresh, p1.State);
+                Assert.AreEqual(start, app.ObservedAt);
+                receipt = start.AddMilliseconds(500);
+                var (after, _, _, _) = await PublishAndReadAsync(provider, bus);
+                Assert.AreEqual(start.AddMilliseconds(250), after.ObservedAt);
+                recorder.Flush();
+            }
+            using var store = HistoryStore.OpenReader(path);
+            var end = start.AddSeconds(1);
+            var session = store.ReadRecentSessions(start, end, 2).Single();
+            var totals = store.ReadSessions(start, end).Single().Stats.Single(s => s.MetricId == FpsId);
+            Assert.AreEqual(1L, totals.Count);
+            Assert.AreEqual(60d, totals.Average);
+            var metric = store.ReadCatalog(numericOnly: true).Single(m => m.MetricId == FpsId);
+            var timeline = store.ReadSessionSeries(session, metric, start, end);
+            Assert.IsNotNull(timeline);
+            Assert.AreEqual(start.AddMilliseconds(250), timeline.Series.Points.Single().At);
+        }
+        finally { directory.Delete(recursive: true); }
+    }
+
+    [TestMethod]
+    public async Task UnavailableIntervalLeavesAnExplicitBreakInTheSameHistorySeries()
+    {
+        var start = DateTimeOffset.UnixEpoch.AddDays(1);
+        var receipt = start;
+        using var bus = new MetricBus(1);
+        var registry = new MetricRegistry();
+        using var capture = new FakeCapture(
+            new(MetricState.Fresh, 60, 16.67, IntervalObservedAt: start),
+            new(MetricState.Unavailable, ErrorCode: PresentMonIntervalWindow.Unverified),
+            new(MetricState.Fresh, 55, 18.18, IntervalObservedAt: start.AddMilliseconds(900)));
+        using var provider = new PresentMonTelemetryProvider(registry, bus, Environment.ProcessId, _ => capture,
+            _ => "ExampleGame", receiptClock: () => receipt);
+        var directory = Directory.CreateTempSubdirectory("cerith-display-gap-");
+        try
+        {
+            var path = Path.Combine(directory.FullName, "history.db");
+            using (var recorder = new HistoryRecorder(bus, HistoryStore.OpenWriter(path, registry),
+                HistoryRetention.Default, TimeSpan.FromSeconds(30), 32))
+            {
+                for (var poll = 0; poll < 3; poll++)
+                {
+                    receipt = start.AddMilliseconds(500 * poll);
+                    var sample = await PublishAndReadAsync(provider, bus);
+                    Assert.AreEqual(TimeSpan.FromSeconds(1), sample.Fps.WindowDuration!.Value);
+                    Assert.AreEqual(TimeSpan.FromSeconds(1), sample.FrameTime.WindowDuration!.Value);
+                    Assert.IsNull(sample.P1.WindowDuration);
+                }
+                recorder.Flush();
+            }
+            using var store = HistoryStore.OpenReader(path);
+            foreach (var id in new[] { FpsId, FrameTimeId })
+            {
+                Assert.AreEqual(1, store.ReadCatalog(numericOnly: true).Count(m => m.MetricId == id));
+                var series = store.ReadSeries(id, start, start.AddSeconds(2));
+                Assert.AreEqual(2, series.Points.Count);
+                Assert.IsFalse(series.Points[0].BreakBefore);
+                Assert.IsTrue(series.Points[1].BreakBefore);
+            }
+        }
+        finally { directory.Delete(recursive: true); }
     }
 
     [TestMethod]

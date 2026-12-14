@@ -167,17 +167,18 @@ public sealed class PresentMonIntervalWindowTests
             new() { DataOffset = 24, DataSize = 8 },
             new() { DataOffset = 32, DataSize = 1 }
         ];
-        Assert.IsTrue(PresentMonCapture.ValidFrameLayout(rows, 40));
+        Assert.IsTrue(PresentMonCapture.ValidFrameLayout(rows, 48));
         Assert.IsTrue(PresentMonCapture.ValidFrameLayout(rows[..2], 16));
+        Assert.IsFalse(PresentMonCapture.ValidFrameLayout(rows, 40));
         Assert.IsFalse(PresentMonCapture.ValidFrameLayout(rows, 32));
         Assert.IsFalse(PresentMonCapture.ValidFrameLayout(rows, 1));
         rows[4].DataSize = 8;
-        Assert.IsFalse(PresentMonCapture.ValidFrameLayout(rows, 40));
+        Assert.IsFalse(PresentMonCapture.ValidFrameLayout(rows, 48));
         rows[4].DataSize = 1;
         rows[4].DataOffset = 31;
-        Assert.IsFalse(PresentMonCapture.ValidFrameLayout(rows, 40));
+        Assert.IsFalse(PresentMonCapture.ValidFrameLayout(rows, 48));
         rows[4].DataOffset = ulong.MaxValue;
-        Assert.IsFalse(PresentMonCapture.ValidFrameLayout(rows, 40));
+        Assert.IsFalse(PresentMonCapture.ValidFrameLayout(rows, 48));
     }
 
     private static PresentMonIntervalWindow Create() => new(1000, 4096);

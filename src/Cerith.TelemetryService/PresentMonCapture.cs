@@ -206,11 +206,13 @@ internal sealed class PresentMonCapture : IPresentMonCapture
         if (TargetHasExited()) return StoppedReading();
 
         var completedUtc = DateTimeOffset.UtcNow;
-        var intervals = _intervals?.Read(Stopwatch.GetTimestamp()) ??
+        var completedQpc = Stopwatch.GetTimestamp();
+        var intervals = _intervals?.Read(completedQpc) ??
             (MetricState.Unavailable, (double?)null, (double?)null, PresentMonIntervalWindow.Unsupported, (TimeSpan?)null);
         var intervalObservedAt = intervals.Item5 is TimeSpan elapsed ? completedUtc - elapsed : (DateTimeOffset?)null;
         return new PresentMonReading(intervals.Item1, intervals.Item2, intervals.Item3, intervals.Item4,
-            p1.Item1, p1.Item2, p1.Item3, hasRecentDisplayEvidence && !frameOverflow, intervalObservedAt);
+            p1.Item1, p1.Item2, p1.Item3, !frameOverflow && HasRecentDisplayEvidence(_lastDisplayedQpc, completedQpc),
+            intervalObservedAt);
     }
 
     private (MetricState State, double? Value, string? ErrorCode) PollP1(long now, bool hasRecentDisplayEvidence)
@@ -382,7 +384,8 @@ internal sealed class PresentMonCapture : IPresentMonCapture
 
     internal static bool ValidFrameLayout(QueryElement[] elements, uint rowSize)
     {
-        if (rowSize is 0 or > 64 || elements.Length is not (2 or 5)) return false;
+        if (rowSize is 0 or > 64 || rowSize % DynamicQueryRowAlignment != 0 || elements.Length is not (2 or 5))
+            return false;
         ulong end = 0;
         for (var i = 0; i < elements.Length; i++)
         {
