@@ -19,7 +19,7 @@ internal sealed class TrayIcon : IDisposable
     private const uint MfString = 0, MfGray = 1, MfChecked = 0x8, MfSeparator = 0x800;
     private const uint TpmRightButton = 2, TpmReturnCmd = 0x100;
     private const uint IdToggleVisible = 1, IdToggleCompact = 2, IdQuit = 3, IdStartup = 4, IdHistory = 5;
-    private const uint IdPreview = 6, IdHidePreview = 7;
+    private const uint IdPreview = 6, IdHidePreview = 7, IdSetScreen = 8;
     private static readonly IntPtr IdiApplication = 32512;
     private static readonly UIntPtr SubclassId = 1;
 
@@ -28,6 +28,8 @@ internal sealed class TrayIcon : IDisposable
     private readonly Func<bool> _isCompact;
     private readonly Action _toggleCompact;
     private readonly Action _showHistory;
+    private readonly Func<(bool Available, bool Open)> _screenState;
+    private readonly Func<bool, bool> _trySetScreen;
     private readonly IntPtr _hwnd;
     private readonly IntPtr _icon;
     private readonly bool _ownsIcon;
@@ -35,13 +37,16 @@ internal sealed class TrayIcon : IDisposable
     private readonly SubclassProc _callback;
     private bool _disposed;
 
-    internal TrayIcon(Window window, Func<bool> isCompact, Action toggleCompact, Action showHistory)
+    internal TrayIcon(Window window, Func<bool> isCompact, Action toggleCompact, Action showHistory,
+        Func<(bool Available, bool Open)> screenState, Func<bool, bool> trySetScreen)
     {
         _window = window;
         _preview = new OverlayPreview(window);
         _isCompact = isCompact;
         _toggleCompact = toggleCompact;
         _showHistory = showHistory;
+        _screenState = screenState;
+        _trySetScreen = trySetScreen;
         _hwnd = WinRT.Interop.WindowNative.GetWindowHandle(window);
         _ownsIcon = ExtractIconExW(Environment.ProcessPath, 0, IntPtr.Zero, out _icon, 1) > 0 && _icon != IntPtr.Zero;
         if (!_ownsIcon) _icon = LoadIconW(IntPtr.Zero, IdiApplication);
@@ -87,17 +92,21 @@ internal sealed class TrayIcon : IDisposable
         if (message == CallbackMessage)
         {
             var mouse = (uint)(lParam.ToInt64() & 0xFFFF);
-            if (mouse == WmLButtonUp) ToggleVisible();
+            if (mouse == WmLButtonUp) ApplyVisibility(VisibilityAction());
             else if (mouse == WmRButtonUp) ShowMenu();
         }
         else if (message == _taskbarCreated) AddIcon();
         return DefSubclassProc(hwnd, message, wParam, lParam);
     }
 
-    private void ToggleVisible()
+    private TrayVisibilityAction VisibilityAction() => TrayWindowVisibility.Next(_window.AppWindow.IsVisible,
+        _window.AppWindow.Presenter is OverlappedPresenter { State: OverlappedPresenterState.Minimized });
+
+    private void ApplyVisibility(TrayVisibilityAction action)
     {
-        if (_window.AppWindow.IsVisible) _window.AppWindow.Hide();
-        else Show();
+        if (_disposed) return;
+        if (action != TrayVisibilityAction.Hide) Show();
+        else if (VisibilityAction() == TrayVisibilityAction.Hide) _window.AppWindow.Hide();
     }
 
     internal void Show()
@@ -114,9 +123,13 @@ internal sealed class TrayIcon : IDisposable
         if (menu == IntPtr.Zero) return;
         try
         {
-            AppendMenuW(menu, MfString, IdToggleVisible, _window.AppWindow.IsVisible ? "Hide" : "Show");
+            var visibility = VisibilityAction();
+            AppendMenuW(menu, MfString, IdToggleVisible, visibility.ToString());
             AppendMenuW(menu, MfString, IdHistory, "History");
             AppendMenuW(menu, MfString, IdToggleCompact, _isCompact() ? "Expand" : "Compact");
+            var screen = _screenState();
+            AppendMenuW(menu, screen.Available ? MfString : MfGray, IdSetScreen,
+                screen.Open ? "Back to widget" : "Show second screen");
             var startsWithWindows = StartupRegistration.IsEnabled();
             AppendMenuW(menu, startsWithWindows ? MfChecked : MfString, IdStartup, "Start with Windows");
             AppendMenuW(menu, MfSeparator, 0, null);
@@ -130,15 +143,22 @@ internal sealed class TrayIcon : IDisposable
                 preview.Hide ? IdHidePreview : IdPreview, preview.Label);
             var command = TrackPopupMenuEx(menu, TpmRightButton | TpmReturnCmd, point.X, point.Y, _hwnd, IntPtr.Zero);
             PostMessageW(_hwnd, WmNull, IntPtr.Zero, IntPtr.Zero);
-            if (command == IdToggleVisible) ToggleVisible();
+            if (command == IdToggleVisible) ApplyVisibility(visibility);
             else if (command == IdHistory) _showHistory();
             else if (command == IdToggleCompact) _toggleCompact();
+            else if (command == IdSetScreen) ApplyScreen(!screen.Open);
             else if (command == IdPreview && !_disposed) _preview.Start();
             else if (command == IdHidePreview) _preview.Dismiss();
             else if (command == IdStartup) ToggleStartup(!startsWithWindows);
             else if (command == IdQuit) _window.Close();
         }
         finally { DestroyMenu(menu); }
+    }
+
+    private void ApplyScreen(bool show)
+    {
+        if (_disposed || !_trySetScreen(show)) return;
+        if (VisibilityAction() != TrayVisibilityAction.Hide) Show();
     }
 
     private static void ToggleStartup(bool enabled)

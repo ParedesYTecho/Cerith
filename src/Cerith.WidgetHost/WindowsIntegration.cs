@@ -6,6 +6,14 @@ using Microsoft.Win32;
 
 namespace Cerith.WidgetHost;
 
+internal enum TrayVisibilityAction { Show, Restore, Hide }
+
+internal static class TrayWindowVisibility
+{
+    internal static TrayVisibilityAction Next(bool visible, bool minimized) =>
+        minimized ? TrayVisibilityAction.Restore : visible ? TrayVisibilityAction.Hide : TrayVisibilityAction.Show;
+}
+
 /// <summary>Per-user start with Windows through the Run key. Off until the user turns it on.</summary>
 [SupportedOSPlatform("windows")]
 internal static class StartupRegistration
