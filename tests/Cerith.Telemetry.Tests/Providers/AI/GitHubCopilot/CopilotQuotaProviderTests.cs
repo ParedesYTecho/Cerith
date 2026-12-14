@@ -404,6 +404,125 @@ public sealed class CopilotQuotaProviderTests
     }
 
     [TestMethod]
+    public async Task SameOwnerCheckCannotSwallowAnAccountResetDuringRetryAfter()
+    {
+        const string payload = """
+            {"id":24680,"quota_reset_date_utc":"2026-10-01T00:01:30Z",
+             "quota_snapshots":{"chat":{"unlimited":false,"percent_remaining":73}}}
+            """;
+        using var context = new RegistryAndBus();
+        var time = new TestTimeProvider(InitialUtc);
+        var requests = new List<CopilotGhRequest>();
+        var script = new Queue<ScriptedResponse>();
+        EnqueueSuccessfulRound(script, 24680, payload);
+        EnqueueRateLimitedRound(script, 24680, 1200);
+        EnqueueOwnerObservation(script, 24680);
+        using var provider = new CopilotQuotaProvider(context.Registry, context.Bus,
+            CreateScriptedAcquirer(script, requests), time);
+        var latest = new Dictionary<string, MetricSnapshot>();
+        using var tap = context.Bus.Tap(s => latest[s.MetricId.Value] = s);
+        await provider.PollOnceAsync();
+        time.Advance(CopilotQuotaProvider.PollInterval);
+        await provider.PollOnceAsync();
+        Assert.AreEqual(MetricState.Stale, latest[AccountResetId].State);
+
+        time.Advance(TimeSpan.FromSeconds(30));
+        await provider.ObserveOwnerOnceAsync();
+        time.Advance(TimeSpan.FromSeconds(1));
+        await provider.ObserveValidityOnceAsync();
+        Assert.AreEqual(MetricState.Unavailable, latest[AccountResetId].State);
+        Assert.AreEqual("reset_elapsed", latest[AccountResetId].ErrorCode);
+        Assert.IsNull(latest[AccountResetId].Value);
+        Assert.AreEqual(MetricState.Stale, latest[ChatPercentId].State);
+        Assert.AreEqual(InitialUtc, latest[ChatPercentId].ObservedAt);
+
+        latest.Clear();
+        await provider.ObserveValidityOnceAsync();
+        await provider.PollOnceAsync();
+        Assert.AreEqual(0, latest.Count, "An unchanged check must not republish the transition.");
+        Assert.AreEqual(11, requests.Count);
+        Assert.AreEqual(2, requests.Count(r => r == CopilotGhRequest.Quota));
+    }
+
+    [TestMethod]
+    public async Task OwnerChangeClearsDisplayedBackoffValuesBeforeAnotherAcquisition()
+    {
+        using var context = new RegistryAndBus();
+        var time = new TestTimeProvider(InitialUtc);
+        var requests = new List<CopilotGhRequest>();
+        var script = new Queue<ScriptedResponse>();
+        EnqueueSuccessfulRound(script, 24680, QuotaPayload(24680));
+        EnqueueRateLimitedRound(script, 24680, 1200);
+        EnqueueOwnerObservation(script, 13579);
+        using var provider = new CopilotQuotaProvider(context.Registry, context.Bus,
+            CreateScriptedAcquirer(script, requests), time);
+        var latest = new Dictionary<string, MetricSnapshot>();
+        using var tap = context.Bus.Tap(s => latest[s.MetricId.Value] = s);
+        await provider.PollOnceAsync();
+        time.Advance(CopilotQuotaProvider.PollInterval);
+        await provider.PollOnceAsync();
+        Assert.AreEqual(MetricState.Stale, latest[ChatPercentId].State);
+
+        time.Advance(TimeSpan.FromSeconds(30));
+        await provider.ObserveOwnerOnceAsync();
+        time.Advance(TimeSpan.FromSeconds(1));
+        await provider.ObserveValidityOnceAsync();
+        Assert.AreEqual(MetricState.Unavailable, latest[ChatPercentId].State);
+        Assert.IsTrue(latest.Values.All(s => s.Value is null));
+        Assert.AreEqual(11, requests.Count);
+    }
+
+    [TestMethod]
+    public async Task ResetAtPollStartPublishesBeforeAHeldAcquisitionCompletes()
+    {
+        using var context = new RegistryAndBus();
+        var time = new TestTimeProvider(InitialUtc);
+        var reset = InitialUtc + CopilotQuotaProvider.PollInterval;
+        var entered = NewSignal();
+        var release = NewSignal();
+        int polls = 0;
+        var acquirer = new CopilotQuotaAcquirer(async (request, token) =>
+        {
+            if (request == CopilotGhRequest.AuthStatus && ++polls == 2)
+            {
+                entered.TrySetResult();
+                await release.Task.WaitAsync(token);
+            }
+            return Encoding.UTF8.GetBytes(request switch
+            {
+                CopilotGhRequest.AuthStatus => """{"state":"success"}""",
+                CopilotGhRequest.AuthenticatedUser => """{"id":24680}""",
+                CopilotGhRequest.Quota => QuotaPayload(24680, reset),
+                _ => throw new InvalidOperationException()
+            });
+        });
+        using var provider = new CopilotQuotaProvider(context.Registry, context.Bus, acquirer, time);
+        var latest = new Dictionary<string, MetricSnapshot>();
+        using var tap = context.Bus.Tap(s => latest[s.MetricId.Value] = s);
+        await provider.PollOnceAsync();
+        Assert.AreEqual(MetricState.Fresh, latest[ChatPercentId].State);
+        time.Advance(CopilotQuotaProvider.PollInterval);
+        var held = provider.PollOnceAsync();
+        try
+        {
+            await entered.Task.WaitAsync(TimeSpan.FromSeconds(2));
+            time.Advance(TimeSpan.FromSeconds(1));
+            await provider.ObserveValidityOnceAsync();
+            Assert.IsFalse(held.IsCompleted);
+            Assert.AreEqual(MetricState.Unavailable, latest[ChatPercentId].State);
+            Assert.AreEqual("reset_elapsed", latest[ChatPercentId].ErrorCode);
+            Assert.IsNull(latest[ChatPercentId].Value);
+            Assert.IsNull(latest[ChatResetId].Value);
+        }
+        finally
+        {
+            release.TrySetResult();
+            await held.WaitAsync(TimeSpan.FromSeconds(2));
+        }
+        Assert.IsNull(latest[ChatPercentId].Value, "The late response must not restore an expired bucket.");
+    }
+
+    [TestMethod]
     public async Task ResetCrossingExpiresBucketCacheWithoutShorteningRetryAfter()
     {
         using var context = new RegistryAndBus();

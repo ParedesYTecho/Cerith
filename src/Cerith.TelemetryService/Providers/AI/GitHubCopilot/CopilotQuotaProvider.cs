@@ -49,6 +49,7 @@ internal sealed class CopilotQuotaProvider : IDisposable
     private long _lastTimestamp;
     private long _accountGeneration;
     private long _publicationGeneration;
+    private bool _validityPending;
     private long _nextPollTimestamp;
     private int _consecutiveFailures;
     private int _runStarted;
@@ -279,8 +280,7 @@ internal sealed class CopilotQuotaProvider : IDisposable
         {
             if (Volatile.Read(ref _disposed) != 0) return;
 
-            _ = ObserveClockAndExpire(now, timestamp);
-            _ = MarkCacheStale(timestamp);
+            RefreshValidityLocked(now, timestamp);
             if (StringComparer.Ordinal.Equals(_activeAccountKey, observedAccountKey)) return;
 
             _accountGeneration++;
@@ -294,6 +294,7 @@ internal sealed class CopilotQuotaProvider : IDisposable
             _emptyObservedAt = now;
             _consecutiveFailures = 0;
             _nextPollTimestamp = timestamp;
+            _validityPending = true;
             _publicationGeneration++;
             cancelAcquisition = _activeAcquisitionStop;
             cancelPublication = _activePublicationStop;
@@ -321,9 +322,8 @@ internal sealed class CopilotQuotaProvider : IDisposable
         lock (_stateGate)
         {
             if (Volatile.Read(ref _disposed) != 0) return null;
-            var changed = ObserveClockAndExpire(now, timestamp);
-            changed |= MarkCacheStale(timestamp);
-            return changed ? BeginPublicationLocked(now, timestamp, cancellationToken) : null;
+            RefreshValidityLocked(now, timestamp);
+            return _validityPending ? BeginPublicationLocked(now, timestamp, cancellationToken) : null;
         }
     }
 
@@ -340,17 +340,15 @@ internal sealed class CopilotQuotaProvider : IDisposable
 
         var now = _timeProvider.GetUtcNow();
         var timestamp = _timeProvider.GetTimestamp();
-        bool timedChange;
         bool requestDue;
         long requestAccountGeneration;
         lock (_stateGate)
         {
-            timedChange = ObserveClockAndExpire(now, timestamp);
-            timedChange |= MarkCacheStale(timestamp);
+            RefreshValidityLocked(now, timestamp);
             requestDue = timestamp >= _nextPollTimestamp;
             requestAccountGeneration = _accountGeneration;
             if (!requestDue)
-                return timedChange ? BeginPublicationLocked(now, timestamp, cancellationToken) : null;
+                return _validityPending ? BeginPublicationLocked(now, timestamp, cancellationToken) : null;
         }
 
         using var acquisitionStop = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
@@ -432,8 +430,7 @@ internal sealed class CopilotQuotaProvider : IDisposable
                 ApplyFailureLocked(failure!, now, timestamp);
             }
 
-            _ = ObserveClockAndExpire(now, timestamp);
-            _ = MarkCacheStale(timestamp);
+            RefreshValidityLocked(now, timestamp);
             return BeginPublicationLocked(now, timestamp, cancellationToken);
         }
     }
@@ -503,6 +500,14 @@ internal sealed class CopilotQuotaProvider : IDisposable
             _cache.TryAdd(id, new CachedMetric(MetricValue.From(pair.Value), observedAt, timestamp,
                 pair.Key, null, FromFreeCounters: true));
         }
+    }
+
+    private void RefreshValidityLocked(DateTimeOffset now, long timestamp)
+    {
+        // An owner check or a poll about to wait on I/O can be the first to observe an expiry.
+        // Keep the transition pending, not the old owner's snapshots.
+        _validityPending |= ObserveClockAndExpire(now, timestamp);
+        _validityPending |= MarkCacheStale(timestamp);
     }
 
     private bool ObserveClockAndExpire(DateTimeOffset utcNow, long timestamp)
@@ -577,6 +582,7 @@ internal sealed class CopilotQuotaProvider : IDisposable
         _activePublicationStop = stop;
         var generation = ++_publicationGeneration;
         var snapshots = BuildSnapshotsLocked(now, timestamp);
+        _validityPending = false;
         return new PendingPublication(snapshots, stop, generation);
     }
 

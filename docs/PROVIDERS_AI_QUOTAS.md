@@ -360,6 +360,13 @@ gives individual category clocks precedence. Cerith displays the account reset o
 
 An elapsed account clock disappears independently of the category percentages. A missing or malformed clock in a successful response clears the previous one without discarding valid percentages. No extra request, grant or settings change is needed. The timestamp is eligible for raw history under the existing optional history grant, not a numeric balance chart.
 
+If an owner check during backoff or a poll just starting a slow request
+observes an expiry first, the next local validity check can still publish
+the current account state without shortening that account's `Retry-After`.
+A detected owner change invalidates the previous values; the check can
+publish an empty state before the next request finishes. These cases use
+a synthetic clock and transport, not a live account.
+
 | MetricId | Kind / unit / semantic type | Source meaning |
 | --- | --- | --- |
 | `ai.github_copilot.billing.token_based` | boolean / none / billing_mode | Direct, optional account `token_based_billing` indicator. |
