@@ -178,6 +178,7 @@ public sealed partial class SourceSelector : UserControl
         "kiro" => ("Kiro", "Run kiro-cli 3.9.0+ with its existing sign-in. It may contact Kiro. The IDE alone is not enough."),
         "command-code" => ("Command Code", "Use an API key from the environment or CLI auth file to request quota and plan details from Command Code."),
         "qoder-cn" => ("Qoder CN", "Run the signed Qoder CN CLI on PATH, not Qoder International. It may contact Qoder."),
+        "mistral-billing" => ("Mistral API and Vibe Code", "Uses the Cerith/Mistral/Billing generic credential from Windows Credential Manager. The API key needs organization usage permission. Reads budgets, never runs a model."),
         _ => throw new InvalidOperationException("Missing source disclosure.")
     };
 }
