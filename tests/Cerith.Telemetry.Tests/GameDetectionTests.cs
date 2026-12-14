@@ -18,16 +18,27 @@ namespace Cerith.Telemetry.Tests;
 [TestClass]
 public sealed class GameDetectionTests
 {
-    private static readonly ForegroundSample Game = new(new(11, 12, 100, true), "SomeGame", 101);
-    private static readonly ForegroundSample OtherGame = new(new(21, 22, 200, true), "OtherGame", 201);
-    private static readonly ForegroundSample Desktop = new(new(31, 32, 300, false), "SomeEditor", 301);
+    private static readonly MonitorCoverage Display = new(1018, -1920, 0, 0, 1080);
+    private static readonly ForegroundSample Game = new(new(11, 12, 100, Display), "SomeGame", 101);
+    private static readonly ForegroundSample OtherGame = new(new(21, 22, 200, Display), "OtherGame", 201);
+    private static readonly ForegroundSample Desktop = new(new(31, 32, 300, default), "SomeEditor", 301);
 
     private static TimeSpan Seconds(double value) => TimeSpan.FromSeconds(value);
+
+    private static ForegroundSample ChangedMonitor(ForegroundSample sample, bool handleOnly) =>
+        sample with
+        {
+            Window = sample.Window with
+            {
+                Monitor = handleOnly ? Display with { Handle = 1019 }
+                    : Display with { Left = 0, Top = -1080, Right = 1920, Bottom = 0 }
+            }
+        };
 
     private static ForegroundSample CurrentGame()
     {
         using var self = Process.GetCurrentProcess();
-        return new(new(1, 2, self.Id, true), "SomeGame", self.StartTime.ToFileTimeUtc());
+        return new(new(1, 2, self.Id, Display), "SomeGame", self.StartTime.ToFileTimeUtc());
     }
 
     [TestMethod]
@@ -37,6 +48,7 @@ public sealed class GameDetectionTests
         using var target = GameProcess.OpenTarget(sample.ProcessId);
         Assert.IsTrue(sample.CreatedAt > 0 && GameProcess.CreatedAt(sample.ProcessId) == sample.CreatedAt);
         Assert.IsTrue(GameProcess.CreatedAt(target) == sample.CreatedAt);
+        Assert.AreEqual(nameof(MonitorCoverage), sample.Window.Monitor.ToString());
         Assert.AreEqual(nameof(ForegroundWindow), sample.Window.ToString());
         Assert.AreEqual(nameof(ForegroundSample), sample.ToString());
         Assert.AreEqual(nameof(GameTarget), new GameTarget(sample.ProcessId, false, sample.CreatedAt).ToString());
@@ -48,7 +60,7 @@ public sealed class GameDetectionTests
         var probe = new ForegroundProbe();
         var first = Game.Window;
         foreach (var changed in new ForegroundWindow?[] { null, OtherGame.Window,
-            first with { Handle = 13 }, first with { ThreadId = 14 }, first with { CoversMonitor = false } })
+            first with { Handle = 13 }, first with { ThreadId = 14 }, first with { Monitor = default } })
         {
             var calls = 0;
             Assert.IsNull(probe.ReadStable(() => ++calls == 1 ? first : changed, _ => 1, _ => "Game"));
@@ -78,6 +90,78 @@ public sealed class GameDetectionTests
             selector.Next(Game, true, Seconds(0));
             Assert.IsNull(selector.Next(changed, true, Seconds(2)).ProcessId);
             Assert.AreEqual(changed.CreatedAt, selector.Next(changed, true, Seconds(4)).CreatedAt);
+        }
+    }
+
+    [TestMethod]
+    [DataRow(true)]
+    [DataRow(false)]
+    public void MonitorChangeDuringTheReadInvalidatesTheForegroundSample(bool handleOnly)
+    {
+        var probe = new ForegroundProbe();
+        var moved = ChangedMonitor(Game, handleOnly);
+        var calls = 0;
+        Assert.IsNull(probe.ReadStable(() => ++calls == 1 ? Game.Window : moved.Window,
+            _ => Game.CreatedAt, _ => Game.ProcessName));
+        Assert.AreEqual(2, calls);
+        Assert.AreEqual(moved, probe.ReadStable(() => moved.Window, _ => moved.CreatedAt, _ => moved.ProcessName));
+    }
+
+    [TestMethod]
+    [DataRow(true)]
+    [DataRow(false)]
+    public void MonitorChangeRestartsDwellForTheSameWindow(bool handleOnly)
+    {
+        var selector = new GameTargetSelector();
+        var moved = ChangedMonitor(Game, handleOnly);
+        Assert.IsNull(selector.Next(Game, true, Seconds(0)).ProcessId);
+        Assert.IsNull(selector.Next(moved, true, Seconds(2)).ProcessId);
+        Assert.AreEqual(new GameTarget(Game.ProcessId, true, Game.CreatedAt), selector.Next(moved, true, Seconds(4)));
+    }
+
+    [TestMethod]
+    [DataRow(true, true)]
+    [DataRow(true, false)]
+    [DataRow(false, true)]
+    [DataRow(false, false)]
+    public void MonitorChangeCannotCombineProofAcrossPollsOrWithinOnePoll(bool handleOnly, bool duringPoll)
+    {
+        var selector = Probing();
+        var moved = ChangedMonitor(Game, handleOnly);
+        Step(selector, Game, true, true, Seconds(3));
+        Step(selector, Game, true, true, Seconds(5));
+
+        var before = duringPoll ? Game : moved;
+        selector.Next(before, true, Seconds(6));
+        Assert.IsTrue(selector.Observe(before, moved, Seconds(6)).Probation);
+        var restarted = duringPoll ? 7 : 6;
+        if (duringPoll) Assert.IsTrue(Step(selector, moved, true, true, Seconds(restarted)).Probation);
+        Assert.IsTrue(Step(selector, moved, true, true, Seconds(restarted + 2)).Probation);
+        Assert.AreEqual(new GameTarget(Game.ProcessId, false, Game.CreatedAt),
+            Step(selector, moved, true, true, Seconds(restarted + 3)));
+    }
+
+    [TestMethod]
+    public void MissingOrInvalidMonitorCannotSupplyDwellOrProof()
+    {
+        foreach (var monitor in new[] { Display with { Handle = 0 }, Display with { Right = Display.Left },
+            Display with { Bottom = Display.Top - 1 } })
+        {
+            var invalid = Game with { Window = Game.Window with { Monitor = monitor } };
+            Assert.IsNull(new ForegroundProbe().ReadStable(() => invalid.Window, _ => invalid.CreatedAt, _ => invalid.ProcessName));
+            var selector = new GameTargetSelector();
+            Assert.IsNull(selector.Next(Game, true, Seconds(0)).ProcessId);
+            Assert.IsNull(selector.Next(invalid, true, Seconds(2)).ProcessId);
+            Assert.IsNull(selector.Next(invalid, true, Seconds(4)).ProcessId);
+            Assert.IsNull(selector.Next(Game, true, Seconds(5)).ProcessId);
+            Assert.AreEqual(new GameTarget(Game.ProcessId, true, Game.CreatedAt), selector.Next(Game, true, Seconds(7)));
+            Step(selector, Game, true, true, Seconds(8));
+            Step(selector, Game, true, true, Seconds(10));
+            Assert.IsTrue(Step(selector, invalid, true, true, Seconds(11)).Probation);
+            Assert.IsTrue(Step(selector, Game, true, true, Seconds(12)).Probation);
+            Assert.IsTrue(Step(selector, Game, true, true, Seconds(14)).Probation);
+            Assert.AreEqual(new GameTarget(Game.ProcessId, false, Game.CreatedAt),
+                Step(selector, Game, true, true, Seconds(15)));
         }
     }
 
@@ -120,7 +204,7 @@ public sealed class GameDetectionTests
             Game with { Window = Game.Window with { ProcessId = 999 } },
             Game with { Window = Game.Window with { Handle = 35 } },
             Game with { Window = Game.Window with { ThreadId = 36 } },
-            Game with { Window = Game.Window with { CoversMonitor = false } } })
+            Game with { Window = Game.Window with { Monitor = default } } })
         {
             var selector = Probing();
             Step(selector, Game, true, true, Seconds(3));
@@ -135,20 +219,25 @@ public sealed class GameDetectionTests
     }
 
     [TestMethod]
-    [DataRow(false)]
-    [DataRow(true)]
-    public async Task OnlyFreshProbationFramesRecheckTheForegroundAfterPolling(bool loseFocusDuringPoll)
+    [DataRow(false, false)]
+    [DataRow(true, false)]
+    [DataRow(false, true)]
+    public async Task OnlyFreshProbationFramesRecheckTheForegroundAfterPolling(bool loseFocusDuringPoll, bool changeMonitorDuringPoll)
     {
         using var bus = new MetricBus(1);
         var game = CurrentGame();
         ForegroundSample? foreground = game;
         var reads = 0;
         var tick = 0;
-        var confirmation = loseFocusDuringPoll ? 17 : 10;
+        var confirmation = loseFocusDuringPoll || changeMonitorDuringPoll ? 17 : 10;
         using var provider = new PresentMonTelemetryProvider(new MetricRegistry(), bus, null,
             _ => new Capture(() =>
             {
-                if (loseFocusDuringPoll && tick == 10) foreground = null;
+                if (tick == 10)
+                {
+                    if (loseFocusDuringPoll) foreground = null;
+                    if (changeMonitorDuringPoll) foreground = ChangedMonitor(game, handleOnly: true);
+                }
                 return true;
             }), _ => "SomeGame",
             readForeground: () => { reads++; return foreground; }, clock: () => Seconds(tick * 0.5));
@@ -181,6 +270,8 @@ public sealed class GameDetectionTests
         Step(selector, Game, true, true, Seconds(5));
         var confirmed = Step(selector, Game, true, true, Seconds(6));
         Assert.AreEqual(new GameTarget(100, false, Game.CreatedAt), confirmed);
+        Assert.AreEqual(confirmed, Step(selector, ChangedMonitor(Game, handleOnly: true), true, true, Seconds(6.125)));
+        Assert.AreEqual(confirmed, Step(selector, ChangedMonitor(Game, handleOnly: false), true, true, Seconds(6.25)));
         var reparented = Game with { Window = Game.Window with { Handle = 31 } };
         Assert.AreEqual(confirmed, Step(selector, reparented, true, true, Seconds(6.5)));
         var replacement = reparented with { CreatedAt = 102 };
