@@ -15,6 +15,7 @@ internal sealed class KiroQuotaProvider : IDisposable
     internal static readonly TimeSpan PollInterval = TimeSpan.FromMinutes(1);
     internal static readonly TimeSpan StaleAfter = TimeSpan.FromMinutes(2);
     internal static readonly TimeSpan MaximumCacheAge = TimeSpan.FromMinutes(15);
+    private static readonly TimeSpan PublishInterval = TimeSpan.FromSeconds(5);
     private static readonly TimeSpan StoppedPublishTimeout = TimeSpan.FromMilliseconds(250);
     private static readonly TimeSpan WorkerDrainTimeout = TimeSpan.FromSeconds(1);
     private const string Source = "Kiro.Usage.ACP.v3";
@@ -320,6 +321,10 @@ internal sealed class KiroQuotaProvider : IDisposable
 
     private async Task PublishLoopAsync(CancellationToken cancellationToken)
     {
+        // MetricBus has no replay. Wake only this publisher for late readers;
+        // a slow write coalesces ticks and never starts another ACP query.
+        await using var timer = _timeProvider.CreateTimer(static state => ((KiroQuotaProvider)state!).SignalPublish(),
+            this, PublishInterval, PublishInterval);
         while (true)
         {
             await _publishSignal.WaitAsync(cancellationToken).ConfigureAwait(false);
@@ -605,10 +610,11 @@ internal sealed class KiroQuotaProvider : IDisposable
 
     private MetricSnapshot[] CreateSnapshotsLocked(long timestamp)
     {
+        var now = _timeProvider.GetUtcNow();
         var snapshots = new MetricSnapshot[_descriptors.Length];
         for (var index = 0; index < snapshots.Length; index++)
         {
-            var point = ResolvePointLocked(index, timestamp, out var observedAt);
+            var point = ResolvePointLocked(index, timestamp, now, out var observedAt);
             var confidence = point.Value.HasValue ? MetricConfidence.Measured : MetricConfidence.Unknown;
             snapshots[index] = new MetricSnapshot(_descriptors[index].Id, point.Value, observedAt, point.State,
                 confidence, Source, point.ErrorCode) { Scope = _identityFingerprint is null ? null : _scope };
@@ -616,7 +622,7 @@ internal sealed class KiroQuotaProvider : IDisposable
         return snapshots;
     }
 
-    private KiroMetricPoint ResolvePointLocked(int index, long timestamp, out DateTimeOffset observedAt)
+    private KiroMetricPoint ResolvePointLocked(int index, long timestamp, DateTimeOffset now, out DateTimeOffset observedAt)
     {
         var cached = _cache[index];
         if (cached is null)
@@ -628,8 +634,12 @@ internal sealed class KiroQuotaProvider : IDisposable
         observedAt = cached.ObservedAt;
         var age = _timeProvider.GetElapsedTime(cached.Timestamp, timestamp);
         if (age < TimeSpan.Zero) return KiroMetricPoint.Error("clock_invalid");
-        if (cached.ValidFor is TimeSpan validFor && age >= validFor)
+        if (cached.ValidFor is TimeSpan validFor && (age >= validFor || now - observedAt >= validFor))
+        {
+            // A later clock correction must not resurrect this period.
+            if (validFor > TimeSpan.Zero) _cache[index] = cached with { ValidFor = TimeSpan.Zero };
             return KiroMetricPoint.Unavailable("reset_elapsed");
+        }
         if (age >= _maximumCacheAge) return KiroMetricPoint.Unavailable("cache_expired");
 
         var value = cached.Value;

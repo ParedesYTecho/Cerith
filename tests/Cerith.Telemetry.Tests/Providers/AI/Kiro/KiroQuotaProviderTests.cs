@@ -12,7 +12,9 @@ using System.Text.Json;
 using System.Threading;
 using System.Threading.Tasks;
 using Cerith.Core;
+using Cerith.TelemetryService;
 using Cerith.TelemetryService.Providers.AI.Kiro;
+using Cerith.WidgetHost;
 using Microsoft.VisualStudio.TestTools.UnitTesting;
 
 namespace Cerith.Telemetry.Tests.Providers.AI.Kiro;
@@ -828,6 +830,99 @@ public sealed class KiroQuotaProviderTests
     }
 
     [TestMethod]
+    [DataRow("fresh")]
+    [DataRow("stale")]
+    [DataRow("reset_elapsed")]
+    [DataRow("identity_changed")]
+    [DataRow("identity_unavailable")]
+    public async Task LatePipeReadersSeeCurrentStateWithoutAnotherAcquisition(string scenario)
+    {
+        using var bus = new MetricBus(1);
+        var registry = new MetricRegistry();
+        var time = new MutableTimeProvider(ObservedAt, manualTimers: true);
+        var transition = TimeSpan.FromSeconds(10);
+        var reset = ObservedAt.AddSeconds(scenario == "reset_elapsed" ? 10 : 600);
+        var usageCalls = 0;
+        var identityCalls = 0;
+        var refreshStarted = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var nextAcquisition = new TaskCompletionSource<KiroAcquisition>(TaskCreationOptions.RunContinuationsAsynchronously);
+        using var provider = CreateProvider(registry, bus, token =>
+        {
+            if (Interlocked.Increment(ref usageCalls) == 1)
+                return Task.FromResult(Ready(CompleteUsage("synthetic-user-a", "synthetic-account-a", reset.ToUnixTimeSeconds())));
+            // The refresh is blocked. The widget must not depend on a new payload.
+            refreshStarted.TrySetResult();
+            return nextAcquisition.Task.WaitAsync(token);
+        }, time, _ => Task.FromResult(Interlocked.Increment(ref identityCalls) <= 2 ? IdentityObservation(1) : scenario switch
+        {
+            "identity_changed" => IdentityObservation(2),
+            "identity_unavailable" => KiroIdentityObservation.Unavailable(),
+            _ => IdentityObservation(1)
+        }), pollInterval: transition, staleAfter: scenario == "stale" ? transition : KiroQuotaProvider.StaleAfter);
+
+        using var stop = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+        var pipe = $"Cerith.Kiro.Late.{Guid.NewGuid():N}";
+        var server = new NamedPipeMetricServer(pipe, bus, registry).RunAsync(stop.Token);
+        var published = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        using var tap = bus.Tap(s =>
+        {
+            if (s.MetricId.Value == TestMetricIds[1] && (scenario switch
+            {
+                "fresh" => s.State == MetricState.Fresh,
+                "stale" => s.State == MetricState.Stale,
+                _ => s.ErrorCode == scenario
+            })) published.TrySetResult();
+        });
+        var run = provider.RunAsync(stop.Token);
+        try
+        {
+            if (scenario != "fresh") time.Advance(transition);
+            await published.Task.WaitAsync(stop.Token);
+            if (scenario is not ("fresh" or "identity_unavailable")) await refreshStarted.Task.WaitAsync(stop.Token);
+            // Subscribe only after the relevant publication has already left the bus.
+            await using var amount = new NamedPipeMetricClient(pipe);
+            await using var date = new NamedPipeMetricClient(pipe);
+            await amount.ConnectAsync(new MetricId(TestMetricIds[0]), stop.Token);
+            await date.ConnectAsync(new MetricId(TestMetricIds[1]), stop.Token);
+            time.Advance(TimeSpan.FromSeconds(5));
+            using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(3));
+            await using var amounts = amount.ReadSnapshotsAsync(deadline.Token).GetAsyncEnumerator();
+            await using var dates = date.ReadSnapshotsAsync(deadline.Token).GetAsyncEnumerator();
+            Assert.IsTrue(await amounts.MoveNextAsync());
+            Assert.IsTrue(await dates.MoveNextAsync());
+            var expected = scenario switch
+            {
+                "fresh" => MetricState.Fresh,
+                "stale" => MetricState.Stale,
+                _ => MetricState.Unavailable
+            };
+            foreach (var row in new[] { amounts.Current, dates.Current })
+            {
+                Assert.AreEqual(expected, row.State);
+                Assert.AreEqual("Kiro.Usage.ACP.v3", row.Source);
+                if (expected == MetricState.Unavailable)
+                {
+                    Assert.AreEqual(scenario, row.ErrorCode);
+                    Assert.IsNull(row.Value);
+                }
+                else Assert.AreEqual(ObservedAt, row.ObservedAt);
+            }
+            if (expected != MetricState.Unavailable)
+            {
+                Assert.AreEqual(87.25m, Decimal(amounts.Current));
+                Assert.AreEqual(reset, dates.Current.Value!.Value.AsDateTimeOffset());
+            }
+            Assert.AreEqual(scenario is "fresh" or "identity_unavailable" ? 1 : 2, usageCalls);
+            Assert.AreEqual(scenario == "fresh" ? 2 : 3, identityCalls);
+        }
+        finally
+        {
+            await stop.CancelAsync();
+            await Task.WhenAll(server, run).WaitAsync(TimeSpan.FromSeconds(3));
+        }
+    }
+
+    [TestMethod]
     public async Task RunPublishesStoppedSnapshotsWhileUsageRetriesAreSuppressed()
     {
         using var bus = new MetricBus(8);
@@ -1030,6 +1125,32 @@ public sealed class KiroQuotaProviderTests
         Assert.AreEqual(MetricState.Unavailable, reset[1].State);
         Assert.AreEqual("reset_elapsed", reset[1].ErrorCode);
         Assert.AreEqual(MetricState.Fresh, reset[2].State);
+    }
+
+    [TestMethod]
+    public async Task CachedPlanCannotReappearAfterUtcCrossesItsResetAndMovesBack()
+    {
+        using var bus = new MetricBus(2);
+        var time = new MutableTimeProvider(ObservedAt);
+        var reset = ObservedAt.AddMinutes(1);
+        using var provider = CreateProvider(new MetricRegistry(), bus, _ => Task.FromResult(
+            Ready(CompleteUsage("synthetic-user-a", "synthetic-account-a", reset.ToUnixTimeSeconds()))), time);
+        await using var readers = SubscribeAll(bus);
+        readers.Start();
+        await provider.PollOnceAsync();
+        foreach (var now in new[] { reset, ObservedAt })
+        {
+            time.SetUtcNow(now);
+            await provider.PublishOnceAsync();
+            var snapshots = await readers.ReadNextBatchAsync();
+            foreach (var row in snapshots.Take(2))
+            {
+                Assert.AreEqual(MetricState.Unavailable, row.State);
+                Assert.AreEqual("reset_elapsed", row.ErrorCode);
+                Assert.IsNull(row.Value);
+            }
+            Assert.AreEqual(MetricState.Fresh, snapshots[2].State);
+        }
     }
 
     [TestMethod]
@@ -1577,6 +1698,11 @@ public sealed class KiroQuotaProviderTests
         public override DateTimeOffset GetUtcNow()
         {
             lock (_gate) return _utcNow;
+        }
+
+        public void SetUtcNow(DateTimeOffset value)
+        {
+            lock (_gate) _utcNow = value;
         }
 
         public override long GetTimestamp()

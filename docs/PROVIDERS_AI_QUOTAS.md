@@ -428,6 +428,8 @@ The provider brackets the [CLI V3 ACP](https://kiro.dev/docs/cli/v3/acp-migratio
 | `ai.kiro.credits.addon.remaining` | decimal / credits / quota_remaining | `addOnMetadata.addOnTotalLimit - addOnTotalUsage`. |
 | `ai.kiro.credits.bonus.remaining` | decimal / credits / quota_remaining | Sum of `freeTrialInfo.bonuses[]` `usageLimit - currentUsage` for allocations not expired at observation time. |
 
+**Late readers.** While enabled, Kiro republishes its current state every five seconds so a widget opened after a poll need not wait for the next one. This does not run `whoami` or ACP again, refresh the observation time or verify an account change sooner. A slow reader can delay delivery. The included balance and its reset expire together when elapsed time or the UTC clock reaches the reported reset. Moving the clock back cannot restore that cached period. These checks use synthetic clients and a local named pipe.
+
 Included, add-on and bonus balances remain separate. Missing source pools remain Unavailable; invalid or ambiguous pools are valueless errors. The bounded official-client/account checks on the validation host found no compatible signed-in Kiro session, so same-account comparison is `LIVE_NOT_AVAILABLE_ON_THIS_HOST`; this does not imply the user has no Kiro account elsewhere. No MFA, registration, agreement acceptance or paid usage was attempted.
 
 ## CER-M3-004 — Command Code quota and subscription
