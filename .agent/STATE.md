@@ -1,6 +1,6 @@
 # State
 
-Rewritten 2026-12-13. Direction and release gates are in [ROADMAP](../docs/ROADMAP.md) and D-036. Work through [TASKS](TASKS.md) in priority order, one independently mergeable outcome at a time.
+Updated 2026-12-14. Direction and release gates are in [ROADMAP](../docs/ROADMAP.md) and D-036. Work through [TASKS](TASKS.md) in priority order, one independently mergeable outcome at a time.
 
 ## On main
 
@@ -13,7 +13,9 @@ Rewritten 2026-12-13. Direction and release gates are in [ROADMAP](../docs/ROADM
 
 ## Recent integration
 
-- #108–#112 integrated sample freshness, catalog v5, sanitized diagnostics, per-source opt-in and SQLite failure handling. Hardware identity and physical recovery still need disposable Windows validation.
+- #108 through #112 integrated sample freshness, catalog v5, sanitized diagnostics, per-source opt-in and SQLite failure handling. #154 preserves observed history gaps; #155 saves threshold preview preferences without alerting; #156 adds Windows uptime using the existing history source identity so rollback remains readable.
+- The local #156 x64 ZIP was verified against its 66-file manifest. A disposable fixture proved v4/WAL migration, restore and refusal of a newer schema. This is not a clean-account install, signed release or real-day test.
+- CER14 targets three Windows journeys: play with reliable frames, open a provider's automatic quota, and investigate a slowdown in history. Active local work on the OpenCode history PR, overlay, second-screen UI, presets and installer is not part of main until verified and merged.
 
 ## Verification limits
 
