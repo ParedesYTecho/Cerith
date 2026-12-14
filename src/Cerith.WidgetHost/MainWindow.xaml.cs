@@ -31,6 +31,11 @@ public sealed partial class MainWindow : Window
     private readonly ServiceSupervisor _supervisor =
         new(ServiceSupervisor.ResolvePath(Environment.GetCommandLineArgs().Skip(1), AppContext.BaseDirectory));
     private MetricComposition _active = MetricComposition.Default;
+    private PreparedComposition? _installed;
+    private SourcePermissions? _workspacePolicy;
+    private bool _workspacePolicyConfirmed;
+    private bool _presentMonNeeded;
+    private WidgetWorkspace _workspace = WidgetWorkspace.Game;
     private CompositionLoad _baseline = new(CompositionLoadState.Missing, null, null);
     private bool _busy;
     private CompositionDialog? _dialog;
@@ -50,13 +55,18 @@ public sealed partial class MainWindow : Window
     private sealed record PreparedComposition(MetricComposition Composition, MetricSubscription[] Subscriptions,
         List<(UIElement Element, MetricSubscription Subscription, Action<MetricSubscription> Apply)> Elements,
         List<(MetricReadout Element, MetricSubscription Subscription)> Overview,
-        List<(MetricReadout Element, MetricSubscription Subscription)> Compact);
+        List<(MetricReadout Element, MetricSubscription Subscription)> Compact,
+        WidgetWorkspaceProjection Game, WidgetWorkspaceProjection Ai)
+    {
+        internal WidgetWorkspaceProjection View(WidgetWorkspace workspace) => workspace == WidgetWorkspace.Game ? Game : Ai;
+    }
 
     public MainWindow(DisplayArea? startupDisplay = null)
     {
         _startupDisplay = startupDisplay;
         InitializeComponent();
         Selector.Completed += FinishSources;
+        WorkspacePicker.Changed += ChangeWorkspace;
         OverviewViewport.SizeChanged += (_, _) => ScheduleOverviewPage();
         OverviewNavigation.SizeChanged += (_, _) => ScheduleOverviewPage();
         Title = "Cerith";
@@ -154,10 +164,12 @@ public sealed partial class MainWindow : Window
         var overview = composition.OverviewRows().Select(row =>
             (new MetricReadout(new MetricPresentationSpec(new MetricId(row.Id), row.Format), overview: true),
              subscriptions.Single(item => item.MetricId == new MetricId(row.Id)))).ToList();
-        var compact = composition.OverviewRows().Take(2).Select(row =>
+        var game = WidgetWorkspaceProjection.Create(composition, WidgetWorkspace.Game);
+        var ai = WidgetWorkspaceProjection.Create(composition, WidgetWorkspace.Ai);
+        var compact = game.Compact.Concat(ai.Compact).Select(row =>
             (new MetricReadout(new MetricPresentationSpec(new MetricId(row.Id), row.Format)),
              subscriptions.Single(item => item.MetricId == new MetricId(row.Id)))).ToList();
-        return new PreparedComposition(composition, subscriptions, elements, overview, compact);
+        return new PreparedComposition(composition, subscriptions, elements, overview, compact, game, ai);
     }
 
     private void Install(PreparedComposition prepared)
@@ -165,40 +177,78 @@ public sealed partial class MainWindow : Window
         if (_closing) return;
         _subscriptions = prepared.Subscriptions;
         _compositionStop = CancellationTokenSource.CreateLinkedTokenSource(_lifetime.Token);
+        _active = prepared.Composition;
+        _installed = prepared;
+        foreach (var (_, subscription, apply) in prepared.Elements)
+        {
+            subscription.Updated += apply;
+            apply(subscription);
+        }
+        foreach (var (readout, subscription) in prepared.Overview)
+        {
+            readout.PresentationChanged += RefreshIfCurrent;
+            readout.SizeChanged += (_, _) => RefreshIfCurrent();
+            subscription.Updated += readout.Apply;
+            readout.Apply(subscription);
+
+            void RefreshIfCurrent()
+            {
+                if (InCurrentWorkspace(subscription)) ScheduleOverviewPage();
+            }
+        }
+        RenderWorkspace();
+        if (OnScreen)
+        {
+            if (CanShowWorkspace) BindScreen();
+            else SetScreen(false);
+        }
+    }
+
+    private bool InCurrentWorkspace(MetricSubscription subscription) =>
+        WidgetWorkspaceProjection.ForMetric(subscription.MetricId.Value) == _workspace;
+
+    private bool CanShowWorkspace => _installed?.View(_workspace).Details.IsEmpty == false &&
+        _workspacePolicy?.Enabled.Any(SourceSelector.CountsAsSource) == true;
+
+    private void ChangeWorkspace(WidgetWorkspace workspace)
+    {
+        if (_closing || _busy || _compact || OnScreen || _workspace == workspace) return;
+        _tray?.DismissPreview();
+        _workspace = workspace;
+        RenderWorkspace();
+    }
+
+    // Keep every reader and its latest snapshot; move only the prepared presentation controls.
+    private void RenderWorkspace()
+    {
+        if (_installed is not { } prepared) return;
         MetricsPanel.Children.Clear();
         OverviewPanel.Children.Clear();
         CompactPanel.Children.Clear();
         _overview.Clear();
         _pages = [];
         _page = 0;
-        foreach (var (element, subscription, apply) in prepared.Elements)
-        {
-            MetricsPanel.Children.Add(element);
-            subscription.Updated += apply;
-            apply(subscription);
-        }
+        OverviewNavigation.Visibility = OverviewSizeWarning.Visibility = Visibility.Collapsed;
+        foreach (var (element, subscription, _) in prepared.Elements)
+            if (InCurrentWorkspace(subscription)) MetricsPanel.Children.Add(element);
         foreach (var (readout, subscription) in prepared.Overview)
-        {
-            readout.PresentationChanged += ScheduleOverviewPage;
-            readout.SizeChanged += (_, _) => ScheduleOverviewPage();
-            subscription.Updated += readout.Apply;
-            readout.Apply(subscription);
-            _overview.Add(readout);
-        }
+            if (InCurrentWorkspace(subscription)) _overview.Add(readout);
         foreach (var (readout, subscription) in prepared.Compact)
         {
-            CompactPanel.Children.Add(readout);
+            subscription.Updated -= readout.Apply;
+            if (!InCurrentWorkspace(subscription)) continue;
             subscription.Updated += readout.Apply;
             readout.Apply(subscription);
+            CompactPanel.Children.Add(readout);
         }
+        DetailsView.ChangeView(null, 0, null, true);
+        UpdateWorkspaceViews();
         ScheduleOverviewPage();
-        _active = prepared.Composition;
-        if (OnScreen) Screen.Bind(_active, _subscriptions, ScreenVisible);
     }
 
     private void ScheduleOverviewPage()
     {
-        if (_overviewPending || _closing || _details || _compact || OnScreen) return;
+        if (_overviewPending || _closing || _details || _compact || OnScreen || !CanShowWorkspace) return;
         _overviewPending = true;
         if (!DispatcherQueue.TryEnqueue(() => { _overviewPending = false; ShowOverviewPage(); }))
             _overviewPending = false;
@@ -206,7 +256,7 @@ public sealed partial class MainWindow : Window
 
     private void ShowOverviewPage()
     {
-        if (_closing || _details || _compact || OnScreen || OverviewViewport.ActualWidth <= 0) return;
+        if (_closing || _details || _compact || OnScreen || !CanShowWorkspace || OverviewViewport.ActualWidth <= 0) return;
         double width = OverviewViewport.ActualWidth;
         // The star row already excludes the navigation's actual arranged height.
         double availableHeight = Math.Max(0, OverviewViewport.ActualHeight);
@@ -257,8 +307,7 @@ public sealed partial class MainWindow : Window
     {
         if (_closing) return;
         _details = !_details;
-        OverviewView.Visibility = _details ? Visibility.Collapsed : Visibility.Visible;
-        DetailsView.Visibility = _details ? Visibility.Visible : Visibility.Collapsed;
+        UpdateWorkspaceViews();
         var detailsName = _details ? "Back to overview" : "Composition details";
         AutomationProperties.SetName(DetailsButton, detailsName);
         ToolTipService.SetToolTip(DetailsButton, detailsName);
@@ -307,7 +356,7 @@ public sealed partial class MainWindow : Window
         Screen.Visibility = show ? Visibility.Visible : Visibility.Collapsed;
         if (show)
         {
-            Screen.Bind(_active, _subscriptions, ScreenVisible);
+            BindScreen();
             AppWindow.Changed += OnScreenWindowChanged;
         }
         else
@@ -320,11 +369,56 @@ public sealed partial class MainWindow : Window
         ToolTipService.SetToolTip(ScreenButton, show
             ? "Return to the widget (Escape)"
             : "Turn this window into a panel. Move it to your preferred display.");
-        DetailsButton.Visibility = show ? Visibility.Collapsed : Visibility.Visible;
-        DetailsButton.IsEnabled = !show && SourceIntro.Visibility != Visibility.Visible;
-        DetailsView.Visibility = !show && _details ? Visibility.Visible : Visibility.Collapsed;
-        OverviewView.Visibility = !show && !_details ? Visibility.Visible : Visibility.Collapsed;
+        UpdateWorkspaceViews();
         if (!show && !_details) ScheduleOverviewPage();
+    }
+
+    private void BindScreen()
+    {
+        if (_installed is { } prepared && prepared.View(_workspace).Details is { IsEmpty: false } rows)
+            Screen.Bind(new MetricComposition(rows), _subscriptions, ScreenVisible);
+    }
+
+    private void UpdateWorkspaceViews()
+    {
+        bool showReadings = CanShowWorkspace;
+        bool game = _workspace == WidgetWorkspace.Game;
+        string title = game ? "Gaming" : "AI";
+        var guidance = _installed is { } prepared && _workspacePolicy is { } policy
+            ? prepared.View(_workspace).State(policy.State, policy.Enabled, _workspacePolicyConfirmed)
+            : WorkspaceViewState.ChooseSources;
+        var hint = guidance switch
+        {
+            WorkspaceViewState.ChooseSources => game
+                ? "Open Sources to choose hardware and gaming readings."
+                : "Open Sources to choose AI quota or activity readings.",
+            WorkspaceViewState.CheckSources => "Open Sources to check the saved choices.",
+            WorkspaceViewState.ConfirmSources => "Waiting for the local service to confirm your sources.",
+            WorkspaceViewState.ConfigureMetrics when _baseline.State is CompositionLoadState.Missing or CompositionLoadState.Valid
+                => "Open Configure metrics to add readings to this workspace.",
+            WorkspaceViewState.ConfigureMetrics => "The saved layout could not be edited. Its file was preserved.",
+            _ => ""
+        };
+        WorkspacePicker.Visibility = OnScreen ? Visibility.Collapsed : Visibility.Visible;
+        WorkspacePicker.IsEnabled = !_closing && !_busy;
+        ScreenWorkspace.Visibility = OnScreen ? Visibility.Visible : Visibility.Collapsed;
+        ScreenWorkspace.Text = title + " panel";
+        WorkspaceTitle.Text = game ? "Gaming performance" : "AI quota and activity";
+        WorkspaceHint.Text = hint;
+        WorkspaceStatus.Text = guidance == WorkspaceViewState.ChooseSources ? hint : "";
+        WorkspaceStatus.Visibility = !OnScreen && showReadings && WorkspaceStatus.Text.Length > 0
+            ? Visibility.Visible : Visibility.Collapsed;
+        SourceIntro.Visibility = !OnScreen && !showReadings ? Visibility.Visible : Visibility.Collapsed;
+        DetailsView.Visibility = !OnScreen && showReadings && _details ? Visibility.Visible : Visibility.Collapsed;
+        OverviewView.Visibility = !OnScreen && showReadings && !_details ? Visibility.Visible : Visibility.Collapsed;
+        DetailsButton.Visibility = OnScreen ? Visibility.Collapsed : Visibility.Visible;
+        DetailsButton.IsEnabled = showReadings && !OnScreen;
+        CompactButton.IsEnabled = showReadings && !_busy;
+        ScreenButton.IsEnabled = showReadings && !_busy && !_closing;
+        CompactWorkspace.Text = title;
+        CompactPanel.Visibility = showReadings ? Visibility.Visible : Visibility.Collapsed;
+        CompactEmpty.Visibility = showReadings ? Visibility.Collapsed : Visibility.Visible;
+        PresentMonHint.Visibility = game && _presentMonNeeded ? Visibility.Visible : Visibility.Collapsed;
     }
 
     private void OnToggleCompact(object sender, RoutedEventArgs args) => ToggleCompact();
@@ -455,8 +549,8 @@ public sealed partial class MainWindow : Window
     {
         _busy = busy;
         SourcesButton.IsEnabled = !_closing && !busy;
-        ScreenButton.IsEnabled = SourcesButton.IsEnabled && SourceIntro.Visibility != Visibility.Visible;
         ConfigureButton.IsEnabled = SourcesButton.IsEnabled && _baseline.State is (CompositionLoadState.Missing or CompositionLoadState.Valid);
+        UpdateWorkspaceViews();
     }
 
     private async Task InitializeAsync()
@@ -514,27 +608,23 @@ public sealed partial class MainWindow : Window
 
     private void ShowSelection(SourcePermissions policy)
     {
-        bool empty = !policy.Enabled.Any(SourceSelector.CountsAsSource);
-        SourceIntro.Visibility = empty ? Visibility.Visible : Visibility.Collapsed;
-        if (empty && OnScreen) SetScreen(false);
-        ScreenButton.IsEnabled = !empty && !_busy && !_closing;
-        DetailsButton.IsEnabled = !empty && !OnScreen;
-        CompactButton.IsEnabled = !empty;
-        if (empty && _details) ToggleDetails();
-        OverviewView.Visibility = empty || _details || OnScreen ? Visibility.Collapsed : Visibility.Visible;
-        if (!empty) ScheduleOverviewPage();
-        PresentMonHint.Visibility = Visibility.Collapsed;
+        _workspacePolicy = policy;
+        _workspacePolicyConfirmed = !SingleInstance.ServiceClaimed || IsConfirmed(policy);
+        _presentMonNeeded = false;
         if (policy.Enabled.Contains("gaming"))
         {
-            try { if (!PresentMonInstallation.IsInstalled()) PresentMonHint.Visibility = Visibility.Visible; }
+            try { _presentMonNeeded = !PresentMonInstallation.IsInstalled(); }
             catch (Exception error) when (error is IOException or UnauthorizedAccessException or System.Security.SecurityException)
             { Debug.WriteLine("PresentMon installation status unavailable."); }
         }
         if (policy.State == SourcePolicyState.Invalid)
             ShowSourceNotice("Cannot read sources.json. Previous collection may continue. Open Sources for details.");
-        else if (SingleInstance.ServiceClaimed && !IsConfirmed(policy))
+        else if (!_workspacePolicyConfirmed)
             ShowSourceNotice("The service has not confirmed these choices. Stop any older version or other session.");
         else ShowSourceNotice(null);
+        if (OnScreen && !CanShowWorkspace) SetScreen(false);
+        UpdateWorkspaceViews();
+        ScheduleOverviewPage();
     }
 
     private void ShowSourceNotice(string? message)
@@ -586,6 +676,8 @@ public sealed partial class MainWindow : Window
             if (!_closing)
             {
                 var confirmed = IsConfirmed(policy);
+                _workspacePolicyConfirmed = confirmed;
+                UpdateWorkspaceViews();
                 ShowSourceNotice(confirmed
                     ? "This session loaded your choices. Readings depend on availability."
                     : "Saved but unconfirmed. Previous collection may continue. Stop older pairs and restart Cerith.");
