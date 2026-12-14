@@ -42,18 +42,38 @@ internal sealed record CompositionRow(CompositionKind Kind, string Id, string Fo
 // user's layout, or derive an ID from an account, a descriptor label or an unknown grant.
 internal sealed record QuotaPreset(string Grant, string Label, MetricComposition Composition)
 {
-    private const string CopilotAccountReset = "ai.github_copilot.quota.account.reset_at";
-    // Explicit, per-window timestamps only. Keep the account-wide Copilot reset separate.
-    private static readonly (string Grant, string Id)[] WindowResets =
+    // Explicit resets only. A billing boundary (Cursor plan) or expiry (Qoder) is not a reset.
+    private static readonly (string Grant, string Id)[] ReportedResets =
     [
-        ("codex", "ai.codex.quota.primary.reset"),
-        ("codex", "ai.codex.quota.secondary.reset"),
-        ("claude-callback", "ai.claude-callback.quota.five_hour.reset"),
-        ("claude-callback", "ai.claude-callback.quota.seven_day.reset"),
         ("antigravity-callback", "ai.antigravity-callback.quota.gemini-5h.reset"),
         ("antigravity-callback", "ai.antigravity-callback.quota.gemini-weekly.reset"),
         ("antigravity-callback", "ai.antigravity-callback.quota.3p-5h.reset"),
-        ("antigravity-callback", "ai.antigravity-callback.quota.3p-weekly.reset")
+        ("antigravity-callback", "ai.antigravity-callback.quota.3p-weekly.reset"),
+        ("ark-agent-plan", "ai.ark.agent_plan.5h.reset"),
+        ("ark-agent-plan", "ai.ark.agent_plan.daily.reset"),
+        ("ark-agent-plan", "ai.ark.agent_plan.weekly.reset"),
+        ("ark-agent-plan", "ai.ark.agent_plan.monthly.reset"),
+        ("ark-coding-plan", "ai.ark-coding-plan.quota.session.reset"),
+        ("ark-coding-plan", "ai.ark-coding-plan.quota.weekly.reset"),
+        ("ark-coding-plan", "ai.ark-coding-plan.quota.monthly.reset"),
+        ("claude-callback", "ai.claude-callback.quota.five_hour.reset"),
+        ("claude-callback", "ai.claude-callback.quota.seven_day.reset"),
+        ("codex", "ai.codex.quota.primary.reset"),
+        ("codex", "ai.codex.quota.secondary.reset"),
+        ("command-code", "ai.commandcode.quota.5h.reset"),
+        ("command-code", "ai.commandcode.quota.weekly.reset"),
+        ("cursor", "ai.cursor.quota.grok_bot.period.reset"),
+        ("github-copilot", "ai.github_copilot.quota.account.reset_at"),
+        ("github-copilot", "ai.github_copilot.quota.chat.reset_at"),
+        ("github-copilot", "ai.github_copilot.quota.completions.reset_at"),
+        ("github-copilot", "ai.github_copilot.quota.premium_interactions.reset_at"),
+        ("kiro", "ai.kiro.credits.included.reset"),
+        ("opencode-go", "ai.opencode-go.quota.rolling.reset"),
+        ("opencode-go", "ai.opencode-go.quota.weekly.reset"),
+        ("opencode-go", "ai.opencode-go.quota.monthly.reset"),
+        ("zcode", "ai.zcode.coding_plan.five_hour.reset_at"),
+        ("zcode", "ai.zcode.coding_plan.weekly.reset_at"),
+        ("zcode", "ai.zcode.coding_plan.tools.reset_at")
     ];
 
     private static readonly QuotaPreset[] Presets =
@@ -76,8 +96,7 @@ internal sealed record QuotaPreset(string Grant, string Label, MetricComposition
         Page("cursor", "Cursor", "ai.cursor.quota.plan.total.used_percent", "ai.cursor.quota.plan.auto.used_percent",
             "ai.cursor.quota.plan.api.used_percent", "ai.cursor.quota.grok_bot.period.used_percent"),
         Page("github-copilot", "GitHub Copilot", "ai.github_copilot.quota.chat.percent_remaining",
-            "ai.github_copilot.quota.completions.percent_remaining", "ai.github_copilot.quota.premium_interactions.percent_remaining",
-            CopilotAccountReset),
+            "ai.github_copilot.quota.completions.percent_remaining", "ai.github_copilot.quota.premium_interactions.percent_remaining"),
         Page("kiro", "Kiro", "ai.kiro.credits.included.remaining"),
         Page("opencode-go", "OpenCode Go", "ai.opencode-go.quota.rolling.used",
             "ai.opencode-go.quota.weekly.used", "ai.opencode-go.quota.monthly.used"),
@@ -88,13 +107,13 @@ internal sealed record QuotaPreset(string Grant, string Label, MetricComposition
 
     private static QuotaPreset Page(string grant, string label, params string[] ids)
     {
-        var dates = WindowResets.Where(r => r.Grant == grant).Select(r => r.Id);
+        var dates = ReportedResets.Where(r => r.Grant == grant).Select(r => r.Id);
         return new(grant, label, new(ids.Concat(dates).Select(id => new CompositionRow(CompositionKind.Text, id, "0.00"))));
     }
 
-    private static string? WindowResetOwner(string id)
+    private static string? ResetOwner(string id)
     {
-        foreach (var reset in WindowResets)
+        foreach (var reset in ReportedResets)
             if (reset.Id == id) return reset.Grant;
         return null;
     }
@@ -108,10 +127,9 @@ internal sealed record QuotaPreset(string Grant, string Label, MetricComposition
     internal bool CanDisplay(int index, MetricDescriptor? descriptor)
     {
         if (descriptor is null || descriptor.Id.Value != Composition.Rows[index].Id) return false;
-        var owner = descriptor.Id.Value == CopilotAccountReset ? "github-copilot" : WindowResetOwner(descriptor.Id.Value);
-        if (owner is not null)
-            return Grant == owner && descriptor is
-                { ValueKind: MetricValueKind.DateTimeOffset, SemanticType: "timestamp", Unit: null };
+        if (ResetOwner(descriptor.Id.Value) is { } owner)
+            return Grant == owner && descriptor is { ValueKind: MetricValueKind.DateTimeOffset, Unit: null } &&
+                descriptor.SemanticType == (owner is "command-code" or "cursor" ? "quota_reset" : "timestamp");
         return descriptor.ValueKind is MetricValueKind.Double or MetricValueKind.Decimal or MetricValueKind.Int64;
     }
 
@@ -121,7 +139,7 @@ internal sealed record QuotaPreset(string Grant, string Label, MetricComposition
         var visible = ImmutableArray.CreateBuilder<int>();
         for (int i = 0; i < rows.Length; i++)
         {
-            if (WindowResetOwner(rows[i].Id) is not null && !hasValue(i)) continue;
+            if (ResetOwner(rows[i].Id) is not null && !hasValue(i)) continue;
             // The same group reports a percentage OR an integer. When neither has arrived,
             // show one waiting state, not two empty rows or a guessed percentage.
             if (i + 1 < rows.Length && rows[i + 1].Id == rows[i].Id + "_count")

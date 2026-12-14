@@ -8,7 +8,9 @@ using System.Threading;
 using System.Threading.Tasks;
 using Cerith.Core;
 using Cerith.TelemetryService;
+using Cerith.TelemetryService.Providers.AI.ArkAgentPlan;
 using Cerith.TelemetryService.Providers.AI.GitHubCopilot;
+using Cerith.TelemetryService.Providers.AI.Kiro;
 using Cerith.WidgetHost;
 using Microsoft.VisualStudio.TestTools.UnitTesting;
 
@@ -39,7 +41,7 @@ public sealed class MetricCompositionTests
         foreach (var page in pages)
         {
             var rows = page.Composition.Rows;
-            Assert.IsTrue(rows.Length is > 0 and <= 16);
+            Assert.IsTrue(rows.Length is > 0 and <= 12);
             Assert.AreEqual(rows.Length, page.Composition.OverviewRows().Length);
             Assert.IsTrue(rows.All(r => r.Kind == CompositionKind.Text && r.Id.StartsWith("ai.", StringComparison.Ordinal)));
             string[] resets = page.Grant switch
@@ -49,7 +51,19 @@ public sealed class MetricCompositionTests
                 "antigravity-callback" =>
                     ["ai.antigravity-callback.quota.gemini-5h.reset", "ai.antigravity-callback.quota.gemini-weekly.reset",
                      "ai.antigravity-callback.quota.3p-5h.reset", "ai.antigravity-callback.quota.3p-weekly.reset"],
-                "github-copilot" => ["ai.github_copilot.quota.account.reset_at"],
+                "ark-agent-plan" => ["ai.ark.agent_plan.5h.reset", "ai.ark.agent_plan.daily.reset",
+                    "ai.ark.agent_plan.weekly.reset", "ai.ark.agent_plan.monthly.reset"],
+                "ark-coding-plan" => ["ai.ark-coding-plan.quota.session.reset", "ai.ark-coding-plan.quota.weekly.reset",
+                    "ai.ark-coding-plan.quota.monthly.reset"],
+                "command-code" => ["ai.commandcode.quota.5h.reset", "ai.commandcode.quota.weekly.reset"],
+                "cursor" => ["ai.cursor.quota.grok_bot.period.reset"],
+                "github-copilot" => ["ai.github_copilot.quota.account.reset_at", "ai.github_copilot.quota.chat.reset_at",
+                    "ai.github_copilot.quota.completions.reset_at", "ai.github_copilot.quota.premium_interactions.reset_at"],
+                "kiro" => ["ai.kiro.credits.included.reset"],
+                "opencode-go" => ["ai.opencode-go.quota.rolling.reset", "ai.opencode-go.quota.weekly.reset",
+                    "ai.opencode-go.quota.monthly.reset"],
+                "zcode" => ["ai.zcode.coding_plan.five_hour.reset_at", "ai.zcode.coding_plan.weekly.reset_at",
+                    "ai.zcode.coding_plan.tools.reset_at"],
                 _ => []
             };
             CollectionAssert.AreEqual(resets, rows.TakeLast(resets.Length).Select(r => r.Id).ToArray());
@@ -76,31 +90,68 @@ public sealed class MetricCompositionTests
     {
         var registry = new MetricRegistry();
         using var bus = new MetricBus(1);
-        // Register actual Codex descriptors only. No account read, poll or service startup.
+        // Register production descriptors without polling, looking up CLIs or opening any accounts.
+        using var ark = new ArkAgentPlanProvider(registry, bus);
+        using var coding = new ArkCodingPlanQuotaProvider(registry, bus,
+            new ArkCodingPlanQuotaAcquirer(null, ".", _ => null, (_, _, _, _) => throw new InvalidOperationException(),
+                new byte[32]), TimeProvider.System);
         using var codex = new CodexQuotaProvider(registry, bus);
+        using var command = new CommandCodeQuotaProvider(registry, bus);
+        using var cursor = new CursorQuotaProvider(registry, bus);
+        using var copilot = new CopilotQuotaProvider(registry, bus);
+        using var kiro = new KiroQuotaProvider(registry, bus);
+        using var go = new OpenCodeGoQuotaProvider(registry, bus);
+        using var zcode = new ZCodeQuotaProvider(registry, bus);
         foreach (var descriptor in StatusLineRelay.Claude.Descriptors.Concat(StatusLineRelay.Antigravity.Descriptors))
             Assert.IsTrue(registry.TryRegister(descriptor));
 
-        foreach (var page in QuotaPreset.Added([], ["codex", "claude-callback", "antigravity-callback"]))
+        int checkedResets = 0;
+        foreach (var page in QuotaPreset.Added([], SourcePermissions.Supported))
         {
             var rows = page.Composition.Rows;
             var waiting = page.VisibleRows(_ => false);
-            int meters = page.Grant == "antigravity-callback" ? 4 : 2;
-            Assert.AreEqual(meters, waiting.Length);
-            Assert.AreEqual(meters, rows.Count(r => r.Id.EndsWith(".reset", StringComparison.Ordinal)));
-            for (int i = rows.Length - meters; i < rows.Length; i++)
+            for (int i = 0; i < rows.Length; i++)
             {
+                if (rows[i].Id.Split('.').Last() is not ("reset" or "reset_at")) continue;
+                checkedResets++;
                 var id = new MetricId(rows[i].Id);
                 Assert.IsTrue(registry.TryGet(id, out var descriptor));
+                Assert.IsNotNull(descriptor);
                 Assert.IsTrue(page.CanDisplay(i, descriptor));
                 Assert.IsFalse(ThresholdPreview.Supports(descriptor));
                 Assert.IsFalse((page with { Grant = ClaudeDesktopUsage.Grant }).CanDisplay(i, descriptor));
-                Assert.IsFalse(page.CanDisplay(i, new(id, "Value", "timestamp", MetricValueKind.Double)));
+                var semantic = descriptor.SemanticType;
+                var wrong = semantic == "timestamp" ? "quota_reset" : "timestamp";
+                Assert.IsFalse(page.CanDisplay(i, new(id, "Value", semantic, MetricValueKind.Double)));
+                Assert.IsFalse(page.CanDisplay(i, new(id, "Wrong type", wrong, MetricValueKind.DateTimeOffset)));
                 Assert.IsFalse(page.CanDisplay(i, new(id, "Activity", "observed", MetricValueKind.DateTimeOffset)));
-                Assert.IsFalse(page.CanDisplay(i, new(id, "Reset", "timestamp", MetricValueKind.DateTimeOffset, unit: "%")));
+                Assert.IsFalse(page.CanDisplay(i, new(id, "Reset", semantic, MetricValueKind.DateTimeOffset, unit: "%")));
+                Assert.IsFalse(waiting.Contains(i));
                 CollectionAssert.AreEqual(waiting.Append(i).ToArray(), page.VisibleRows(index => index == i).ToArray());
             }
         }
+        Assert.AreEqual(29, checkedResets);
+    }
+
+    [TestMethod]
+    public void OpenCodeGoShowsOnlyTheReportedInstantAndClearsItWhenTheSourceWithdrawsIt()
+    {
+        var page = QuotaPreset.Added([], ["opencode-go"]).Single();
+        var now = new DateTimeOffset(2026, 10, 1, 8, 0, 0, TimeSpan.Zero);
+        var points = OpenCodeGoQuotaParser.Parse("""
+            {"usage":{"rolling":{"percent":0,"resetsAt":"2026-10-01T14:37:05+02:00"},
+              "weekly":{"percent":50},"monthly":{"percent":90,"resetsAt":"not a date"}}}
+            """u8.ToArray(), now).Points;
+        Assert.AreEqual(MetricState.Unavailable, points[OpenCodeGoQuotaParser.WeeklyReset].State);
+        Assert.AreEqual(MetricState.Error, points[OpenCodeGoQuotaParser.MonthlyReset].State);
+        CollectionAssert.AreEqual(new[] { 0, 1, 2, 3 }, page.VisibleRows(i => points[i].Value is not null).ToArray());
+        var instant = points[OpenCodeGoQuotaParser.RollingReset].Value!.Value.AsDateTimeOffset();
+        Assert.AreEqual(new DateTimeOffset(2026, 10, 1, 12, 37, 5, TimeSpan.Zero), instant);
+        var expired = OpenCodeGoQuotaParser.Parse("""
+            {"usage":{"rolling":{"percent":0,"resetsAt":"2026-10-01T14:37:05+02:00"}}}
+            """u8.ToArray(), instant).Points;
+        Assert.AreEqual("reset_elapsed", expired[OpenCodeGoQuotaParser.RollingReset].ErrorCode);
+        CollectionAssert.AreEqual(new[] { 0, 1, 2 }, page.VisibleRows(i => expired[i].Value is not null).ToArray());
     }
 
     [TestMethod]
