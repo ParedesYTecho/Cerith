@@ -36,9 +36,15 @@ public sealed partial class HistoryWindow : Window
     private string? _unit;
     private ChartCsvConfirmation? _review;
     private CancellationTokenSource? _saving;
+    private HistoryTimePin? _pinnedTime;
+    private HistorySessionHeader? _chartSession;
+    private readonly string _historyPath;
+    private readonly TimeProvider _clock;
 
-    internal HistoryWindow(AppWindow owner)
+    internal HistoryWindow(AppWindow owner, string? historyPath = null, TimeProvider? clock = null)
     {
+        _historyPath = historyPath ?? HistoryStore.DefaultPath;
+        _clock = clock ?? TimeProvider.System;
         InitializeComponent();
         Title = "Cerith — History";
         ExtendsContentIntoTitleBar = true;
@@ -99,6 +105,7 @@ public sealed partial class HistoryWindow : Window
 
     private void OnActivity(object sender, RoutedEventArgs args)
     {
+        _pinnedTime = null;
         _showActivity = !_showActivity;
         var action = _showActivity ? "Charts" : "AI activity";
         Activity.Content = action;
@@ -114,9 +121,11 @@ public sealed partial class HistoryWindow : Window
     {
         if (_updating) return;
         Preview.IsChecked = false;
+        if (Equals(sender, Span)) _pinnedTime = null;
         if (Equals(sender, Session))
         {
             if (Session.SelectedIndex < 0) return;
+            _pinnedTime = null;
             _selectedGame = Session.SelectedIndex == 0 ? null : _games[Session.SelectedIndex - 1];
         }
         Reload();
@@ -138,9 +147,9 @@ public sealed partial class HistoryWindow : Window
         return $"{name}{unit}{window}  {metric.Source ?? "source unknown"}";
     }
 
-    private static ReportData Read(string? selected, HistorySessionHeader? game, DateTimeOffset from, DateTimeOffset to)
+    private static ReportData Read(string path, string? selected, HistorySessionHeader? game, DateTimeOffset from, DateTimeOffset to)
     {
-        using var store = HistoryStore.OpenReader(HistoryStore.DefaultPath);
+        using var store = HistoryStore.OpenReader(path);
         var catalog = store.ReadCatalog(numericOnly: true);
         var names = catalog.Select(Label).ToArray();
         var games = store.ReadRecentSessions(from, to, 5).ToArray();
@@ -176,6 +185,8 @@ public sealed partial class HistoryWindow : Window
         }
         _reading = true;
         _chart = null;
+        _chartSession = null;
+        PinnedMarker.Visibility = PinTime.Visibility = TimeComparison.Visibility = Visibility.Collapsed;
         Preview.IsChecked = false;
         Trace.Data = Envelope.Data = null;
         Report.Visibility = Marker.Visibility = Visibility.Collapsed;
@@ -184,7 +195,7 @@ public sealed partial class HistoryWindow : Window
         Message.Visibility = Visibility.Visible;
         var selected = Metric.SelectedItem as string;
         var game = _selectedGame;
-        var to = DateTimeOffset.UtcNow;
+        var to = _clock.GetUtcNow();
         _duration = TimeSpan.FromHours(Hours[Span.SelectedIndex]);
         _from = to - _duration;
         try
@@ -192,11 +203,11 @@ public sealed partial class HistoryWindow : Window
             if (_showActivity)
             {
                 var model = ActivityModel.SelectedItem as string;
-                var activity = await Task.Run(() => ActivityHistory.Read(HistoryStore.DefaultPath, _from, to, model));
+                var activity = await Task.Run(() => ActivityHistory.Read(_historyPath, _from, to, model));
                 if (!_closed && !_pending) ShowActivity(activity, to);
                 return;
             }
-            var data = await Task.Run(() => Read(selected, game, _from, to));
+            var data = await Task.Run(() => Read(_historyPath, selected, game, _from, to));
             if (_closed || _pending) return;
             _updating = true;
             try
@@ -215,6 +226,7 @@ public sealed partial class HistoryWindow : Window
             }
             finally { _updating = false; }
 
+            if (data.Detail is null) _pinnedTime = null;
             if (game is not null && data.Selected is not null && data.Detail is null)
             {
                 Message.Text = "Session unavailable, outside this range or in conflict with other records. Choose a session or the entire range.";
@@ -223,6 +235,7 @@ public sealed partial class HistoryWindow : Window
             if (data.Detail is { } detail)
             {
                 _selectedGame = detail.Session;
+                _chartSession = detail.Session;
                 _from = detail.From;
                 to = detail.ToExclusive;
                 _duration = to - _from;
@@ -234,6 +247,7 @@ public sealed partial class HistoryWindow : Window
                 "Choose from up to five recent gaming sessions to narrow the chart.";
             if (data.Import is not null)
             {
+                _pinnedTime = null;
                 Message.Text = data.Import;
                 return;
             }
@@ -241,6 +255,7 @@ public sealed partial class HistoryWindow : Window
             {
                 Message.Text = data.Selected is null ? "Choose a recorded metric to see its readings, or refresh."
                     : "No retained fresh readings in this window. Try another metric or time range.";
+                ShowPinnedTime();
                 return;
             }
             Explanation.Visibility = data.RollingP1 ? Visibility.Visible : Visibility.Collapsed;
@@ -272,13 +287,17 @@ public sealed partial class HistoryWindow : Window
             Message.Visibility = Visibility.Collapsed;
             Report.Visibility = Visibility.Visible;
             Draw();
+            ShowPinnedTime();
         }
         catch (Exception error) when (error is IOException or NotSupportedException or InvalidDataException
             or UnauthorizedAccessException or ArgumentException or OverflowException or FormatException)
         {
-            if (!_closed) Message.Text = error is FileNotFoundException
-                ? "No history file yet. To record, choose sources and enable local history in Sources."
-                : "History could not be read. Check the service and refresh.";
+            if (!_closed)
+            {
+                Message.Text = error is FileNotFoundException
+                    ? "No history file yet. To record, choose sources and enable local history in Sources."
+                    : "History could not be read. Check the service and refresh.";
+            }
         }
         finally
         {
@@ -321,14 +340,78 @@ public sealed partial class HistoryWindow : Window
         ActivityRows.Visibility = Visibility.Visible;
     }
 
-    private double X(HistorySeriesPoint point) => 2 + (Plot.ActualWidth - 4) * ((point.At - _from) / _duration);
+    private double X(HistorySeriesPoint point) => X(point.At);
+
+    private double X(DateTimeOffset time) => 2 + (Plot.ActualWidth - 4) * ((time - _from) / _duration);
 
     private void OnWindowSizeChanged(object sender, SizeChangedEventArgs args)
     {
         if (Chart is not null) Chart.Height = Math.Clamp(args.NewSize.Height - 505, 110, 340);
     }
 
-    private void OnPlotSizeChanged(object sender, SizeChangedEventArgs args) => Draw();
+    private void OnPlotSizeChanged(object sender, SizeChangedEventArgs args)
+    {
+        Draw();
+        PositionPinnedMarker();
+    }
+
+    private void OnPinTime(object sender, RoutedEventArgs args)
+    {
+        if (_reading || _showActivity || _chartSession is not { } session) return;
+        if (_chart is not { Series.Resolution: HistoryResolution.Raw } chart) return;
+        var index = (int)PointIndex.Value - 1;
+        if ((uint)index >= (uint)chart.Series.Points.Count) return;
+        _pinnedTime = new(session, chart.Series.Points[index].At);
+        ShowPinnedTime();
+    }
+
+    private void OnClearPin(object sender, RoutedEventArgs args)
+    {
+        if (ClearPin.FocusState is FocusState.Keyboard or FocusState.Pointer)
+        {
+            var next = PinTime.Visibility == Visibility.Visible ? (Control)PinTime : Metric;
+            _ = next.Focus(ClearPin.FocusState);
+        }
+        _pinnedTime = null;
+        ShowPinnedTime();
+    }
+
+    private void ShowPinnedTime()
+    {
+        if (_chartSession is not { } session || (_pinnedTime is { } stored && !stored.IsFor(session)))
+            _pinnedTime = null;
+        PinTime.Visibility = _chartSession is not null && _chart is { Series.Resolution: HistoryResolution.Raw }
+            ? Visibility.Visible : Visibility.Collapsed;
+        if (_pinnedTime is not { At: var at })
+        {
+            PinnedMarker.Visibility = TimeComparison.Visibility = Visibility.Collapsed;
+            return;
+        }
+
+        var local = at.ToLocalTime();
+        var label = $"Pinned {local:yyyy-MM-dd HH:mm:ss.fff} UTC{local:zzz}";
+        TimeComparison.Visibility = Visibility.Visible;
+        if (at < _from || at >= _from + _duration)
+        {
+            PinnedMarker.Visibility = Visibility.Collapsed;
+            PinnedReadout.Text = label + " · Outside this metric’s session range.";
+            return;
+        }
+        PositionPinnedMarker();
+        PinnedReadout.Text = label + " · " + (_chart?.DescribePinnedTime(at, _unit) ?? "No raw reading for this metric.");
+    }
+
+    private void PositionPinnedMarker()
+    {
+        if (_chart is not { Series.Resolution: HistoryResolution.Raw } || _pinnedTime is not { At: var at } ||
+            _chartSession is null || at < _from || at >= _from + _duration || Plot.ActualWidth < 5)
+        {
+            PinnedMarker.Visibility = Visibility.Collapsed;
+            return;
+        }
+        PinnedMarker.Margin = new Thickness(X(at), 0, 0, 0);
+        PinnedMarker.Visibility = Visibility.Visible;
+    }
 
     private void Draw()
     {

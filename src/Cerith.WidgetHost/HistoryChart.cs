@@ -9,9 +9,16 @@ using Cerith.Core.History;
 
 namespace Cerith.WidgetHost;
 
+internal readonly record struct HistoryTimePin(HistorySessionHeader Session, DateTimeOffset At)
+{
+    internal bool IsFor(HistorySessionHeader session) =>
+        session.Id == Session.Id && session.Start == Session.Start && StringComparer.Ordinal.Equals(session.Label, Session.Label);
+}
+
 internal sealed class HistoryChart
 {
     private const int PreviewRows = 8;
+    private static readonly TimeSpan PinnedTimeSkewLimit = TimeSpan.FromSeconds(1);
     private readonly TimeSpan _threshold;
     internal HistorySeries Series { get; }
     internal long Count { get; }
@@ -126,7 +133,38 @@ internal sealed class HistoryChart
         return csv.ToString();
     }
 
+    internal int? MatchPinnedTime(DateTimeOffset time)
+    {
+        var points = Series.Points;
+        if (Series.Resolution != HistoryResolution.Raw || points.Count == 0) return null;
+        var next = FirstAtOrAfter(time);
+        if (points[next].At == time) return next;
+        if (next == 0 || points[next].At < time || AfterGap(next)) return null;
+        var before = time - points[next - 1].At;
+        var after = points[next].At - time;
+        if (before <= after) return before <= PinnedTimeSkewLimit ? next - 1 : null;
+        return after <= PinnedTimeSkewLimit ? next : null;
+    }
+
+    internal string DescribePinnedTime(DateTimeOffset time, string? unit)
+    {
+        if (Series.Resolution != HistoryResolution.Raw) return "Only bucket summaries are available in this chart.";
+        if (MatchPinnedTime(time) is not int index) return "No nearby reading in an uninterrupted stretch (±1 s).";
+        var point = Series.Points[index];
+        var offset = (point.At - time).TotalMilliseconds;
+        var suffix = string.IsNullOrEmpty(unit) ? "(unit unknown)" : unit;
+        var match = offset == 0 ? "Same stored timestamp" : $"Nearby reading ({offset:+0;-0} ms)";
+        return $"{Format(point.Average)} {suffix} · {match}";
+    }
+
     internal int Nearest(DateTimeOffset time)
+    {
+        var points = Series.Points;
+        var next = FirstAtOrAfter(time);
+        return next > 0 && time - points[next - 1].At < points[next].At - time ? next - 1 : next;
+    }
+
+    private int FirstAtOrAfter(DateTimeOffset time)
     {
         var points = Series.Points;
         var low = 0;
@@ -137,6 +175,6 @@ internal sealed class HistoryChart
             if (points[mid].At < time) low = mid + 1;
             else high = mid;
         }
-        return low > 0 && time - points[low - 1].At < points[low].At - time ? low - 1 : low;
+        return low;
     }
 }
