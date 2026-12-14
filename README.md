@@ -88,6 +88,12 @@ The [unpackaged, framework-dependent build](https://learn.microsoft.com/en-us/wi
 - [Windows App Runtime x64](https://learn.microsoft.com/en-us/windows/apps/windows-app-sdk/downloads), stable 2.7, framework version 2.7.2.0 or later in that line. Windows must allow deployment of the runtime's MSIX packages.
 - [Visual C++ v14 Redistributable x64](https://learn.microsoft.com/en-us/cpp/windows/latest-supported-vc-redist?view=msvc-170).
 
+**A portable folder is not an isolated profile.** Running another copy under
+the same Windows account uses that account's existing [source permissions](docs/SECURITY_PRIVACY.md#choose-sources-in-the-widget),
+layout and history. Replacing or retiring the folder does not reset or restore
+that data. For a first-run test, use a separate disposable standard Windows
+account.
+
 Start `./publish/Cerith.WidgetHost.exe`. Missing runtimes can prevent startup; the Windows App SDK bootstrapper may show a prompt if it finds no matching framework. PresentMon is optional: only its loader ships, not the service needed for game metrics.
 
 The [WinUI project](src/Cerith.WidgetHost/Cerith.WidgetHost.csproj) targets Windows build 19041. That is not a tested support matrix. [Release checks](PUBLIC_READINESS_CHECKLIST.md) still include a clean Windows VM with a standard user, signing and licence review.
