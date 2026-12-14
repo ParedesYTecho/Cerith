@@ -152,7 +152,7 @@
             <StackPanel>
                 <TextBlock x:Name="CompactWorkspace" Style="{StaticResource CerithLabelTextStyle}" />
                 <StackPanel x:Name="CompactPanel" />
-                <TextBlock x:Name="CompactEmpty" Text="No readings to show. Expand to choose sources or edit metrics."
+                <TextBlock x:Name="CompactStatus"
                            Style="{StaticResource CerithCaptionTextStyle}" Visibility="Collapsed" />
             </StackPanel>
         </ScrollViewer>

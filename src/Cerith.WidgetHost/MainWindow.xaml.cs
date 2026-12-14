@@ -21,6 +21,7 @@ namespace Cerith.WidgetHost;
 
 public sealed partial class MainWindow : Window
 {
+    private const string UnconfirmedSources = "The service has not confirmed these choices. Stop any older version or other session.";
     private readonly MetricCompositionStore _store = new(MetricCompositionStore.DefaultPath);
     private readonly CancellationTokenSource _lifetime = new();
     private CancellationTokenSource? _compositionStop;
@@ -412,11 +413,16 @@ public sealed partial class MainWindow : Window
         OverviewView.Visibility = !OnScreen && showReadings && !_details ? Visibility.Visible : Visibility.Collapsed;
         DetailsButton.Visibility = OnScreen ? Visibility.Collapsed : Visibility.Visible;
         DetailsButton.IsEnabled = showReadings && !OnScreen;
-        CompactButton.IsEnabled = showReadings && !_busy && guidance == WorkspaceViewState.Configured;
+        CompactButton.IsEnabled = showReadings && !_busy &&
+            guidance is WorkspaceViewState.Configured or WorkspaceViewState.ConfirmSources;
         ScreenButton.IsEnabled = showReadings && !_busy && !_closing;
         CompactWorkspace.Text = title;
-        CompactPanel.Visibility = showReadings ? Visibility.Visible : Visibility.Collapsed;
-        CompactEmpty.Visibility = showReadings ? Visibility.Collapsed : Visibility.Visible;
+        bool showCompact = showReadings && guidance != WorkspaceViewState.ConfirmSources;
+        CompactPanel.Visibility = showCompact ? Visibility.Visible : Visibility.Collapsed;
+        CompactStatus.Visibility = showCompact ? Visibility.Collapsed : Visibility.Visible;
+        CompactStatus.Text = showReadings
+            ? "Waiting for source confirmation. Expand to check Sources."
+            : "No readings to show. Expand to choose sources or edit metrics.";
         PresentMonHint.Visibility = game && _presentMonNeeded ? Visibility.Visible : Visibility.Collapsed;
     }
 
@@ -495,10 +501,32 @@ public sealed partial class MainWindow : Window
             Math.Clamp(bounds.Y, work.Y, work.Y + work.Height - height), width, height));
     }
 
-    private void StartSubscriptions()
+    private void StartSubscriptions(bool checkStartupPolicy = false)
     {
         if (!_closing && _compositionStop is { } stop)
+        {
+            if (checkStartupPolicy) WatchStartupPolicyConfirmation(IsConfirmed);
             _readTask = Task.WhenAll(_subscriptions.Select(s => s.RunAsync(stop.Token)));
+        }
+    }
+
+    private void WatchStartupPolicyConfirmation(Func<SourcePermissions, bool> confirm)
+    {
+        if (_workspacePolicyConfirmed || _workspacePolicy is not { State: SourcePolicyState.Valid } policy) return;
+        var readers = _subscriptions;
+        foreach (var reader in readers) reader.Updated += CheckAccepted;
+
+        void CheckAccepted(MetricSubscription reader)
+        {
+            // A loaded policy marker is created before this service can accept a reader.
+            if (reader.ConnectionState != MetricConnectionState.Waiting) return;
+            foreach (var current in readers) current.Updated -= CheckAccepted;
+            if (_closing || _workspacePolicyConfirmed || !ReferenceEquals(policy, _workspacePolicy) || !confirm(policy)) return;
+            _workspacePolicyConfirmed = true;
+            if (SourceNotice.Text == UnconfirmedSources) ShowSourceNotice(null);
+            // Do not change size, visibility or focus after the user has started interacting.
+            UpdateWorkspaceViews();
+        }
     }
 
     private async Task StopSubscriptions()
@@ -585,7 +613,7 @@ public sealed partial class MainWindow : Window
             }
             else if (load.State != CompositionLoadState.Missing)
                 Warn("Existing layout cannot be loaded. Its file is preserved; saving disabled.");
-            StartSubscriptions();
+            StartSubscriptions(checkStartupPolicy: true);
             readyToRestore = load.State is CompositionLoadState.Missing or CompositionLoadState.Valid;
         }
         catch (OperationCanceledException) when (_closing) { }
@@ -601,7 +629,7 @@ public sealed partial class MainWindow : Window
                     _baseline = new(CompositionLoadState.Unreadable, null, null);
                     Warn("Layout load failed; saving disabled.");
                 }
-                StartSubscriptions();
+                StartSubscriptions(checkStartupPolicy: true);
             }
         }
         finally
@@ -640,7 +668,7 @@ public sealed partial class MainWindow : Window
         if (policy.State == SourcePolicyState.Invalid)
             ShowSourceNotice("Cannot read sources.json. Previous collection may continue. Open Sources for details.");
         else if (!_workspacePolicyConfirmed)
-            ShowSourceNotice("The service has not confirmed these choices. Stop any older version or other session.");
+            ShowSourceNotice(UnconfirmedSources);
         else ShowSourceNotice(null);
         if (OnScreen && !CanShowWorkspace) SetScreen(false);
         UpdateWorkspaceViews();
