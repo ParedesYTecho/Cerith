@@ -393,8 +393,9 @@ public sealed class CommandCodeQuotaProvider : IDisposable
 
     internal async Task ObserveAuthOnceAsync()
     {
-        var changed = ApplyCredentialRead(_authReader.Read());
-        if (changed) RequestPublication();
+        _ = ApplyCredentialRead(_authReader.Read());
+        // A widget can subscribe after the poll. Reuse this local credential check without another API request.
+        RequestPublication();
         await Task.CompletedTask.ConfigureAwait(false);
     }
 

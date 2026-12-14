@@ -28,6 +28,80 @@ public sealed class CommandCodeQuotaProviderTests
     private const string ApiKey = "synthetic-commandcode-key";
 
     [TestMethod]
+    public async Task CredentialTickFeedsLateSubscribersWithoutRefreshingSamplesOrMakingRequests()
+    {
+        var start = new DateTimeOffset(2026, 10, 1, 12, 0, 0, TimeSpan.Zero);
+        var time = new ManualTimeProvider(start);
+        var reset = start.AddSeconds(10).ToUnixTimeMilliseconds();
+        using var handler = new RecordingHandler(request => request.RequestUri!.AbsolutePath switch
+        {
+            "/alpha/whoami" => WhoAmIResponse(request, null),
+            "/alpha/billing/credits" => QuotaResponse(request, 25, reset),
+            "/alpha/billing/subscriptions" => SubscriptionResponse(request),
+            _ => throw new InvalidOperationException()
+        });
+        using var client = Client(handler);
+        using var bus = new MetricBus(2);
+        string? selectedKey = ApiKey;
+        var auth = new CommandCodeQuotaAuthReader(() => selectedKey, () => null, () => null, _ => null);
+        using var provider = Provider(new MetricRegistry(), bus, client, auth, time);
+        var initial = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        using var tap = bus.Tap(sample =>
+        {
+            if (sample.MetricId.Value == PlanMetricId && sample.State == MetricState.Fresh)
+                initial.TrySetResult();
+        });
+        using var stop = new CancellationTokenSource();
+        var run = provider.RunAsync(stop.Token);
+        try
+        {
+            await initial.Task.WaitAsync(TimeSpan.FromSeconds(2));
+            int calls = handler.RequestUris.Count;
+            var late = await ReadAtNextCheckAsync();
+            Assert.AreEqual(MetricState.Fresh, late.State);
+            Assert.AreEqual(25d, late.Value!.Value.AsDouble());
+            Assert.AreEqual(start, late.ObservedAt);
+
+            await ExpectUnavailableAsync("reset_elapsed");
+            time.SetUtcNow(start);
+            await ExpectUnavailableAsync("reset_elapsed");
+            selectedKey = ApiKey + "-other";
+            await ExpectUnavailableAsync("account_changed");
+            selectedKey = null;
+            await ExpectUnavailableAsync("auth_unavailable");
+            Assert.AreEqual(calls, handler.RequestUris.Count);
+        }
+        finally
+        {
+            stop.Cancel();
+            await run.WaitAsync(TimeSpan.FromSeconds(3));
+        }
+
+        async Task ExpectUnavailableAsync(string reason)
+        {
+            var sample = await ReadAtNextCheckAsync();
+            Assert.AreEqual(MetricState.Unavailable, sample.State);
+            Assert.IsNull(sample.Value);
+            Assert.AreEqual(reason, sample.ErrorCode);
+        }
+
+        async Task<MetricSnapshot> ReadAtNextCheckAsync()
+        {
+            using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(2));
+            await using var late = bus.Subscribe(new MetricId(UsedMetricId), timeout.Token).GetAsyncEnumerator();
+            var read = late.MoveNextAsync().AsTask();
+            time.Advance(TimeSpan.FromSeconds(5));
+            await provider.ObserveAuthOnceAsync();
+            try { Assert.IsTrue(await read); }
+            catch (OperationCanceledException) when (timeout.IsCancellationRequested)
+            {
+                Assert.Fail("Late subscriber did not receive 5h usage after credential validation.");
+            }
+            return late.Current;
+        }
+    }
+
+    [TestMethod]
     public async Task PollUsesFixedRoutesBearerAuthAndObservedOrgScope()
     {
         var reset = DateTimeOffset.UtcNow.AddHours(2).ToUnixTimeMilliseconds();
