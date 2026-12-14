@@ -13,6 +13,7 @@ Pick one independently verifiable outcome. [Roadmap](../docs/ROADMAP.md) defines
 
 ## CER14 candidate journeys
 
+- Qualify display interval readings against the pinned PresentMon reference and a real disposable game session. The earlier average includes zero intervals for discarded frames. Keep historic series intact, distinguish the separately defined P1, and do not claim equivalence to external benchmark tools.
 - Use #158 to confirm physical game session attribution through focus changes and verify that a slowdown, its data gaps and the history preview agree. Validate the accessible history interaction on the candidate.
 - Exercise every viable automatic quota route through Cerith with explicit source opt-in and no prompts, spend or import step. Validate the account reset separately from category clocks and never treat local activity as remaining quota. Record reset-window and freshness semantics; distinguish real readings, fixtures and missing-client guidance.
 - Validate a compact mode, an opt-in external overlay, a responsive second-screen panel and editable presets on the shared metrics contract. Check focus, click-through, mixed DPI and display unplug/replug; record measured cost and unsupported paths.
