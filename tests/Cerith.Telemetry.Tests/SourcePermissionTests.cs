@@ -185,6 +185,52 @@ public sealed class SourcePermissionTests
         CollectionAssert.AreEqual(new[] { "history", "hardware", "gaming" }, await Start(stopDuringIpc: true));
     }
 
+    [TestMethod]
+    [DataRow(false)]
+    [DataRow(true)]
+    public async Task FrequencyLimitUsesTheExistingHardwareGrant(bool granted)
+    {
+        var policy = SourcePermissions.Load(_local).Save(granted ? ["hardware"] : []);
+        using var stop = new CancellationTokenSource(TimeSpan.FromSeconds(5));
+        using var bus = new MetricBus(1);
+        var registry = new MetricRegistry();
+        const string id = "cpu.clock.limit.windows.min";
+        var calls = 0;
+        var published = new TaskCompletionSource<MetricSnapshot>(TaskCreationOptions.RunContinuationsAsynchronously);
+        using var tap = bus.Tap(s => { if (s.MetricId.Value == id) published.TrySetResult(s); });
+        var sources = new ServiceSources(
+            History: () => throw new AssertFailedException("History was not granted."),
+            Hardware: () => new HardwareTelemetryProvider(registry, bus, () => [],
+                readCpu: () => null, readInterfaces: () => [], readMemory: () => (1024UL, 512UL),
+                readUptimeMs: () => 60000,
+                readCpuFrequencyLimit: () =>
+                {
+                    Interlocked.Increment(ref calls);
+                    return (2800d, null);
+                }),
+            Gaming: () => throw new AssertFailedException("Gaming was not granted."),
+            Server: () => Task.Delay(Timeout.InfiniteTimeSpan, stop.Token),
+            Ai: new Dictionary<string, Func<Task>>());
+        var running = Program.RunSourcesAsync(sources, policy, registry, bus, stop);
+        try
+        {
+            if (granted)
+            {
+                var sample = await published.Task.WaitAsync(stop.Token);
+                Assert.AreEqual(2800d, sample.Value!.Value.AsDouble());
+                Assert.IsTrue(Volatile.Read(ref calls) > 0);
+                Assert.IsTrue(registry.TryGet(new MetricId(id), out _));
+            }
+            else
+            {
+                Assert.AreEqual(0, Volatile.Read(ref calls));
+                Assert.IsFalse(published.Task.IsCompleted);
+                Assert.IsFalse(registry.TryGet(new MetricId(id), out _));
+            }
+        }
+        finally { await stop.CancelAsync(); await running.WaitAsync(TimeSpan.FromSeconds(5)); }
+    }
+
     private async Task<string[]> Start(bool stopBeforeLaunch = false, bool stopDuringHistory = false, bool stopDuringIpc = false)
     {
         using var stop = new CancellationTokenSource();

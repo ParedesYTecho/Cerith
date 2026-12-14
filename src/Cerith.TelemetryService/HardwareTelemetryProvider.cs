@@ -27,6 +27,7 @@ internal sealed class HardwareTelemetryProvider : IDisposable
     private readonly MetricBus _bus;
     private readonly TimeProvider _clock;
     private readonly Func<CpuTimes?> _readCpu;
+    private readonly Func<(double? Megahertz, string? Error)>? _readCpuFrequencyLimit;
     private readonly Func<(ulong TotalPhysical, ulong AvailablePhysical)?> _readMemory;
     private readonly Func<ulong> _readUptimeMs;
     private readonly Func<NetworkInterface[]> _readInterfaces;
@@ -36,18 +37,24 @@ internal sealed class HardwareTelemetryProvider : IDisposable
     private readonly MetricDescriptor[] _memory;
     private readonly MetricDescriptor _total = new(new MetricId("cpu.total.usage"), "CPU Total Usage", "percentage",
         MetricValueKind.Double, unit: "%");
+    private readonly MetricDescriptor _cpuFrequencyLimit = new(new MetricId("cpu.clock.limit.windows.min"),
+        "CPU frequency limit reported by Windows", "frequency", MetricValueKind.Double,
+        description: "Lowest frequency limit Windows reports across all logical processors in one processor group. Not measured clock speed or a diagnosis of throttling.",
+        unit: "MHz");
     private readonly MetricDescriptor _uptime = new(new MetricId("system.uptime.seconds"), "Windows Uptime", "duration",
         MetricValueKind.Int64, description: "Elapsed time since Windows started, including sleep and hibernation.", unit: "s");
     public (int Cpu, int Gpu, int Storage, int Network) Discovered { get; private set; }
 
     public HardwareTelemetryProvider(MetricRegistry registry, MetricBus bus, Func<IList<IHardware>>? discover = null,
         Func<CpuTimes?>? readCpu = null, Func<NetworkInterface[]>? readInterfaces = null, TimeProvider? clock = null,
-        Func<(ulong TotalPhysical, ulong AvailablePhysical)?>? readMemory = null, Func<ulong>? readUptimeMs = null)
+        Func<(ulong TotalPhysical, ulong AvailablePhysical)?>? readMemory = null, Func<ulong>? readUptimeMs = null,
+        Func<(double? Megahertz, string? Error)>? readCpuFrequencyLimit = null)
     {
         ArgumentNullException.ThrowIfNull(registry);
         _bus = bus ?? throw new ArgumentNullException(nameof(bus));
         _clock = clock ?? TimeProvider.System;
         _readCpu = readCpu ?? CpuTimes.Read;
+        _readCpuFrequencyLimit = readCpuFrequencyLimit;
         _readMemory = readMemory ?? ReadMemory;
         _readUptimeMs = readUptimeMs ?? GetTickCount64;
         _readInterfaces = readInterfaces ?? NetworkInterface.GetAllNetworkInterfaces;
@@ -60,6 +67,8 @@ internal sealed class HardwareTelemetryProvider : IDisposable
             var cpus = hardware.Count(h => h.HardwareType == HardwareType.Cpu);
             if (!registry.TryRegister(_total))
                 throw new InvalidOperationException($"Metric registration failed: {_total.Id}");
+            if (_readCpuFrequencyLimit is not null && !registry.TryRegister(_cpuFrequencyLimit))
+                throw new InvalidOperationException($"Metric registration failed: {_cpuFrequencyLimit.Id}");
 
             var gpus = hardware
                 .Where(h => h.HardwareType is HardwareType.GpuAmd or HardwareType.GpuNvidia or HardwareType.GpuIntel)
@@ -143,6 +152,18 @@ internal sealed class HardwareTelemetryProvider : IDisposable
         catch (Exception) when (!cancellationToken.IsCancellationRequested) { sample = null; }
         var cpu = CpuTimes.Observe(ref _previousCpu, sample);
         await PublishCounter(_total, cpu.Usage, "GetSystemTimes", cpu.Error, _clock.GetUtcNow());
+        if (_readCpuFrequencyLimit is not null)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            (double? Megahertz, string? Error) limit;
+            try { limit = _readCpuFrequencyLimit(); }
+            catch (Exception) when (!cancellationToken.IsCancellationRequested)
+            {
+                limit = (null, WindowsCpuFrequencyLimit.ReadFailed);
+            }
+            await PublishCounter(_cpuFrequencyLimit, limit.Error is null ? limit.Megahertz : null,
+                "Windows", limit.Error, _clock.GetUtcNow());
+        }
 
         HashSet<IHardware> present;
         string? discoveryError = null;
