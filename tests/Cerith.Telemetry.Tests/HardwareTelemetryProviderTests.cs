@@ -76,6 +76,48 @@ public sealed class HardwareTelemetryProviderTests
     }
 
     [TestMethod]
+    public async Task FrequencyLimitPublishesWindowsMHzWithoutRepeatingAValueAfterFailure()
+    {
+        const string id = "cpu.clock.limit.windows.min";
+        using var bus = new MetricBus(1);
+        var registry = new MetricRegistry();
+        var state = 0;
+        var cpuTick = 0UL;
+        using var provider = new HardwareTelemetryProvider(registry, bus, () => [],
+            () => Cpu(++cpuTick), readMemory: Memory, readUptimeMs: UptimeMs,
+            readCpuFrequencyLimit: () => (state++) switch
+            {
+                0 => (2800d, null),
+                1 => (null, WindowsCpuFrequencyLimit.ReadFailed),
+                2 => (null, null),
+                _ => (3900d, null)
+            });
+        var values = new List<MetricSnapshot>();
+        var cpu = new List<MetricSnapshot>();
+        using var tap = bus.Tap(sample =>
+        {
+            if (sample.MetricId.Value == id) values.Add(sample);
+            if (sample.MetricId.Value == "cpu.total.usage") cpu.Add(sample);
+        });
+
+        for (var poll = 0; poll < 4; poll++) await provider.PublishNextAsync();
+
+        Assert.AreEqual(4, state);
+        Assert.IsTrue(registry.TryGet(new MetricId(id), out var descriptor));
+        Assert.AreEqual("MHz", descriptor!.Unit);
+        Assert.AreEqual("frequency", descriptor.SemanticType);
+        Assert.IsTrue(values.All(sample => sample.Source == "Windows"));
+        CollectionAssert.AreEqual(new[] { MetricState.Fresh, MetricState.Error, MetricState.Unavailable, MetricState.Fresh },
+            values.Select(sample => sample.State).ToArray());
+        Assert.AreEqual(2800d, values[0].Value!.Value.AsDouble());
+        Assert.IsNull(values[1].Value);
+        Assert.AreEqual(WindowsCpuFrequencyLimit.ReadFailed, values[1].ErrorCode);
+        Assert.IsNull(values[2].Value);
+        Assert.AreEqual(3900d, values[3].Value!.Value.AsDouble());
+        Assert.AreEqual(MetricState.Fresh, cpu[1].State);
+    }
+
+    [TestMethod]
     public async Task LateActivationRemovalAndAmbiguityAreReevaluatedAfterEachRefresh()
     {
         using var bus = new MetricBus(1);
