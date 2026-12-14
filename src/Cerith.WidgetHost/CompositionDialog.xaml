@@ -17,6 +17,9 @@
                                             AutomationProperties.AutomationId="CompositionPcLayout" />
                             <MenuFlyoutItem Text="Game performance" Click="OnGamingLayout"
                                             AutomationProperties.AutomationId="CompositionGamingLayout" />
+                            <MenuFlyoutItem Text="Frame pacing" Click="OnFramePacingLayout"
+                                            AutomationProperties.AutomationId="CompositionFramePacingLayout"
+                                            AutomationProperties.HelpText="Compare FPS with the longest sampled display interval in Compact." />
                             <MenuFlyoutItem Text="Default gaming rows" Click="OnDefaultLayout"
                                             AutomationProperties.AutomationId="CompositionDefaultLayout" />
                         </MenuFlyout>
@@ -33,7 +36,14 @@
             </Grid>
             <TextBlock x:Name="LayoutNotice" TextWrapping="Wrap" Visibility="Collapsed"
                        AutomationProperties.LiveSetting="Polite" />
-            <ListView x:Name="RowsList" Height="156" SelectionMode="Single" SelectionChanged="OnSelected" AutomationProperties.Name="Ordered metric rows" />
+            <ListView x:Name="RowsList" Height="156" SelectionMode="Single" SelectionChanged="OnSelected"
+                      AutomationProperties.Name="Ordered metric rows">
+                <ListView.ItemTemplate>
+                    <DataTemplate>
+                        <TextBlock Text="{Binding}" TextWrapping="Wrap" />
+                    </DataTemplate>
+                </ListView.ItemTemplate>
+            </ListView>
             <Grid ColumnDefinitions="3*,5*,Auto,Auto" ColumnSpacing="6">
                 <Button HorizontalAlignment="Stretch" Padding="4,4,4,6" Click="OnAdd"
                         AutomationProperties.Name="Add row" AutomationProperties.AutomationId="CompositionAdd">

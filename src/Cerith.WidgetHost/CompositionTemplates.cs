@@ -20,6 +20,9 @@ internal sealed class CompositionTemplates(List<CompositionRow> rows)
         new(CompositionKind.Text, "game.fps.display.p01", "0.0")
     ]);
 
+    internal static MetricComposition FramePacing { get; } = new(Gaming.Rows.Insert(1,
+        new(CompositionKind.Text, "game.frametime.display.interval.max", "0.00")));
+
     internal static MetricComposition DefaultGaming { get; } =
         new(MetricComposition.Default.Rows.Where(IsGaming));
 
