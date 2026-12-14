@@ -51,6 +51,8 @@ public sealed class ThresholdAlertTests
         Assert.IsNull(Read(alert, At(8), value: 75));
         for (int i = 9; i <= 40; i++) Assert.IsNull(Read(alert, At(i)));
         Assert.AreEqual(At(41), Read(alert, At(41)));
+        Assert.IsNull(Read(alert, At(41), now: At(42)));
+        for (int i = 42; i <= 70; i++) Assert.IsNull(Read(alert, At(i)));
     }
 
     [TestMethod]

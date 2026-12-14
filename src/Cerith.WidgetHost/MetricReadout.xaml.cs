@@ -152,8 +152,13 @@ public sealed partial class MetricReadout : UserControl
         if (_alert is not { Armed: { } armed } alert || _alertClock is not { } clock ||
             _alertNotice is not { } notice) return;
         if (alert.Observe(subscription.Descriptor, subscription.Snapshot, DateTimeOffset.UtcNow, clock.Elapsed)
-            is DateTimeOffset matched)
-            notice.Text = $"Last session alert: {armed.Threshold}% threshold matched {matched.ToLocalTime():d MMM HH:mm:ss zzz}.";
+            is not DateTimeOffset matched) return;
+        var text = $"Last session alert: {armed.Threshold}% threshold matched {matched.ToLocalTime():d MMM HH:mm:ss zzz}.";
+        if (notice.Text == text) return;
+        notice.Text = text;
+        if (notice.IsLoaded && AutomationPeer.ListenerExists(AutomationEvents.LiveRegionChanged) &&
+            FrameworkElementAutomationPeer.CreatePeerForElement(notice) is { } peer && !peer.IsOffscreen())
+            peer.RaiseAutomationEvent(AutomationEvents.LiveRegionChanged);
     }
 
     private void DrawTrend()
