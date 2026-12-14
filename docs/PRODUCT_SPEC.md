@@ -85,6 +85,7 @@ collector. Expose relevant history within each workspace.
 These are product acceptance criteria, not claims about the current candidate.
 Validate the navigation at minimum size, enlarged text, keyboard and both themes;
 validate real-game displays and process cost separately.
+
 ## Capability groups
 
 ### Hardware
