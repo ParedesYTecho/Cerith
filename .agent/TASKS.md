@@ -31,7 +31,7 @@ Pick one independently verifiable outcome. [Roadmap](../docs/ROADMAP.md) defines
 
 ## Distribution and owner choices
 
-- **CER-M12-001.** After the System and WinUI notice changes are integrated, verify them alongside WebView2 in the exact artifact. Review WinAppSDK redistribution terms and MPL/PawnIO source obligations separately. Follow [portable rehearsal boundaries](../docs/LOCAL_INSTALL_QA.md). On a clean standard-user VM, test missing and installed runtimes, first launch, upgrades, schema refusal, recovery of data separately from binaries, and uninstall with a retention choice. Apply the [release checklist](../PUBLIC_READINESS_CHECKLIST.md) to the exact candidate.
+- **CER-M12-001.** Repackage an integrated candidate and verify the System and WinUI notices from #180 alongside WebView2. The supplied #179 candidate predates the new notices. Review WinAppSDK redistribution terms and MPL/PawnIO source obligations separately. Follow [portable rehearsal boundaries](../docs/LOCAL_INSTALL_QA.md). On a clean standard-user VM, test missing and installed runtimes, first launch, upgrades, schema refusal, recovery of data separately from binaries, and uninstall with a retention choice. Apply the [release checklist](../PUBLIC_READINESS_CHECKLIST.md) to the exact candidate.
 - Owner decisions remain on name and mark clearance, security alert settings, signing and distribution. Confirm secret scanning, push protection and Dependabot alerts directly in GitHub before changing them. Do not change branch protections.
 
 M9–M11 scope and later experiments are in [ROADMAP](../docs/ROADMAP.md). Keep this list focused on executable work.
