@@ -69,6 +69,7 @@ public sealed partial class MainWindow : Window
         InitializeComponent();
         Selector.Completed += FinishSources;
         WorkspacePicker.Changed += ChangeWorkspace;
+        WorkspacePicker.QuotaRequested += OpenQuota;
         OverviewViewport.SizeChanged += (_, _) => ScheduleOverviewPage();
         OverviewNavigation.SizeChanged += (_, _) => ScheduleOverviewPage();
         Title = "Cerith";
@@ -399,6 +400,10 @@ public sealed partial class MainWindow : Window
             WorkspaceViewState.ConfigureMetrics => "The saved layout could not be edited. Its file was preserved.",
             _ => ""
         };
+        var quotas = QuotaPages();
+        if (!quotas.IsEmpty && guidance == WorkspaceViewState.ConfigureMetrics)
+            hint = "Select Quotas to inspect an enabled source. " + hint;
+        WorkspacePicker.SetQuotas(quotas);
         WorkspacePicker.Visibility = OnScreen ? Visibility.Collapsed : Visibility.Visible;
         WorkspacePicker.IsEnabled = !_closing && !_busy;
         ScreenWorkspace.Visibility = OnScreen ? Visibility.Visible : Visibility.Collapsed;
@@ -740,7 +745,7 @@ public sealed partial class MainWindow : Window
                 ShowSourceNotice(confirmed
                     ? "This session loaded your choices. Readings depend on availability."
                     : "Saved but unconfirmed. Previous collection may continue. Stop older pairs and restart Cerith.");
-                if (confirmed) await PreviewNewQuotasAsync(baseline, policy);
+                if (confirmed) await PreviewQuotasAsync(policy, QuotaPreset.Added(baseline.Enabled, policy.Enabled));
             }
         }
         catch (OperationCanceledException) when (_closing) { }
@@ -757,15 +762,42 @@ public sealed partial class MainWindow : Window
         }
     }
 
-    private async Task PreviewNewQuotasAsync(SourcePermissions before, SourcePermissions saved)
+    private ImmutableArray<QuotaPreset> QuotaPages() =>
+        _workspacePolicy is { } policy && !_readTask.IsCompleted
+            ? WidgetWorkspaceProjection.QuotaPages(_workspace, policy.State, policy.Enabled, _workspacePolicyConfirmed)
+            : [];
+
+    private void OpenQuota(QuotaPreset page)
     {
-        var pages = QuotaPreset.Added(before.Enabled, saved.Enabled);
-        bool Confirmed() => ReadSources() is { State: SourcePolicyState.Valid } current &&
+        if (_closing || _busy || _compact || OnScreen || !ScreenVisible || _workspacePolicy is not { } saved) return;
+        var pages = QuotaPages();
+        int selected = pages.IndexOf(page);
+        if (selected >= 0) _operation = InspectQuotasAsync(saved, pages, selected);
+    }
+
+    private async Task InspectQuotasAsync(SourcePermissions saved, ImmutableArray<QuotaPreset> pages, int selected)
+    {
+        SetBusy(true);
+        try { await PreviewQuotasAsync(saved, pages, selected); }
+        finally
+        {
+            SetBusy(false);
+            if (!_closing && ScreenVisible && !WorkspacePicker.FocusQuotas())
+                SourcesButton.Focus(FocusState.Programmatic);
+        }
+    }
+
+    private async Task PreviewQuotasAsync(SourcePermissions saved, ImmutableArray<QuotaPreset> pages, int? selected = null)
+    {
+        // A failed check ends this inspection even if the same grants reappear while a page drains.
+        bool valid = true;
+        bool Confirmed() => valid = valid && ReadSources() is { State: SourcePolicyState.Valid } current &&
             current.Enabled.SetEquals(saved.Enabled) && IsConfirmed(saved);
         bool Visible() => AppWindow.IsVisible &&
             AppWindow.Presenter is not OverlappedPresenter { State: OverlappedPresenterState.Minimized };
-        if (!Confirmed()) return;
-        if (pages.IsEmpty || _compact || !Visible())
+        bool inspecting = selected.HasValue;
+        if (!inspecting && !Confirmed()) return;
+        if (!inspecting && (pages.IsEmpty || _compact || !Visible()))
         {
             // A prior preview may have stopped on a permissions change. A confirmed re-save
             // can reconnect the layout without requiring an artificial off/on toggle.
@@ -773,32 +805,46 @@ public sealed partial class MainWindow : Window
             return;
         }
 
-        // A temporary view replaces the live subscriptions, never the active or saved composition.
-        // Drain the old readers before opening a page, including any IDs shared with the layout.
-        var restore = Prepare(_active);
+        // Saving sources can restart the service. Only an explicit inspection can borrow
+        // readers from the existing layout and keep its trends and session alerts running.
+        var restore = inspecting ? null : Prepare(_active);
         ShowNormalShell(false);
         AppWindow.Changed += OnWindowChanged;
         try
         {
-            await StopSubscriptions();
-            if (_closing || !Visible()) return;
+            if (!inspecting) await StopSubscriptions();
+            if (_closing || !Visible() || !Confirmed()) return;
             QuotaPreview.Visibility = Visibility.Visible;
-            await QuotaPreview.ShowAsync(pages, MetricIpcProtocol.LocalPipeName, Confirmed, _lifetime.Token);
+            await QuotaPreview.ShowAsync(pages, MetricIpcProtocol.LocalPipeName, Confirmed, _lifetime.Token,
+                inspecting ? _subscriptions : null, selected ?? 0);
         }
         catch (Exception) when (!_closing) { Warn("The quota preview could not be displayed. Your layout is unchanged."); }
         finally
         {
             AppWindow.Changed -= OnWindowChanged;
             QuotaPreview.Visibility = Visibility.Collapsed;
-            if (!_closing)
+            if (!_closing && inspecting && !Confirmed())
+            {
+                // Never reveal the old rows after revocation or resume them automatically.
+                await StopSubscriptions();
+                if (!_closing)
+                {
+                    _workspacePolicy = ReadSources();
+                    _workspacePolicyConfirmed = false;
+                    _presentMonNeeded = false;
+                    Install(Prepare(_active));
+                    ShowSourceNotice("Service or permissions changed. Reopen Sources and save to reconnect.");
+                }
+            }
+            if (!_closing && restore is not null)
             {
                 Install(restore);
-                ShowNormalShell(true);
                 var current = ReadSources();
                 ShowSelection(current);
                 if (current.State == SourcePolicyState.Valid && IsConfirmed(current)) StartSubscriptions();
                 else ShowSourceNotice("Service or permissions changed. Reopen Sources and save to reconnect.");
             }
+            if (!_closing) ShowNormalShell(true);
         }
 
         void OnWindowChanged(AppWindow window, AppWindowChangedEventArgs args)

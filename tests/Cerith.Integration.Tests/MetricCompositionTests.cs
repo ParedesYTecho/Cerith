@@ -249,6 +249,84 @@ public sealed class MetricCompositionTests
     }
 
     [TestMethod]
+    [DataRow(false)]
+    [DataRow(true)]
+    public async Task QuotaInspectionBorrowsTheLiveRowButDrainsOnlyItsOwnReaders(bool revoke)
+    {
+        var page = QuotaPreset.Added([], [ClaudeDesktopUsage.Grant]).Single();
+        var pipe = "cerith-inspect-" + Guid.NewGuid().ToString("N");
+        using var stop = new CancellationTokenSource(TimeSpan.FromSeconds(15));
+        using var dismiss = CancellationTokenSource.CreateLinkedTokenSource(stop.Token);
+        using var bus = new MetricBus(2);
+        var registry = new MetricRegistry();
+        var first = ClaudeDesktopUsage.FiveHour;
+        var second = ClaudeDesktopUsage.SevenDay;
+        foreach (var id in new[] { first, second })
+            Assert.IsTrue(registry.TryRegister(new(id, "Meter", "quota_remaining", MetricValueKind.Double, unit: "%")));
+        var live = new MetricSubscription(first, new MetricConnectionAttempt(), pipe);
+        var idle = new MetricSubscription(second, new MetricConnectionAttempt(), pipe);
+        var before = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var after = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var initial = new MetricSnapshot(first, MetricValue.From(79d), DateTimeOffset.UtcNow, MetricState.Stale,
+            MetricConfidence.Unknown, ClaudeDesktopUsage.Source);
+        var next = new MetricSnapshot(first, MetricValue.From(31d), initial.ObservedAt.AddSeconds(1),
+            initial.State, initial.Confidence, initial.Source);
+        var weekly = new MetricSnapshot(second, MetricValue.From(56d), initial.ObservedAt, initial.State,
+            initial.Confidence, initial.Source);
+        live.Updated += row =>
+        {
+            if (row.Snapshot?.Value?.AsDouble() == 79d) before.TrySetResult();
+            if (row.Snapshot?.Value?.AsDouble() == 31d) after.TrySetResult();
+        };
+        var server = new NamedPipeMetricServer(pipe, bus, registry).RunAsync(stop.Token);
+        var layout = live.RunAsync(stop.Token);
+        try
+        {
+            await PublishUntil(before.Task, initial);
+            Assert.IsTrue(live.IsReading(first, pipe));
+            Assert.IsFalse(live.IsReading(first, pipe + "-other"));
+            int allowed = 1;
+            MetricSubscription[]? shown = null;
+            var preview = page.WatchAsync(pipe, () => Volatile.Read(ref allowed) == 1, items =>
+            {
+                if (items[1].Snapshot is null) return;
+                Assert.AreSame(live, items[0]);
+                Assert.AreNotSame(idle, items[1]);
+                Assert.AreEqual(MetricState.Stale, items[0].Snapshot?.State);
+                Assert.AreEqual(79d, items[0].Snapshot?.Value?.AsDouble());
+                Assert.AreEqual(56d, items[1].Snapshot?.Value?.AsDouble());
+                shown = items;
+                if (revoke) Volatile.Write(ref allowed, 0);
+                else dismiss.Cancel();
+            }, dismiss.Token, [idle, live]);
+            // Deliberately never republish the first meter during inspection.
+            await PublishUntil(preview, weekly);
+            Assert.AreEqual(!revoke, await preview);
+            Assert.IsNotNull(shown);
+            Assert.IsNull(shown[1].Snapshot);
+            Assert.IsNull(shown[1].Descriptor);
+            Assert.IsFalse(layout.IsCompleted);
+            await PublishUntil(after.Task, next);
+            Assert.AreEqual(31d, live.Snapshot?.Value?.AsDouble());
+        }
+        finally
+        {
+            await stop.CancelAsync();
+            await Task.WhenAll(server, layout);
+        }
+
+        async Task PublishUntil(Task observed, MetricSnapshot sample)
+        {
+            while (!observed.IsCompleted)
+            {
+                await bus.PublishAsync(sample, stop.Token);
+                await Task.Delay(40, stop.Token);
+            }
+            await observed;
+        }
+    }
+
+    [TestMethod]
     public void OverviewKeepsExactCaseOrderAndFirstConfiguredFormatWithoutChangingSavedRows()
     {
         var composition = new MetricComposition([

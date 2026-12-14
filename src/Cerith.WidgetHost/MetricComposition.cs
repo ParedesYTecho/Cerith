@@ -137,15 +137,20 @@ internal sealed record QuotaPreset(string Grant, string Label, MetricComposition
     // Keep permission checks off the UI thread, not in every subscription callback.
     // No metric is painted until both the saved and running grants have been checked.
     internal async Task<bool> WatchAsync(string pipe, Func<bool> confirmed, Action<MetricSubscription[]> render,
-        CancellationToken stop)
+        CancellationToken stop, IReadOnlyList<MetricSubscription>? layout = null)
     {
         if (stop.IsCancellationRequested) return true;
         if (!await Task.Run(confirmed)) return false;
         if (stop.IsCancellationRequested) return true;
         using var lifetime = CancellationTokenSource.CreateLinkedTokenSource(stop);
-        var readings = MetricSubscription.ForDistinctMetrics(Composition.Rows.Select(r => new MetricId(r.Id)),
-            new MetricConnectionAttempt(), pipe);
-        var readers = Task.WhenAll(readings.Select(r => r.RunAsync(lifetime.Token)));
+        // Inspecting a quota must not restart a live widget row or disarm its session alert.
+        // Own only the selected page's missing IDs; never cancel or detach a borrowed reader.
+        var connection = new MetricConnectionAttempt();
+        var readings = Composition.Rows.Select(r => new MetricId(r.Id)).Distinct()
+            .Select(id => layout?.FirstOrDefault(s => s.IsReading(id, pipe)) ??
+                new MetricSubscription(id, connection, pipe)).ToArray();
+        var readers = Task.WhenAll(readings.Except(layout ?? Array.Empty<MetricSubscription>())
+            .Select(r => r.RunAsync(lifetime.Token)));
         try
         {
             while (!stop.IsCancellationRequested)

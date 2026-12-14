@@ -115,6 +115,23 @@ public sealed class WidgetWorkspaceProjectionTests
     }
 
     [TestMethod]
+    public void OnlyTheConfirmedAiWorkspaceOffersExistingQuotaPagesWithoutRequiringMatchingLayoutRows()
+    {
+        var enabled = Grants("codex", "hardware", "history", "claude-desktop", "opencode-activity",
+            "antigravity-callback", "deepseek-balance-import", "antigravity");
+        Assert.IsTrue(QuotaPreset.Added(enabled, enabled).IsEmpty, "A no-change save is not an inspection.");
+        var available = WidgetWorkspaceProjection.QuotaPages(WidgetWorkspace.Ai, SourcePolicyState.Valid, enabled, true);
+        CollectionAssert.AreEqual(new[] { "antigravity-callback", "claude-desktop", "codex" },
+            available.Select(p => p.Grant).ToArray());
+        Assert.IsTrue(WidgetWorkspaceProjection.QuotaPages(WidgetWorkspace.Game, SourcePolicyState.Valid, enabled, true).IsEmpty);
+        Assert.IsTrue(WidgetWorkspaceProjection.QuotaPages(WidgetWorkspace.Ai, SourcePolicyState.Invalid, enabled, true).IsEmpty);
+        Assert.IsTrue(WidgetWorkspaceProjection.QuotaPages(WidgetWorkspace.Ai, SourcePolicyState.Missing, enabled, true).IsEmpty);
+        Assert.IsTrue(WidgetWorkspaceProjection.QuotaPages(WidgetWorkspace.Ai, SourcePolicyState.Valid, enabled, false).IsEmpty);
+        var other = Grants("history", "opencode-activity", "claude-usage-report", "antigravity", "unknown", "CODEX");
+        Assert.IsTrue(WidgetWorkspaceProjection.QuotaPages(WidgetWorkspace.Ai, SourcePolicyState.Valid, other, true).IsEmpty);
+    }
+
+    [TestMethod]
     public void KnownSourceInventoryKeepsHistoryAndTheRetiredRouteOutOfBothWorkspaces()
     {
         var owned = SourcePermissions.Supported.ToLookup(WidgetWorkspaceProjection.ForSource);

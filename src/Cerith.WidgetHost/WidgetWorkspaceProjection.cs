@@ -27,6 +27,13 @@ internal sealed record WidgetWorkspaceProjection(
     internal static WidgetWorkspace ForMetric(string id) =>
         id.StartsWith("ai.", StringComparison.Ordinal) ? WidgetWorkspace.Ai : WidgetWorkspace.Game;
 
+    // A user can inspect an enabled meter without adding it to a full or read-only layout.
+    // Page selection is not authorization: recheck the saved and running grants on each read.
+    internal static ImmutableArray<QuotaPreset> QuotaPages(WidgetWorkspace workspace, SourcePolicyState policy,
+        IReadOnlySet<string> enabled, bool confirmed) =>
+        workspace == WidgetWorkspace.Ai && policy == SourcePolicyState.Valid && confirmed
+            ? QuotaPreset.Added(Array.Empty<string>(), enabled) : [];
+
     // These are reusable hints for Sources, not a second permission or dispatch list.
     // Unknown, retired and recording-only grants do not make a workspace ready.
     internal static WidgetWorkspace? ForSource(string grant) => grant switch
