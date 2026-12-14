@@ -42,6 +42,8 @@ internal sealed record CompositionRow(CompositionKind Kind, string Id, string Fo
 // user's layout, or derive an ID from an account, a descriptor label or an unknown grant.
 internal sealed record QuotaPreset(string Grant, string Label, MetricComposition Composition)
 {
+    private const string CopilotAccountReset = "ai.github_copilot.quota.account.reset_at";
+
     private static readonly QuotaPreset[] Presets =
     [
         Page("antigravity-callback", "Antigravity CLI",
@@ -62,7 +64,8 @@ internal sealed record QuotaPreset(string Grant, string Label, MetricComposition
         Page("cursor", "Cursor", "ai.cursor.quota.plan.total.used_percent", "ai.cursor.quota.plan.auto.used_percent",
             "ai.cursor.quota.plan.api.used_percent", "ai.cursor.quota.grok_bot.period.used_percent"),
         Page("github-copilot", "GitHub Copilot", "ai.github_copilot.quota.chat.percent_remaining",
-            "ai.github_copilot.quota.completions.percent_remaining", "ai.github_copilot.quota.premium_interactions.percent_remaining"),
+            "ai.github_copilot.quota.completions.percent_remaining", "ai.github_copilot.quota.premium_interactions.percent_remaining",
+            CopilotAccountReset),
         Page("kiro", "Kiro", "ai.kiro.credits.included.remaining"),
         Page("opencode-go", "OpenCode Go", "ai.opencode-go.quota.rolling.used",
             "ai.opencode-go.quota.weekly.used", "ai.opencode-go.quota.monthly.used"),
@@ -78,6 +81,15 @@ internal sealed record QuotaPreset(string Grant, string Label, MetricComposition
     {
         var added = selected.Except(before, StringComparer.Ordinal).ToHashSet(StringComparer.Ordinal);
         return Presets.Where(p => added.Contains(p.Grant)).ToImmutableArray();
+    }
+
+    internal bool CanDisplay(int index, MetricDescriptor? descriptor)
+    {
+        if (descriptor is null || descriptor.Id.Value != Composition.Rows[index].Id) return false;
+        if (descriptor.Id.Value == CopilotAccountReset)
+            return Grant == "github-copilot" && descriptor is
+                { ValueKind: MetricValueKind.DateTimeOffset, SemanticType: "timestamp", Unit: null };
+        return descriptor.ValueKind is MetricValueKind.Double or MetricValueKind.Decimal or MetricValueKind.Int64;
     }
 
     internal ImmutableArray<int> VisibleRows(Func<int, bool> hasValue)

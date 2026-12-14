@@ -66,7 +66,7 @@ internal static class CopilotQuotaParser
             }
 
             return new CopilotQuotaReading(accountKey, tokenBasedBilling, buckets,
-                observedBilling == true ? null : ReadFreePercentages(root, buckets));
+                observedBilling == true ? null : ReadFreePercentages(root, buckets), ReadAccountReset(root));
         }
         catch (CopilotQuotaParseException)
         {
@@ -229,6 +229,19 @@ internal static class CopilotQuotaParser
         return value;
     }
 
+    private static DateTimeOffset? ReadAccountReset(JsonElement root)
+    {
+        // A date alone is not an instant. TryGetDateTimeOffset also accepts local time
+        // and truncates excess fractional digits, so require explicit UTC and exact precision.
+        if (!root.TryGetProperty("quota_reset_date_utc", out var stamp) ||
+            stamp.ValueKind != JsonValueKind.String || !stamp.TryGetDateTimeOffset(out var reset) ||
+            stamp.GetString() is not { Length: >= 20 and <= 33 } text || text[16] != ':')
+            return null;
+        var zoneLength = text[^1] == 'Z' ? 1 : text.EndsWith("+00:00", StringComparison.Ordinal) ? 6 : 0;
+        int length = text.Length - zoneLength;
+        return zoneLength > 0 && length is 19 or (>= 21 and <= 27) ? reset : null;
+    }
+
     private static DateTimeOffset? ReadOptionalUnixSeconds(JsonElement parent, string name)
     {
         if (!parent.TryGetProperty(name, out var value) || value.ValueKind == JsonValueKind.Null)
@@ -257,7 +270,8 @@ internal sealed record CopilotQuotaReading(
     string StableAccountKey,
     bool? TokenBasedBilling,
     IReadOnlyDictionary<string, CopilotQuotaBucket> Buckets,
-    IReadOnlyDictionary<string, double>? FreePercentages = null)
+    IReadOnlyDictionary<string, double>? FreePercentages = null,
+    DateTimeOffset? AccountResetAt = null)
 {
     public override string ToString() => nameof(CopilotQuotaReading);
 }
