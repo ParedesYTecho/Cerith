@@ -15,13 +15,16 @@ internal sealed class TrayIcon : IDisposable
     private const uint NimAdd = 0, NimDelete = 2;
     private const uint NifMessage = 1, NifIcon = 2, NifTip = 4;
     private const uint WmLButtonUp = 0x202, WmRButtonUp = 0x205, WmNull = 0;
-    private const uint MfString = 0, MfChecked = 0x8, MfSeparator = 0x800;
+    private const uint WmActivate = 0x6, WmClose = 0x10, WmDisplayChange = 0x7E, WmDpiChanged = 0x2E0;
+    private const uint MfString = 0, MfGray = 1, MfChecked = 0x8, MfSeparator = 0x800;
     private const uint TpmRightButton = 2, TpmReturnCmd = 0x100;
     private const uint IdToggleVisible = 1, IdToggleCompact = 2, IdQuit = 3, IdStartup = 4, IdHistory = 5;
+    private const uint IdPreview = 6, IdHidePreview = 7;
     private static readonly IntPtr IdiApplication = 32512;
     private static readonly UIntPtr SubclassId = 1;
 
     private readonly Window _window;
+    private readonly OverlayPreview _preview;
     private readonly Func<bool> _isCompact;
     private readonly Action _toggleCompact;
     private readonly Action _showHistory;
@@ -35,6 +38,7 @@ internal sealed class TrayIcon : IDisposable
     internal TrayIcon(Window window, Func<bool> isCompact, Action toggleCompact, Action showHistory)
     {
         _window = window;
+        _preview = new OverlayPreview(window);
         _isCompact = isCompact;
         _toggleCompact = toggleCompact;
         _showHistory = showHistory;
@@ -46,10 +50,13 @@ internal sealed class TrayIcon : IDisposable
         AddIcon();
     }
 
+    internal bool DismissPreview() => _preview.Dismiss();
+
     public void Dispose()
     {
         if (_disposed) return;
         _disposed = true;
+        _preview.Dismiss();
         var data = NewData();
         Shell_NotifyIconW(NimDelete, ref data);
         RemoveWindowSubclass(_hwnd, _callback, SubclassId);
@@ -75,6 +82,8 @@ internal sealed class TrayIcon : IDisposable
 
     private IntPtr OnMessage(IntPtr hwnd, uint message, IntPtr wParam, IntPtr lParam, UIntPtr id, UIntPtr refData)
     {
+        if (message is WmClose or WmDisplayChange or WmDpiChanged ||
+            (message == WmActivate && (wParam.ToInt64() & 0xFFFF) == 0)) _preview.Revoke();
         if (message == CallbackMessage)
         {
             var mouse = (uint)(lParam.ToInt64() & 0xFFFF);
@@ -114,11 +123,18 @@ internal sealed class TrayIcon : IDisposable
             AppendMenuW(menu, MfString, IdQuit, "Quit");
             GetCursorPos(out var point);
             SetForegroundWindow(_hwnd);
+            // Check focus after the tray's normal foreground request. The preview never requests it.
+            var preview = _preview.Menu();
+            if (_preview.TakeNotice() is { } notice) InsertMenuW(menu, IdStartup, MfGray, 0, notice);
+            InsertMenuW(menu, IdStartup, preview.Enabled ? MfString : MfGray,
+                preview.Hide ? IdHidePreview : IdPreview, preview.Label);
             var command = TrackPopupMenuEx(menu, TpmRightButton | TpmReturnCmd, point.X, point.Y, _hwnd, IntPtr.Zero);
             PostMessageW(_hwnd, WmNull, IntPtr.Zero, IntPtr.Zero);
             if (command == IdToggleVisible) ToggleVisible();
             else if (command == IdHistory) _showHistory();
             else if (command == IdToggleCompact) _toggleCompact();
+            else if (command == IdPreview && !_disposed) _preview.Start();
+            else if (command == IdHidePreview) _preview.Dismiss();
             else if (command == IdStartup) ToggleStartup(!startsWithWindows);
             else if (command == IdQuit) _window.Close();
         }
@@ -189,6 +205,9 @@ internal sealed class TrayIcon : IDisposable
 
     [DllImport("user32.dll", CharSet = CharSet.Unicode)]
     private static extern bool AppendMenuW(IntPtr menu, uint flags, nuint id, string? text);
+
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)]
+    private static extern bool InsertMenuW(IntPtr menu, uint before, uint flags, nuint id, string text);
 
     [DllImport("user32.dll")]
     private static extern uint TrackPopupMenuEx(IntPtr menu, uint flags, int x, int y, IntPtr hwnd, IntPtr parameters);

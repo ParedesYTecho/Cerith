@@ -290,11 +290,16 @@ public sealed partial class MainWindow : Window
 
     private void OnWindowKeyDown(object sender, KeyRoutedEventArgs args)
     {
-        if (args.Key != Windows.System.VirtualKey.Escape || _closing || _busy || !OnScreen ||
-            NormalShell.Visibility != Visibility.Visible) return;
-        args.Handled = true;
-        SetScreen(false);
-        ScreenButton.Focus(FocusState.Keyboard);
+        if (args.Key != Windows.System.VirtualKey.Escape || _closing || args.Handled) return;
+        var canLeave = !_busy && OnScreen && NormalShell.Visibility == Visibility.Visible;
+        args.Handled = OverlayPreview.HandleEscape(args.KeyStatus.WasKeyDown,
+            () => _tray?.DismissPreview() == true, canLeave ? LeaveScreen : null);
+
+        void LeaveScreen()
+        {
+            SetScreen(false);
+            ScreenButton.Focus(FocusState.Keyboard);
+        }
     }
 
     private void SetScreen(bool show)

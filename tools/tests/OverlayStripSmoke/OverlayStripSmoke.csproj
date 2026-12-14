@@ -1,0 +1,25 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType>
+    <TargetFramework>net10.0-windows10.0.19041.0</TargetFramework>
+    <RuntimeIdentifier>win-x64</RuntimeIdentifier>
+    <UseWinUI>true</UseWinUI>
+    <WindowsPackageType>None</WindowsPackageType>
+    <RootNamespace>Cerith.WidgetHost</RootNamespace>
+    <Widget>..\..\..\src\Cerith.WidgetHost</Widget>
+    <ApplicationManifest>$(Widget)\app.manifest</ApplicationManifest>
+  </PropertyGroup>
+  <ItemGroup>
+    <PackageReference Include="Microsoft.WindowsAppSDK.WinUI" Version="2.7.2" />
+    <PackageReference Include="Microsoft.WindowsAppSDK.Runtime" Version="2.7.2" />
+    <ProjectReference Include="..\..\..\src\Cerith.Core\Cerith.Core.csproj" />
+    <!-- Borrow the product's typography and theme resources, never its launch path. -->
+    <ApplicationDefinition Include="$(Widget)\App.xaml" Link="App.xaml" />
+    <Page Include="$(Widget)\OverlayStrip.xaml" Link="OverlayStrip.xaml" />
+    <Compile Include="$(Widget)\OverlayStrip.xaml.cs" Link="OverlayStrip.xaml.cs" />
+    <Compile Include="$(Widget)\OverlayPreview.cs" Link="OverlayPreview.cs" />
+    <Compile Include="$(Widget)\OverlayPopup.cs" Link="OverlayPopup.cs" />
+    <Compile Include="$(Widget)\TrayIcon.cs" Link="TrayIcon.cs" />
+    <Compile Include="$(Widget)\WindowsIntegration.cs" Link="WindowsIntegration.cs" />
+  </ItemGroup>
+</Project>
