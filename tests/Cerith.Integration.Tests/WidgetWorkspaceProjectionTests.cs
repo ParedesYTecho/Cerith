@@ -91,6 +91,30 @@ public sealed class WidgetWorkspaceProjectionTests
     }
 
     [TestMethod]
+    public void CompactStartupOnlyChoosesAWorkspaceWithBothRowsAndConfirmedSources()
+    {
+        var layout = new MetricComposition([Text("ai.codex.quota.primary.remaining")]);
+        var game = WidgetWorkspaceProjection.Create(layout, WidgetWorkspace.Game);
+        var ai = WidgetWorkspaceProjection.Create(layout, WidgetWorkspace.Ai);
+        var aiOnly = Grants("codex");
+        Assert.AreEqual(WidgetWorkspace.Ai, WidgetWorkspaceProjection.CompactStartup(WidgetWorkspace.Game,
+            game.State(SourcePolicyState.Valid, aiOnly, true), ai.State(SourcePolicyState.Valid, aiOnly, true)));
+
+        var gameOnly = Grants("gaming");
+        Assert.IsNull(WidgetWorkspaceProjection.CompactStartup(WidgetWorkspace.Game,
+            game.State(SourcePolicyState.Valid, gameOnly, true), ai.State(SourcePolicyState.Valid, gameOnly, true)));
+        Assert.IsNull(WidgetWorkspaceProjection.CompactStartup(WidgetWorkspace.Game,
+            game.State(SourcePolicyState.Valid, aiOnly, false), ai.State(SourcePolicyState.Valid, aiOnly, false)));
+
+        var both = Grants("gaming", "codex");
+        game = WidgetWorkspaceProjection.Create(new MetricComposition([Text("game.fps.display")]), WidgetWorkspace.Game);
+        Assert.AreEqual(WidgetWorkspace.Ai, WidgetWorkspaceProjection.CompactStartup(WidgetWorkspace.Ai,
+            game.State(SourcePolicyState.Valid, both, true), ai.State(SourcePolicyState.Valid, both, true)));
+        Assert.AreEqual(WidgetWorkspace.Game, WidgetWorkspaceProjection.CompactStartup(WidgetWorkspace.Game,
+            game.State(SourcePolicyState.Valid, both, true), ai.State(SourcePolicyState.Valid, both, true)));
+    }
+
+    [TestMethod]
     public void KnownSourceInventoryKeepsHistoryAndTheRetiredRouteOutOfBothWorkspaces()
     {
         var owned = SourcePermissions.Supported.ToLookup(WidgetWorkspaceProjection.ForSource);

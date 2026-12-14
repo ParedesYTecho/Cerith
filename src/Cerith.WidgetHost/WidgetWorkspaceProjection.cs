@@ -48,4 +48,14 @@ internal sealed record WidgetWorkspaceProjection(
         // Configured does not imply Fresh or even available. Keep the readout's own state.
         return Details.IsEmpty ? WorkspaceViewState.ConfigureMetrics : WorkspaceViewState.Configured;
     }
+
+    internal static WidgetWorkspace? CompactStartup(
+        WidgetWorkspace preferred, WorkspaceViewState game, WorkspaceViewState ai) =>
+        (game == WorkspaceViewState.Configured, ai == WorkspaceViewState.Configured) switch
+        {
+            (true, true) => preferred,
+            (true, false) => WidgetWorkspace.Game,
+            (false, true) => WidgetWorkspace.Ai,
+            _ => null
+        };
 }

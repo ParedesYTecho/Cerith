@@ -49,6 +49,7 @@ public sealed partial class MainWindow : Window
     private int _page;
     private bool _details;
     private bool _compact;
+    private bool _preferCompact;
     private RectInt32? _normalBounds;
     private bool _overviewPending;
     private ImmutableArray<(int Start, int Count, bool Fits)> _pages = [];
@@ -384,9 +385,7 @@ public sealed partial class MainWindow : Window
         bool showReadings = CanShowWorkspace;
         bool game = _workspace == WidgetWorkspace.Game;
         string title = game ? "Gaming" : "AI";
-        var guidance = _installed is { } prepared && _workspacePolicy is { } policy
-            ? prepared.View(_workspace).State(policy.State, policy.Enabled, _workspacePolicyConfirmed)
-            : WorkspaceViewState.ChooseSources;
+        var guidance = _installed is { } prepared ? WorkspaceState(prepared.View(_workspace)) : WorkspaceViewState.ChooseSources;
         var hint = guidance switch
         {
             WorkspaceViewState.ChooseSources => game
@@ -413,12 +412,26 @@ public sealed partial class MainWindow : Window
         OverviewView.Visibility = !OnScreen && showReadings && !_details ? Visibility.Visible : Visibility.Collapsed;
         DetailsButton.Visibility = OnScreen ? Visibility.Collapsed : Visibility.Visible;
         DetailsButton.IsEnabled = showReadings && !OnScreen;
-        CompactButton.IsEnabled = showReadings && !_busy;
+        CompactButton.IsEnabled = showReadings && !_busy && guidance == WorkspaceViewState.Configured;
         ScreenButton.IsEnabled = showReadings && !_busy && !_closing;
         CompactWorkspace.Text = title;
         CompactPanel.Visibility = showReadings ? Visibility.Visible : Visibility.Collapsed;
         CompactEmpty.Visibility = showReadings ? Visibility.Collapsed : Visibility.Visible;
         PresentMonHint.Visibility = game && _presentMonNeeded ? Visibility.Visible : Visibility.Collapsed;
+    }
+
+    private WorkspaceViewState WorkspaceState(WidgetWorkspaceProjection view) => _workspacePolicy is { } policy
+        ? view.State(policy.State, policy.Enabled, _workspacePolicyConfirmed)
+        : WorkspaceViewState.ChooseSources;
+
+    private void RestoreCompact()
+    {
+        if (_closing || !_preferCompact || _installed is not { } prepared) return;
+        if (WidgetWorkspaceProjection.CompactStartup(_workspace, WorkspaceState(prepared.Game), WorkspaceState(prepared.Ai))
+            is not { } workspace) return;
+        ChangeWorkspace(workspace);
+        WorkspacePicker.SelectWorkspace(workspace);
+        ToggleCompact();
     }
 
     private void OnToggleCompact(object sender, RoutedEventArgs args) => ToggleCompact();
@@ -435,6 +448,7 @@ public sealed partial class MainWindow : Window
             _normalBounds = new RectInt32(position.X, position.Y, size.Width, size.Height);
         }
         _compact = !_compact;
+        _preferCompact = _compact;
         NormalShell.Visibility = _compact ? Visibility.Collapsed : Visibility.Visible;
         CompactShell.Visibility = _compact ? Visibility.Visible : Visibility.Collapsed;
         NormalActions.Visibility = NormalShell.Visibility;
@@ -507,6 +521,7 @@ public sealed partial class MainWindow : Window
         if (Root.XamlRoot is { } xamlRoot)
             xamlRoot.Changed += OnXamlRootChanged;
         var saved = _startupDisplay is null ? RestorableState() : null;
+        _preferCompact = saved?.Compact == true;
         if (saved is not null)
             AppWindow.MoveAndResize(new RectInt32(saved.X, saved.Y, saved.Width, saved.Height));
         else
@@ -515,7 +530,6 @@ public sealed partial class MainWindow : Window
                 Math.Min((int)Math.Ceiling(464d * _scale), _startupDisplay?.WorkArea.Height ?? int.MaxValue)));
         var policy = ReadSources();
         ShowSelection(policy);
-        if (saved?.Compact == true && CompactButton.IsEnabled && SourceNotice.Visibility != Visibility.Visible) ToggleCompact();
         StartSupervision();
         _operation = InitializeAsync();
     }
@@ -540,7 +554,7 @@ public sealed partial class MainWindow : Window
         var bounds = _compact && _normalBounds is { } normal
             ? normal
             : new RectInt32(AppWindow.Position.X, AppWindow.Position.Y, AppWindow.Size.Width, AppWindow.Size.Height);
-        try { WindowStateStore.Save(WindowStateStore.DefaultPath, new WindowState(bounds.X, bounds.Y, bounds.Width, bounds.Height, _compact)); }
+        try { WindowStateStore.Save(WindowStateStore.DefaultPath, new WindowState(bounds.X, bounds.Y, bounds.Width, bounds.Height, _preferCompact)); }
         // Window state is a convenience: a failed write must never block closing.
         catch (Exception error) { Debug.WriteLine(error); }
     }
@@ -556,6 +570,7 @@ public sealed partial class MainWindow : Window
     private async Task InitializeAsync()
     {
         SetBusy(true);
+        bool readyToRestore = false;
         try
         {
             var load = await _store.LoadAsync(_lifetime.Token);
@@ -571,6 +586,7 @@ public sealed partial class MainWindow : Window
             else if (load.State != CompositionLoadState.Missing)
                 Warn("Existing layout cannot be loaded. Its file is preserved; saving disabled.");
             StartSubscriptions();
+            readyToRestore = load.State is CompositionLoadState.Missing or CompositionLoadState.Valid;
         }
         catch (OperationCanceledException) when (_closing) { }
         catch (Exception error)
@@ -588,7 +604,11 @@ public sealed partial class MainWindow : Window
                 StartSubscriptions();
             }
         }
-        finally { SetBusy(false); }
+        finally
+        {
+            SetBusy(false);
+            if (readyToRestore) RestoreCompact();
+        }
     }
 
     private void Warn(string warning)

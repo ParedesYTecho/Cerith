@@ -101,7 +101,8 @@
                               VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
                     <StackPanel Spacing="8">
                         <TextBlock x:Name="WorkspaceTitle" FontSize="20" FontWeight="SemiBold"
-                                   TextWrapping="Wrap" Foreground="{ThemeResource CerithTextBrush}" />
+                                   TextWrapping="Wrap" AutomationProperties.HeadingLevel="Level1"
+                                   Foreground="{ThemeResource CerithTextBrush}" />
                         <TextBlock x:Name="WorkspaceHint" Style="{StaticResource CerithLabelTextStyle}" />
                     </StackPanel>
                 </ScrollViewer>
