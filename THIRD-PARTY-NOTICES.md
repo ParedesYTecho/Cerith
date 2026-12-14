@@ -33,7 +33,7 @@ Microsoft's package terms apply separately. See also Cerith's [Windows linking p
 | Package | Files in the Windows build | Terms to check |
 | --- | --- | --- |
 | [Microsoft.Windows.SDK.NET.Ref 10.0.19041.57](https://www.nuget.org/packages/Microsoft.Windows.SDK.NET.Ref/10.0.19041.57) | `Microsoft.Windows.SDK.NET.dll`, `WinRT.Runtime.dll` | [Windows SDK licence URL from the package](https://aka.ms/WinSDKLicenseURL) |
-| [Microsoft.Web.WebView2 1.0.3719.77](https://www.nuget.org/packages/Microsoft.Web.WebView2/1.0.3719.77) | `WebView2Loader.dll`, `Microsoft.Web.WebView2.Core.dll`, `Microsoft.Web.WebView2.Core.Projection.dll` | `LICENSE.txt`, `NOTICE.txt` |
+| [Microsoft.Web.WebView2 1.0.3719.77](https://www.nuget.org/packages/Microsoft.Web.WebView2/1.0.3719.77) | `WebView2Loader.dll`, `Microsoft.Web.WebView2.Core.dll`, `Microsoft.Web.WebView2.Core.Projection.dll` | [SDK licence](notices/WebView2-1.0.3719.77-LICENSE.txt) and [third-party notice](notices/WebView2-1.0.3719.77-NOTICE.txt); these are SDK package texts, not Edge WebView2 Runtime terms |
 | [Microsoft.WindowsAppSDK.Foundation 2.7.2](https://www.nuget.org/packages/Microsoft.WindowsAppSDK.Foundation/2.7.2) | Windows and OAuth projections, `Microsoft.Windows.ApplicationModel.Background.UniversalBGTask.dll`, `Microsoft.WindowsAppRuntime.Bootstrap.dll`, `Microsoft.WindowsAppRuntime.Bootstrap.Net.dll` | `license.txt` |
 | [Microsoft.WindowsAppSDK.InteractiveExperiences 2.7.2](https://www.nuget.org/packages/Microsoft.WindowsAppSDK.InteractiveExperiences/2.7.2) | `Microsoft.InteractiveExperiences.Projection.dll` | `license.txt` |
 | [Microsoft.WindowsAppSDK.WinUI 2.7.2](https://www.nuget.org/packages/Microsoft.WindowsAppSDK.WinUI/2.7.2) | `Microsoft.WinUI.dll` | `license.txt`, `NOTICE.txt` |
@@ -42,19 +42,20 @@ No standalone `System.IO.FileSystem.AccessControl.dll` or `Mono.Posix.NETStandar
 
 ## Open-source notice files
 
-Keep this file, the `notices` directory and the PresentMon loader notice together. The [SHA-256 list](notices/SHA256SUMS) covers only the three local texts, not binaries or source archives. `publish.ps1` checks the staged copies against the pinned list before exposing the build. When updating a dependency, verify the files as bytes from the pinned inputs before changing the list or its hash:
+Keep this file, the `notices` directory and the PresentMon loader notice together. The [SHA-256 list](notices/SHA256SUMS) covers only the five local texts, not binaries or source archives. `publish.ps1` checks the staged copies against the pinned list before exposing the build. When updating a dependency, verify the files as bytes from the pinned inputs before changing the list or its hash:
 
 | Local copy | Source and scope |
 | --- | --- |
 | [Apache-2.0 and HidSharp attribution](notices/HidSharp-2.6.4.txt) | `LICENSE.txt` from [HidSharp 2.6.4](https://api.nuget.org/v3-flatcontainer/hidsharp/2.6.4/hidsharp.2.6.4.nupkg), package SHA-256 `cf55d4b4d7b42dc1d8496b7b592ba00d1ecd48a70bc07bd8dabd3e9976d108e7`. See section 4. |
 | [MPL-2.0](notices/MPL-2.0.txt) | [DiskInfoToolkit LICENSE](https://github.com/Blacktempel/DiskInfoToolkit/blob/25319eae5781e75bcf141e844ceab2afe94d40ea/LICENSE), identical to RAMSPDToolkit's. BlackSharp prefixes its copyright line; LibreHardwareMonitor's Exhibit A uses HTTP instead of HTTPS. See sections 3.1–3.4. |
 | [LGPL-2.1 text for PawnIO.Modules](notices/PawnIO.Modules-0.2.2.txt) | [PawnIO.Modules 0.2.2 COPYING](https://github.com/namazso/PawnIO.Modules/blob/e12a858d952461ee2e919897cacbff7f905fe370/COPYING), identical to [the embedded modules' companion file](https://github.com/LibreHardwareMonitor/LibreHardwareMonitor/blob/3d331e3370efb858411f19511373eff65a218701/LibreHardwareMonitorLib/Resources/PawnIo/COPYING). See sections 1, 4 and 6. |
+| [WebView2 SDK licence](notices/WebView2-1.0.3719.77-LICENSE.txt) and [third-party notice](notices/WebView2-1.0.3719.77-NOTICE.txt) | Unmodified `LICENSE.txt` and `NOTICE.txt` from [Microsoft.Web.WebView2 1.0.3719.77](https://api.nuget.org/v3-flatcontainer/microsoft.web.webview2/1.0.3719.77/microsoft.web.webview2.1.0.3719.77.nupkg), SHA-256 `2f6be3a10a1a8d6d1fde986af4131dab344f8181fffe75590824e0f4b037ed73`. The notice includes Antlr3.Runtime 3.5.2-rc1. |
 
 **Open distribution gates.** Verify these on the actual candidate, not just this repository:
 
-- Confirm the package includes all three texts and their checksums. Verify access to the four MPL source revisions and tell recipients how to obtain them. Check files without headers and any local modifications.
+- Confirm the package includes all five texts and their checksums. Verify access to the four MPL source revisions and tell recipients how to obtain them. Check files without headers and any local modifications.
 - Record how to obtain the corresponding source and build materials for the twelve PawnIO modules. Review the applicable replacement or relinking terms for their embedded form. The source links above are not a source offer.
-- Select and retain the applicable terms and attributions for both ID databases. Check the three System packages' `THIRD-PARTY-NOTICES.TXT`, the SDK host pack and Microsoft's terms and notice files listed above. They are not reproduced in this directory.
+- Select and retain the applicable terms and attributions for both ID databases. Check the shared System `THIRD-PARTY-NOTICES.TXT`, Windows App SDK package terms and WinUI `NOTICE.txt`. Those three texts are not reproduced in this directory. Verify the SDK host pack and Windows SDK terms separately.
 
 ### CrystalDiskInfo via DiskInfoToolkit
 

@@ -65,14 +65,14 @@ For each local `.nupkg`, check the ID and version in its `.nuspec`, then compare
 
 The other four DLLs are the three Cerith assemblies and `PresentMonAPI2Loader.dll` (SHA-256 `ba5863f35687f0a1e3a98c5e22535313cb5a37e7ddafaf8861477bf390ff43be`). The loader and its MIT notice matched the two [tracked files](../src/Cerith.TelemetryService/native) for [PresentMon 2.6.0](https://github.com/GameTechDev/PresentMon/releases/tag/v2.6.0). The loader is not the PresentMon service.
 
-## Package texts absent as standalone files
+## Package texts and remaining checks
 
-Five distinct root-level texts in the packages above were absent from the ZIP as separate files. These are review inputs, not a decision to redistribute every text. Preserve exact bytes when checking the hashes.
+Five distinct root-level texts in the packages above were absent from the historical ZIP as separate files. Since that check, the publisher includes the two WebView2 SDK texts under `notices/` with their exact bytes. The other three texts in this table remain release review inputs. This does not decide the terms for redistributing any component. Preserve exact bytes when checking the hashes.
 
 | Package(s) above | Entry | Scope | Entry SHA-256 |
 | --- | --- | --- | --- |
 | All three System packages | `THIRD-PARTY-NOTICES.TXT` | Identical across versions; distinct from the runtime MIT text already in the inventory | `6d15e10a101c6bfff2ab4429ed061bf76c456fc4b23ad6b03e0d0f8377148a21` |
-| WebView2 | `LICENSE.txt` | [Microsoft licence](https://www.nuget.org/packages/Microsoft.Web.WebView2/1.0.3719.77/License), including binary redistribution conditions | `0af8f1b807512aae39c2ac1aa4d0cae65cabecb6fd554b8439a5162a0d6eca55` |
+| WebView2 | `LICENSE.txt` | [SDK licence](../notices/WebView2-1.0.3719.77-LICENSE.txt), BSD-form text with a binary notice clause | `0af8f1b807512aae39c2ac1aa4d0cae65cabecb6fd554b8439a5162a0d6eca55` |
 | WebView2 | `NOTICE.txt` | Antlr3.Runtime 3.5.2-rc1, BSD-3-Clause | `106423785c5b7eba0a8e61d1837f2132e9c828e20ad530f565d981c1df60dd90` |
 | All three WindowsAppSDK packages | `license.txt` | Identical [Microsoft terms](https://www.nuget.org/packages/Microsoft.WindowsAppSDK.Foundation/2.7.2/License); review section 3, including end-user terms and restrictions | `5b11e6347756e40fe0274bc08c97f89201b94f0d50181a09a00f1f4740840501` |
 | WindowsAppSDK.WinUI | `NOTICE.txt` | Newtonsoft.Json 13.0.1, MIT; not the distinct `tools/NOTICE.txt` | `e25393c0d340a1821827b093fa4dbbfcccd8feb7bf769e7fa773e3955cd5314b` |
@@ -84,7 +84,7 @@ Two separate checks:
 
 ## Remaining checks
 
-The three texts under `notices/` matched [their pinned checksums](../notices/SHA256SUMS). The HidSharp text also matched its package's `LICENSE.txt`. These checks do not cover embedded resources.
+In the historical ZIP, the three texts under `notices/` matched [their pinned checksums](../notices/SHA256SUMS). The HidSharp text also matched its package's `LICENSE.txt`. The publisher now checks the two WebView2 SDK copies alongside them. File inventory checks do not cover embedded resources.
 
 - The four MPL packages declare MPL-2.0 and repository commits, not source bundles. Verify the [four source revisions](../THIRD-PARTY-NOTICES.md#hardware-and-gaming), including [Release_NDD](https://github.com/Blacktempel/RAMSPDToolkit/blob/3b47b960e0830fef344624ad5e389675d5f0a1ce/RAMSPDToolkit/RAMSPDToolkit.csproj), headers, changes and recipient access instructions. See [Mozilla's distribution guidance](https://www.mozilla.org/en-US/MPL/2.0/FAQ/).
 - Verify corresponding source, build materials and replacement options for the twelve embedded [PawnIO.Modules 0.2.2 modules](https://github.com/namazso/PawnIO.Modules/tree/e12a858d952461ee2e919897cacbff7f905fe370) (LGPL-2.1-or-later; separate 0BSD includes). Record selected terms and attributions for DiskInfoToolkit's [PCI](https://pci-ids.ucw.cz/) 2025.11.16 and [USB](https://usb-ids.gowdy.us/) 2025.09.15 data (GPL-2.0-or-later or BSD-3-Clause).

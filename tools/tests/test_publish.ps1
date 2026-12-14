@@ -10,7 +10,8 @@ if ($target.Attributes -ne -1) { throw 'Expected a new test directory.' }
 $fixture = New-Item -ItemType Directory -Path $target.FullName
 $package = Join-Path $fixture.FullName 'publish'
 $licences = @('LICENSE', 'LICENSE-EXCEPTION.md', 'THIRD-PARTY-NOTICES.md')
-$notices = @('SHA256SUMS', 'HidSharp-2.6.4.txt', 'MPL-2.0.txt', 'PawnIO.Modules-0.2.2.txt')
+$notices = @('SHA256SUMS', 'HidSharp-2.6.4.txt', 'MPL-2.0.txt', 'PawnIO.Modules-0.2.2.txt',
+    'WebView2-1.0.3719.77-LICENSE.txt', 'WebView2-1.0.3719.77-NOTICE.txt')
 
 # Fail after the service has been written, without touching either real project.
 & {
@@ -70,6 +71,11 @@ $notices = @('SHA256SUMS', 'HidSharp-2.6.4.txt', 'MPL-2.0.txt', 'PawnIO.Modules-
     $clean = Join-Path $fixture.FullName 'mock-build'
     & $script -Output $clean
     if (Test-Path -LiteralPath (Join-Path $clean 'notices/extra.txt')) { throw 'Untracked notice leaked.' }
+    foreach ($name in $notices) {
+        $original = (Get-FileHash -LiteralPath (Join-Path $root "notices/$name")).Hash
+        $copy = (Get-FileHash -LiteralPath (Join-Path $clean "notices/$name")).Hash
+        if ($copy -ne $original) { throw "Published notice changed: $name" }
+    }
 }
 
 & $publish -Output $package

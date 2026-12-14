@@ -9,3 +9,6 @@
 *.ps1 text eol=crlf
 notices/*.txt text eol=lf
 notices/SHA256SUMS text eol=lf
+# Preserve these two upstream notice files byte for byte.
+notices/WebView2-1.0.3719.77-LICENSE.txt -text -whitespace
+notices/WebView2-1.0.3719.77-NOTICE.txt -text -whitespace
