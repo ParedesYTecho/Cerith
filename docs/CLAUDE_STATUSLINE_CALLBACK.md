@@ -69,7 +69,15 @@ Each supplied window needs an explicit 0–100 `used_percentage` (up to 12
 fractional places) and a Unix-second `resets_at`. Cerith computes the
 percentage remaining, not tokens remaining. A missing window clears that
 pair. Context usage, model names, gateway spend and all other fields are
-excluded. There is no model-specific allowance in these two fields.
+excluded.
+
+The AI preview names these readings **Claude Plan 5h** and **Claude Plan 7d**.
+They are [plan windows shared across Claude and Claude Code](https://support.claude.com/en/articles/11145838-use-claude-code-with-your-pro-max-or-ultra-plan),
+not the remaining quota of the model selected in your session. Some plans
+also have a separate weekly Fable limit. For any model-specific windows your
+plan reports, check [`/usage` in Claude Code](https://github.com/anthropics/claude-code/blob/v2.1.346/CHANGELOG.md#L6969).
+Cerith does not run that command. A missing 5h row is not a zero balance or
+proof that the account has no 5h limit.
 
 | MetricId prefix | Fields | Meaning |
 | --- | --- | --- |

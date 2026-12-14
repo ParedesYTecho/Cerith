@@ -15,10 +15,10 @@ internal static class ClaudeStatusLineRelay
 
     internal static IReadOnlyList<MetricDescriptor> Descriptors { get; } = Array.AsReadOnly<MetricDescriptor>(
     [
-        new(new("ai.claude-callback.quota.five_hour.remaining"), "Claude 5h Remaining (status line)", "quota_remaining", MetricValueKind.Double, unit: "%"),
-        new(new("ai.claude-callback.quota.five_hour.reset"), "Claude 5h Reset (status line)", "timestamp", MetricValueKind.DateTimeOffset),
-        new(new("ai.claude-callback.quota.seven_day.remaining"), "Claude 7d Remaining (status line)", "quota_remaining", MetricValueKind.Double, unit: "%"),
-        new(new("ai.claude-callback.quota.seven_day.reset"), "Claude 7d Reset (status line)", "timestamp", MetricValueKind.DateTimeOffset)
+        new(new("ai.claude-callback.quota.five_hour.remaining"), "Claude Plan 5h Remaining", "quota_remaining", MetricValueKind.Double, unit: "%"),
+        new(new("ai.claude-callback.quota.five_hour.reset"), "Claude Plan 5h Reset", "timestamp", MetricValueKind.DateTimeOffset),
+        new(new("ai.claude-callback.quota.seven_day.remaining"), "Claude Plan 7d Remaining", "quota_remaining", MetricValueKind.Double, unit: "%"),
+        new(new("ai.claude-callback.quota.seven_day.reset"), "Claude Plan 7d Reset", "timestamp", MetricValueKind.DateTimeOffset)
     ]);
 
     // stdin can contain paths, transcript names, prompt IDs and account metadata. Never forward a subtree.

@@ -72,6 +72,7 @@ public sealed class ClaudeStatusLineRelayTests
         using var doc = JsonDocument.Parse("""
             {"session_id":"private-id","transcript_path":"private-path","model":{"id":"private-model"},
              "context_window":{"used_percentage":49},"rate_limits":{"spend_limit":{"used_usd":999},
+             "model_scoped":[{"display_name":"Fable","utilization":95,"resets_at":"2026-12-14T11:00:00Z"}],
              "five_hour":{"used_percentage":23.5,"resets_at":1797168600,"tag":"private-extra"}}}
             """);
         var wire = Route.Filter(doc.RootElement);
@@ -325,6 +326,7 @@ public sealed class ClaudeStatusLineRelayTests
             Assert.AreEqual(MetricConfidence.Unknown, sample.Confidence);
             Assert.IsTrue(sample.ObservedAt >= start && sample.ObservedAt <= DateTimeOffset.UtcNow);
             Assert.IsNotNull(client.Descriptor);
+            Assert.AreEqual("Claude Plan 5h Remaining", client.Descriptor.DisplayName);
             var view = MetricPresentation.Create(new(Five, "0.0"), client.Descriptor, sample);
             Assert.AreEqual("76.5 %", view.ValueText);
             StringAssert.Contains(view.StateText, "Received");

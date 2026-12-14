@@ -10,6 +10,7 @@ That does not give Cerith a passive subscription to Claude Desktop.
 | Existing source | What it can tell us |
 | --- | --- |
 | [Status line](https://code.claude.com/docs/en/statusline) | Independent 5h / 7d percentages used after an API response. A redraw need not be a new observation. Gateway spend is separate. |
+| [Mod usage event (Claude Code v2.1.346)](https://github.com/anthropics/claude-code/blob/v2.1.346/mods/types/claude-code.d.ts#L17541-L17556) | `session.measure` and `$.session.usage()` report the same kinds from the last response: shared 5h / 7d and optional gateway spend. No per-model readings. No Cerith mod or account-bound transport is qualified. |
 | [SDK rate-limit event](https://code.claude.com/docs/en/agent-sdk/python#ratelimitinfo) | A change on the host's own stream. Window, reset (Unix seconds) and utilization (**fraction**) are optional. A rejection is not a numeric balance. Neither a full snapshot nor a plugin hook. |
 | [Structured report](https://code.claude.com/docs/en/agent-sdk/typescript#sdkusagereport) | A response to an existing `/usage` request. Weekly rows may be shared or scoped to models or surfaces. [Manual import](CLAUDE_REPORT_IMPORT.md) is not automatic. |
 | Experimental control in a cooperating host | Explicit named weekly keys for Opus, Sonnet and OAuth apps in addition to shared windows. Utilization is a used **percentage**. No account binding or observation time in this subset. |
