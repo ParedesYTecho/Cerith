@@ -124,11 +124,13 @@ internal sealed class ThresholdAlert(MetricId id)
     private ThresholdPreview? _rule;
     private DateTimeOffset _armedAfter;
     internal ThresholdPreset? Armed { get; private set; }
+    internal string? LastEvaluation { get; private set; }
 
     internal void Configure(ThresholdPreset? preset, DateTimeOffset now)
     {
         _rule = preset?.Start(id);
         Armed = preset;
+        LastEvaluation = null;
         _armedAfter = now;
     }
 
@@ -137,7 +139,7 @@ internal sealed class ThresholdAlert(MetricId id)
     {
         if (_rule is not { } rule) return null;
         if (sample is not null && sample.ObservedAt <= _armedAfter) sample = null;
-        rule.Observe(descriptor, sample, now, elapsed, out bool matched);
+        LastEvaluation = rule.Observe(descriptor, sample, now, elapsed, out bool matched);
         return matched ? sample?.ObservedAt : null;
     }
 }

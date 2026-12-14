@@ -21,6 +21,7 @@ public sealed partial class MetricReadout : UserControl
     private ThresholdAlert? _alert;
     private Stopwatch? _alertClock;
     private TextBlock? _alertNotice;
+    private TextBlock? _alertEvaluation;
     internal event Action? PresentationChanged;
 
     internal MetricReadout(MetricPresentationSpec spec, bool separator = true, bool overview = false, bool offerPreview = false)
@@ -118,10 +119,10 @@ public sealed partial class MetricReadout : UserControl
         {
             _alert = null;
             _alertClock = null;
-            if (_alertNotice is { } notice)
+            if (_alertNotice is { } notice && _alertEvaluation is { } evaluation)
             {
-                notice.Visibility = Visibility.Collapsed;
-                notice.Text = "";
+                notice.Visibility = evaluation.Visibility = Visibility.Collapsed;
+                notice.Text = evaluation.Text = "";
             }
             return;
         }
@@ -130,29 +131,34 @@ public sealed partial class MetricReadout : UserControl
         alert.Configure(draft, DateTimeOffset.UtcNow);
         _alertClock = Stopwatch.StartNew();
         _alert = alert;
-        if (_alertNotice is null)
+        if (_alertNotice is null || _alertEvaluation is null)
         {
-            _alertNotice = new TextBlock
-            {
-                Style = (Style)Application.Current.Resources["CerithCaptionTextStyle"],
-                Margin = new Thickness(0, 4, 0, 0)
-            };
+            var caption = (Style)Application.Current.Resources["CerithCaptionTextStyle"];
+            _alertNotice = new TextBlock { Style = caption, Margin = new Thickness(0, 4, 0, 0) };
+            _alertEvaluation = new TextBlock { Style = caption };
+            // Only a new match is a live announcement, not each second of a hold or cooldown.
             AutomationProperties.SetLiveSetting(_alertNotice, AutomationLiveSetting.Polite);
-            Grid.SetRow(_alertNotice, ContentLayout.RowDefinitions.Count);
-            Grid.SetColumnSpan(_alertNotice, 2);
+            AutomationProperties.SetLiveSetting(_alertEvaluation, AutomationLiveSetting.Off);
+            var status = new StackPanel { Spacing = 2, Children = { _alertNotice, _alertEvaluation } };
+            Grid.SetRow(status, ContentLayout.RowDefinitions.Count);
+            Grid.SetColumnSpan(status, 2);
             ContentLayout.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
-            ContentLayout.Children.Add(_alertNotice);
+            ContentLayout.Children.Add(status);
         }
-        _alertNotice.Visibility = Visibility.Visible;
+        _alertNotice.Visibility = _alertEvaluation.Visibility = Visibility.Visible;
         _alertNotice.Text = $"Session alert on: {draft.Threshold}% threshold.";
+        _alertEvaluation.Text = "Waiting for a new reading.";
     }
 
     private void ApplyAlert(MetricSubscription subscription)
     {
         if (_alert is not { Armed: { } armed } alert || _alertClock is not { } clock ||
-            _alertNotice is not { } notice) return;
-        if (alert.Observe(subscription.Descriptor, subscription.Snapshot, DateTimeOffset.UtcNow, clock.Elapsed)
-            is not DateTimeOffset matched) return;
+            _alertNotice is not { } notice || _alertEvaluation is not { } evaluation) return;
+        var previous = alert.LastEvaluation;
+        var match = alert.Observe(subscription.Descriptor, subscription.Snapshot, DateTimeOffset.UtcNow, clock.Elapsed);
+        if (alert.LastEvaluation is { } reason && reason != previous)
+            evaluation.Text = $"Last check: {reason}";
+        if (match is not DateTimeOffset matched) return;
         var text = $"Last session alert: {armed.Threshold}% threshold matched {matched.ToLocalTime():d MMM HH:mm:ss zzz}.";
         if (notice.Text == text) return;
         notice.Text = text;
