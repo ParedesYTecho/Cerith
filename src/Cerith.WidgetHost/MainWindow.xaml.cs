@@ -13,6 +13,7 @@ using Microsoft.UI.Windowing;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Automation;
 using Microsoft.UI.Xaml.Controls;
+using Microsoft.UI.Xaml.Input;
 using Windows.Foundation;
 using Windows.Graphics;
 
@@ -192,11 +193,12 @@ public sealed partial class MainWindow : Window
         }
         ScheduleOverviewPage();
         _active = prepared.Composition;
+        if (OnScreen) Screen.Bind(_active, _subscriptions, ScreenVisible);
     }
 
     private void ScheduleOverviewPage()
     {
-        if (_overviewPending || _closing || _details || _compact) return;
+        if (_overviewPending || _closing || _details || _compact || OnScreen) return;
         _overviewPending = true;
         if (!DispatcherQueue.TryEnqueue(() => { _overviewPending = false; ShowOverviewPage(); }))
             _overviewPending = false;
@@ -204,7 +206,7 @@ public sealed partial class MainWindow : Window
 
     private void ShowOverviewPage()
     {
-        if (_closing || _details || _compact || OverviewViewport.ActualWidth <= 0) return;
+        if (_closing || _details || _compact || OnScreen || OverviewViewport.ActualWidth <= 0) return;
         double width = OverviewViewport.ActualWidth;
         // The star row already excludes the navigation's actual arranged height.
         double availableHeight = Math.Max(0, OverviewViewport.ActualHeight);
@@ -264,6 +266,62 @@ public sealed partial class MainWindow : Window
         if (!_details) ScheduleOverviewPage();
     }
 
+    private bool OnScreen => Screen.Visibility == Visibility.Visible;
+    private bool ScreenVisible => NormalShell.Visibility == Visibility.Visible && AppWindow.IsVisible &&
+        AppWindow.Presenter is not OverlappedPresenter { State: OverlappedPresenterState.Minimized };
+
+    private void OnScreenWindowChanged(AppWindow window, AppWindowChangedEventArgs args)
+    {
+        if (!_closing && OnScreen) Screen.SetListening(ScreenVisible);
+    }
+
+    private void ShowNormalShell(bool visible)
+    {
+        NormalShell.Visibility = NormalActions.Visibility = visible ? Visibility.Visible : Visibility.Collapsed;
+        if (OnScreen) Screen.SetListening(ScreenVisible);
+    }
+
+    private void OnToggleScreen(object sender, RoutedEventArgs args)
+    {
+        if (_closing || _busy || _compact || !ScreenButton.IsEnabled) return;
+        SetScreen(!OnScreen);
+        if (OnScreen) Screen.FocusReadings();
+    }
+
+    private void OnWindowKeyDown(object sender, KeyRoutedEventArgs args)
+    {
+        if (args.Key != Windows.System.VirtualKey.Escape || _closing || _busy || !OnScreen ||
+            NormalShell.Visibility != Visibility.Visible) return;
+        args.Handled = true;
+        SetScreen(false);
+        ScreenButton.Focus(FocusState.Keyboard);
+    }
+
+    private void SetScreen(bool show)
+    {
+        Screen.Visibility = show ? Visibility.Visible : Visibility.Collapsed;
+        if (show)
+        {
+            Screen.Bind(_active, _subscriptions, ScreenVisible);
+            AppWindow.Changed += OnScreenWindowChanged;
+        }
+        else
+        {
+            AppWindow.Changed -= OnScreenWindowChanged;
+            Screen.Clear();
+        }
+        ScreenLabel.Text = show ? "Back to widget" : "Second screen";
+        AutomationProperties.SetName(ScreenButton, ScreenLabel.Text);
+        ToolTipService.SetToolTip(ScreenButton, show
+            ? "Return to the widget (Escape)"
+            : "Turn this window into a panel. Move it to your preferred display.");
+        DetailsButton.Visibility = show ? Visibility.Collapsed : Visibility.Visible;
+        DetailsButton.IsEnabled = !show && SourceIntro.Visibility != Visibility.Visible;
+        DetailsView.Visibility = !show && _details ? Visibility.Visible : Visibility.Collapsed;
+        OverviewView.Visibility = !show && !_details ? Visibility.Visible : Visibility.Collapsed;
+        if (!show && !_details) ScheduleOverviewPage();
+    }
+
     private void OnToggleCompact(object sender, RoutedEventArgs args) => ToggleCompact();
 
     private void ToggleCompact()
@@ -272,6 +330,7 @@ public sealed partial class MainWindow : Window
             (!_compact && !CompactButton.IsEnabled)) return;
         if (!_compact)
         {
+            if (OnScreen) SetScreen(false);
             var position = AppWindow.Position;
             var size = AppWindow.Size;
             _normalBounds = new RectInt32(position.X, position.Y, size.Width, size.Height);
@@ -331,6 +390,7 @@ public sealed partial class MainWindow : Window
 
     private async Task StopSubscriptions()
     {
+        if (OnScreen) Screen.Clear();
         var stop = _compositionStop;
         _compositionStop = null;
         stop?.Cancel();
@@ -390,6 +450,7 @@ public sealed partial class MainWindow : Window
     {
         _busy = busy;
         SourcesButton.IsEnabled = !_closing && !busy;
+        ScreenButton.IsEnabled = SourcesButton.IsEnabled && SourceIntro.Visibility != Visibility.Visible;
         ConfigureButton.IsEnabled = SourcesButton.IsEnabled && _baseline.State is (CompositionLoadState.Missing or CompositionLoadState.Valid);
     }
 
@@ -450,9 +511,12 @@ public sealed partial class MainWindow : Window
     {
         bool empty = !policy.Enabled.Any(SourceSelector.CountsAsSource);
         SourceIntro.Visibility = empty ? Visibility.Visible : Visibility.Collapsed;
-        DetailsButton.IsEnabled = CompactButton.IsEnabled = !empty;
+        if (empty && OnScreen) SetScreen(false);
+        ScreenButton.IsEnabled = !empty && !_busy && !_closing;
+        DetailsButton.IsEnabled = !empty && !OnScreen;
+        CompactButton.IsEnabled = !empty;
         if (empty && _details) ToggleDetails();
-        OverviewView.Visibility = empty || _details ? Visibility.Collapsed : Visibility.Visible;
+        OverviewView.Visibility = empty || _details || OnScreen ? Visibility.Collapsed : Visibility.Visible;
         if (!empty) ScheduleOverviewPage();
         PresentMonHint.Visibility = Visibility.Collapsed;
         if (policy.Enabled.Contains("gaming"))
@@ -478,7 +542,7 @@ public sealed partial class MainWindow : Window
     {
         if (_closing || _busy) return;
         _editingSources = ReadSources();
-        NormalShell.Visibility = NormalActions.Visibility = Visibility.Collapsed;
+        ShowNormalShell(false);
         Selector.Visibility = Visibility.Visible;
         Selector.Open(_editingSources, IsConfirmed(_editingSources));
     }
@@ -488,7 +552,7 @@ public sealed partial class MainWindow : Window
         if (_closing || _editingSources is not { } baseline) return;
         _editingSources = null;
         Selector.Visibility = Visibility.Collapsed;
-        NormalShell.Visibility = NormalActions.Visibility = Visibility.Visible;
+        ShowNormalShell(true);
         SourcesButton.Focus(FocusState.Programmatic);
         if (ids is null)
         {
@@ -556,7 +620,7 @@ public sealed partial class MainWindow : Window
         // A temporary view replaces the live subscriptions, never the active or saved composition.
         // Drain the old readers before opening a page, including any IDs shared with the layout.
         var restore = Prepare(_active);
-        NormalShell.Visibility = NormalActions.Visibility = Visibility.Collapsed;
+        ShowNormalShell(false);
         AppWindow.Changed += OnWindowChanged;
         try
         {
@@ -573,7 +637,7 @@ public sealed partial class MainWindow : Window
             if (!_closing)
             {
                 Install(restore);
-                NormalShell.Visibility = NormalActions.Visibility = Visibility.Visible;
+                ShowNormalShell(true);
                 var current = ReadSources();
                 ShowSelection(current);
                 if (current.State == SourcePolicyState.Valid && IsConfirmed(current)) StartSubscriptions();
@@ -656,6 +720,7 @@ public sealed partial class MainWindow : Window
         args.Cancel = true;
         if (_closing) return;
         _closing = true;
+        if (OnScreen) AppWindow.Changed -= OnScreenWindowChanged;
         Root.Loaded -= OnLoaded;
         if (Root.XamlRoot is { } xamlRoot)
             xamlRoot.Changed -= OnXamlRootChanged;

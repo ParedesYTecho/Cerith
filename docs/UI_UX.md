@@ -384,6 +384,16 @@ A second launch of the app shows the running window instead of opening another.
 - The app manifest declares PerMonitorV2; scale changes update only the presenter minimums.
 - Verified at 96 and 144 DPI on one monitor. Mixed-monitor moves and one sparkline range-text case at 144 DPI are not verified.
 
+### Second screen
+
+With sources enabled, select **Second screen** in the footer. This turns the same window into a panel, so you can move or maximize it on either display. It does not open a second widget or move focus to a different window.
+
+The first distinct metric from **Configure metrics** starts large. Select another reading by click or Tab and Enter to swap it into the lead without changing the saved order. A wide panel places the other readings alongside it. A narrow or portrait panel stacks them underneath. Long text wraps and the readings scroll vertically; **Back to widget** stays outside the scroller. Use it or Escape to return to the previous overview or details view. **Compact** leaves the panel and still uses the first two configured metrics, not the temporary selection.
+
+The panel listens to the existing subscriptions. It neither enables sources nor adds a recorder or pipe client. It uses overview formatting, confidence and state. Percentage traces start when the panel opens and move with their readings. A short stack hides the lead trace to make room for the next value and its state. Hiding or minimizing the window pauses only the panel's listeners. Restoring it shows the latest readings with the same selection and starts new traces. The panel mode and lead are temporary; reopening the panel or saving a new composition starts again from the first metric. Window position and size still follow the normal saving rules above.
+
+Verify actual focus, keyboard and screen-reader behavior, text scaling, high contrast, mixed DPI and display unplug/replug on Windows. The window should remain reachable without taking focus or losing the preferred display. A hidden render cannot establish those behaviors.
+
 ### Live threshold preview
 
 Open **Composition details** and select **Preview threshold** on a Text row with a
