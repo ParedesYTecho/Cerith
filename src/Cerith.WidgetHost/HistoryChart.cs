@@ -5,6 +5,7 @@ using System.Collections.Generic;
 using System.Globalization;
 using System.Linq;
 using System.Text;
+using Cerith.Core;
 using Cerith.Core.History;
 
 namespace Cerith.WidgetHost;
@@ -131,6 +132,26 @@ internal sealed class HistoryChart
             csv.Append(line);
         }
         return csv.ToString();
+    }
+
+    internal static int? LongestIntervalIndex(HistoryMetric metric, HistorySessionSeries? selection)
+    {
+        if (selection is null || metric.IsLegacy || metric.MetricId.Value != "game.frametime.display.interval.max" ||
+            metric.Kind != MetricValueKind.Double || metric.Source != "PresentMon" || metric.Unit != "ms" ||
+            metric.WindowDuration != TimeSpan.FromSeconds(1)) return null;
+
+        // The store returns retained Fresh points in time order. Overlapping windows
+        // can report the same interval; navigate to the first, never count events.
+        var points = selection.Series.Points;
+        int? longest = null;
+        for (var i = 0; i < points.Count; i++)
+        {
+            var point = points[i];
+            if (point.At < selection.From || point.At >= selection.ToExclusive || point.Count < 1 ||
+                !double.IsFinite(point.Max) || point.Max <= 0) continue;
+            if (longest is null || point.Max > points[longest.Value].Max) longest = i;
+        }
+        return longest;
     }
 
     internal int? MatchPinnedTime(DateTimeOffset time)

@@ -13,6 +13,85 @@ namespace Cerith.Integration.Tests;
 [TestClass]
 public sealed class HistoryChartTests
 {
+    private static readonly HistoryMetric IntervalMaximum = new(7, new("game.frametime.display.interval.max"),
+        MetricValueKind.Double, "PresentMon", "ms", TimeSpan.FromSeconds(1), false);
+
+    [TestMethod]
+    public void LongestIntervalFindsFirstObservedMaximumWithoutFillingGapsOrCrossingGames()
+    {
+        var start = DateTimeOffset.UnixEpoch.AddDays(1);
+        var registry = new MetricRegistry();
+        var id = IntervalMaximum.MetricId;
+        Assert.IsTrue(registry.TryRegister(new(id, "Longest display interval", "duration", MetricValueKind.Double, unit: "ms")));
+        MetricSnapshot App(int ms, string name) => new(HistoryStore.SessionMetric, MetricValue.From(name),
+            start.AddMilliseconds(ms), MetricState.Fresh, MetricConfidence.Measured, "Windows");
+        MetricSnapshot Interval(int ms, double? value) => new(id, value is double d ? MetricValue.From(d) : null,
+            start.AddMilliseconds(ms), value is null ? MetricState.Unavailable : MetricState.Fresh,
+            value is null ? MetricConfidence.Unknown : MetricConfidence.Measured, "PresentMon")
+            { WindowDuration = TimeSpan.FromSeconds(1) };
+        var dir = Directory.CreateTempSubdirectory("cerith-longest-interval-");
+        try
+        {
+            using var store = HistoryStore.OpenWriter(Path.Combine(dir.FullName, "history.db"), registry);
+            store.Append([App(0, "One"), Interval(100, 110), Interval(1250, 20), Interval(1500, null),
+                Interval(1750, 80), Interval(2000, 80), Interval(2750, 16), App(3000, "Two"), Interval(3000, 140)]);
+            var end = start.AddSeconds(4);
+            var session = store.ReadRecentSessions(start, end, 5).Single(g => g.Label == "One");
+            var metric = store.ReadCatalog(numericOnly: true).Single();
+            var detail = store.ReadSessionSeries(session, metric, start.AddSeconds(1), end)!;
+            var index = HistoryChart.LongestIntervalIndex(metric, detail);
+            Assert.AreEqual(1, index);
+            var sample = detail.Series.Points[index!.Value];
+            Assert.AreEqual(start.AddMilliseconds(1750), sample.At);
+            Assert.AreEqual(80d, sample.Max);
+            Assert.IsTrue(sample.BreakBefore);
+            Assert.IsNull(new HistoryChart(detail.Series).MatchPinnedTime(start.AddMilliseconds(1700)));
+        }
+        finally { dir.Delete(recursive: true); }
+    }
+
+    [TestMethod]
+    [DataRow(HistoryResolution.Minute)]
+    [DataRow(HistoryResolution.Hour)]
+    public void LongestIntervalSelectsBucketByMaximumNotMeanAndCannotPinItsStart(HistoryResolution resolution)
+    {
+        var start = DateTimeOffset.UnixEpoch;
+        var end = start.AddHours(2);
+        var series = new HistorySeries(resolution, [
+            new(start, 35, 40, 37, 5),
+            new(start.AddHours(1), 20, 80, 21.28, 47, BreakBefore: true)]);
+        var detail = new HistorySessionSeries(new(1, "Game", start, end, false), start, end, series);
+        Assert.AreEqual(1, HistoryChart.LongestIntervalIndex(IntervalMaximum, detail));
+        Assert.IsNull(new HistoryChart(series).MatchPinnedTime(series.Points[1].At));
+    }
+
+    [TestMethod]
+    public void LongestIntervalNeedsTheRecordedSessionIdentityAndPositiveMeasurements()
+    {
+        var start = DateTimeOffset.UnixEpoch;
+        var end = start.AddMinutes(1);
+        HistorySessionSeries Selection(params HistorySeriesPoint[] points) =>
+            new(new(1, "Game", start, end, false), start, end, new(HistoryResolution.Raw, points));
+        var detail = Selection(new HistorySeriesPoint(start, 16, 16, 16));
+        Assert.AreEqual(0, HistoryChart.LongestIntervalIndex(IntervalMaximum, detail));
+        foreach (var other in new[]
+        {
+            IntervalMaximum with { MetricId = new("game.frametime.display.interval") },
+            IntervalMaximum with { Source = "Windows" }, IntervalMaximum with { Unit = null },
+            IntervalMaximum with { Kind = MetricValueKind.Int64 }, IntervalMaximum with { IsLegacy = true },
+            IntervalMaximum with { WindowDuration = null }, IntervalMaximum with { WindowDuration = TimeSpan.FromSeconds(10) }
+        }) Assert.IsNull(HistoryChart.LongestIntervalIndex(other, detail));
+        Assert.IsNull(HistoryChart.LongestIntervalIndex(IntervalMaximum, null));
+        Assert.IsNull(HistoryChart.LongestIntervalIndex(IntervalMaximum, Selection()));
+        Assert.IsNull(HistoryChart.LongestIntervalIndex(IntervalMaximum, Selection(
+            new(start.AddMilliseconds(-1), 200, 200, 200), new(start, 30, 30, 30, 0), new(end, 120, 120, 120))));
+        foreach (var invalid in new[] { -1d, 0d, double.NaN, double.PositiveInfinity })
+        {
+            var readings = Selection(new HistorySeriesPoint(start, invalid, invalid, invalid));
+            Assert.IsNull(HistoryChart.LongestIntervalIndex(IntervalMaximum, readings));
+        }
+    }
+
     [TestMethod]
     public void PinUsesActualRawSamplesWithReproducibleTiesAndNoExtrapolation()
     {

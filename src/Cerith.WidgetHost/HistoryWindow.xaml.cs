@@ -38,6 +38,7 @@ public sealed partial class HistoryWindow : Window
     private CancellationTokenSource? _saving;
     private HistoryTimePin? _pinnedTime;
     private HistorySessionHeader? _chartSession;
+    private int? _longestIntervalIndex;
     private readonly string _historyPath;
     private readonly TimeProvider _clock;
 
@@ -132,7 +133,7 @@ public sealed partial class HistoryWindow : Window
     }
 
     private sealed record ReportData(string[] Names, string? Selected, HistorySeries? Series, HistorySessionHeader[] Games,
-        HistorySessionSeries? Detail, bool RollingP1, string? Unit, string? Import = null);
+        HistorySessionSeries? Detail, bool RollingP1, string? Unit, string? Import = null, int? LongestIntervalIndex = null);
 
     private static string GameLabel(HistorySessionHeader game) =>
         $"#{game.Id}  {game.Label}    ·    {game.Start.ToLocalTime():d MMM HH:mm:ss zzz}" +
@@ -170,7 +171,7 @@ public sealed partial class HistoryWindow : Window
                 ImportedHistory.Describe(store, metric, detail?.From ?? from, detail?.ToExclusive ?? to));
         var series = game is null ? store.ReadSeries(metric.MetricId, from, to, metric.SeriesId) : detail?.Series;
         return new(names, names[index], series, games, detail, metric.MetricId.Value == "game.fps.display.p01",
-            metric.IsLegacy ? null : metric.Unit);
+            metric.IsLegacy ? null : metric.Unit, LongestIntervalIndex: HistoryChart.LongestIntervalIndex(metric, detail));
     }
 
     private async void Reload()
@@ -186,6 +187,8 @@ public sealed partial class HistoryWindow : Window
         _reading = true;
         _chart = null;
         _chartSession = null;
+        _longestIntervalIndex = null;
+        IntervalNavigation.Visibility = Visibility.Collapsed;
         PinnedMarker.Visibility = PinTime.Visibility = TimeComparison.Visibility = Visibility.Collapsed;
         Preview.IsChecked = false;
         Trace.Data = Envelope.Data = null;
@@ -265,6 +268,17 @@ public sealed partial class HistoryWindow : Window
             PointIndex.Value = PointIndex.Maximum;
             PointIndex.IsEnabled = series.Points.Count > 1;
             var chart = _chart = new HistoryChart(series);
+            _longestIntervalIndex = data.LongestIntervalIndex;
+            if (_longestIntervalIndex is not null)
+            {
+                var raw = series.Resolution == HistoryResolution.Raw;
+                LongestInterval.Content = raw ? "Go to longest interval" : "Go to peak bucket";
+                IntervalHint.Text = raw
+                    ? "Times mark the end of each 1-second window, not the exact frame."
+                    : "Find the largest interval, not the highest mean. Bucket times mark the start.";
+                AutomationProperties.SetHelpText(LongestInterval, IntervalHint.Text);
+                IntervalNavigation.Visibility = Visibility.Visible;
+            }
             Average.Text = HistoryChart.Format(chart.Mean);
             Minimum.Text = HistoryChart.Format(chart.Minimum);
             Maximum.Text = HistoryChart.Format(chart.Maximum);
@@ -353,6 +367,13 @@ public sealed partial class HistoryWindow : Window
     {
         Draw();
         PositionPinnedMarker();
+    }
+
+    private void OnLongestInterval(object sender, RoutedEventArgs args)
+    {
+        if (_reading || _showActivity || _chartSession is null || _longestIntervalIndex is not int index) return;
+        PointIndex.Value = index + 1;
+        PointReadout.StartBringIntoView();
     }
 
     private void OnPinTime(object sender, RoutedEventArgs args)
@@ -584,7 +605,8 @@ public sealed partial class HistoryWindow : Window
         if (PointReadout.Text == text) return;
         PointReadout.Text = text;
         AutomationProperties.SetItemStatus(PointIndex, text);
-        if (PointIndex.FocusState == FocusState.Keyboard && AutomationPeer.ListenerExists(AutomationEvents.LiveRegionChanged))
+        if ((PointIndex.FocusState == FocusState.Keyboard || LongestInterval.FocusState == FocusState.Keyboard)
+            && AutomationPeer.ListenerExists(AutomationEvents.LiveRegionChanged))
             FrameworkElementAutomationPeer.CreatePeerForElement(PointReadout)?.RaiseAutomationEvent(AutomationEvents.LiveRegionChanged);
     }
 }
