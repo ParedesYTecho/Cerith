@@ -47,13 +47,42 @@ public sealed partial class SourceSelector : UserControl
                 _ => AccountChoices
             };
             group.Children.Add(box);
+            if (id == "claude-callback") group.Children.Add(ClaudeGuide());
             if (id == "antigravity-callback") group.Children.Add(AntigravityGuide());
         }
     }
 
-    private static Expander AntigravityGuide()
+    private static Expander ClaudeGuide() => SetupGuide("ClaudeGuide", "Claude: Desktop or Code?", """
+        Desktop only? Select Claude Desktop cache and save. No reset times. Samples expire after 30 minutes.
+
+        Claude Code can report reset times. Leave its option off if your status line is in use, managed or blocked.
+
+        If allowed, select Claude Code status line and save. In Claude Code settings, use a statusLine object of type "command". Use a trusted full path to Cerith.TelemetryService.exe (forward slashes, no spaces or shell symbols) followed by:
+        --statusline claude-callback
+
+        The command displays no text. Keep Cerith open. Updates can arrive after a response in a trusted project.
+        """);
+
+    private static Expander AntigravityGuide() => SetupGuide("AntigravityGuide", "Antigravity: setup and widget IDs", """
+        Desktop only? Open Settings > Models in Antigravity. Cerith cannot read that panel. Context and credits are not remaining quota.
+
+        Interactive agy CLI 1.5.29+: keep any existing custom status line. If the slot is free, select the CLI status line here and save.
+
+        In CLI settings, use a statusLine object of type "command" with stack_with_default set to true. Use a trusted full path to Cerith.TelemetryService.exe without spaces or shell symbols followed by:
+        --statusline antigravity-callback
+
+        To keep a pool in your layout, add a Text row with its ID:
+
+        ai.antigravity-callback.quota.gemini-5h.remaining
+        ai.antigravity-callback.quota.gemini-weekly.remaining
+        ai.antigravity-callback.quota.3p-5h.remaining
+        ai.antigravity-callback.quota.3p-weekly.remaining
+
+        For counts or reset times, replace .remaining with .remaining_count or .reset. Missing values are not zero.
+        """);
+
+    private static Expander SetupGuide(string id, string title, string instructions)
     {
-        const string title = "Antigravity: setup and widget IDs";
         var guide = new Expander
         {
             Header = new TextBlock { Text = title, TextWrapping = TextWrapping.Wrap },
@@ -62,25 +91,10 @@ public sealed partial class SourceSelector : UserControl
             Content = new TextBlock
             {
                 Style = (Style)Application.Current.Resources["CerithLabelTextStyle"], IsTextSelectionEnabled = true,
-                Text = """
-                    Desktop only? Open Settings > Models in Antigravity. Cerith cannot read that panel. Context and credits are not remaining quota.
-
-                    Interactive agy CLI 1.5.29+: keep any existing custom status line. If the slot is free, select the CLI status line here and save.
-
-                    In CLI settings, set statusLine to a command using a trusted full path to Cerith.TelemetryService.exe without spaces or shell symbols. Arguments: --statusline antigravity-callback. Keep stack_with_default set to true.
-
-                    To keep a pool in your layout, add a Text row with its ID:
-
-                    ai.antigravity-callback.quota.gemini-5h.remaining
-                    ai.antigravity-callback.quota.gemini-weekly.remaining
-                    ai.antigravity-callback.quota.3p-5h.remaining
-                    ai.antigravity-callback.quota.3p-weekly.remaining
-
-                    For counts or reset times, replace .remaining with .remaining_count or .reset. Missing values are not zero.
-                    """
+                Text = instructions
             }
         };
-        AutomationProperties.SetAutomationId(guide, "AntigravityGuide");
+        AutomationProperties.SetAutomationId(guide, id);
         AutomationProperties.SetName(guide, title);
         return guide;
     }
@@ -143,9 +157,9 @@ public sealed partial class SourceSelector : UserControl
         "gaming" => ("Gaming", "PresentMon can identify non-game foreground apps."),
         "opencode-activity" => ("OpenCode activity", "Read local model, provider, time and token counts."),
         "history" => ("Record local history", "Open or upgrade the database. Save eligible readings. Turning this off keeps past data."),
-        ClaudeDesktopUsage.Grant => ("Claude Desktop cache", "Read recent 5h and 7d limits automatically. Account unverified. No network or history."),
+        ClaudeDesktopUsage.Grant => ("Claude Desktop cache", "Read cached 5h and 7d remaining percentages. No CLI needed. Account unverified. No network or history."),
         "antigravity-cli" => ("Antigravity CLI import", "Read a local snapshot only. No CLI, account or network access."),
-        "claude-callback" => ("Claude Code status line", "5h and 7d updates from a local callback. Separate setup, no account access. Leave off if your status line is in use."),
+        "claude-callback" => ("Claude Code status line", "Optional 5h and 7d updates with reset times. Separate setup, no account access. Leave off if your status line is in use."),
         "claude-statusline" => ("Claude status line import", "Read a local snapshot only. No hook or account access."),
         "muse-import" => ("Muse Code import", "Read a local snapshot only. No CLI, account or network access."),
         "kimi-snapshot" => ("Kimi Code import", "Read a local snapshot only. No CLI, account or network access."),
@@ -153,17 +167,17 @@ public sealed partial class SourceSelector : UserControl
         "antigravity-statusline" => ("Antigravity status line import", "Read local group percentages or counts. No hook or account access."),
         "claude-usage-report" => ("Claude weekly report import", "Read a local shared or per-model quota snapshot. No account access."),
         "deepseek-balance-import" => ("DeepSeek API balance import", "Read private USD or CNY amounts locally. History can keep them. No account access."),
-        "codex" => ("Codex", "Read local authorization and request quota from OpenAI."),
-        "cursor" => ("Cursor", "Use local sign-in to request usage from Cursor."),
+        "codex" => ("Codex", "Use the ChatGPT sign-in file saved by Codex to request quota from OpenAI. API keys are not supported."),
+        "cursor" => ("Cursor", "Use your Cursor desktop sign-in to request usage from Cursor. Plan limits are for individual plans only."),
         "antigravity" => ("Antigravity (retired permission)", "No quota is read. Uncheck and save to remove this old permission. No replacement is enabled."),
-        "ark-coding-plan" => ("Ark Coding Plan", "Run the local CLI. It may contact the provider."),
-        "ark-agent-plan" => ("Ark Agent Plan", "Run the local CLI. It may contact the provider."),
-        "zcode" => ("ZCode", "Use the configured API key to request plan limits."),
-        "github-copilot" => ("GitHub Copilot", "Use GitHub CLI to check your account and request quota."),
-        "opencode-go" => ("OpenCode Go", "Use local authorization for an online quota request."),
-        "kiro" => ("Kiro", "Run the local CLI. It may contact the provider."),
-        "command-code" => ("Command Code", "Use local authorization for an online quota request."),
-        "qoder-cn" => ("Qoder CN", "Run the local CLI. It may contact the provider."),
+        "ark-coding-plan" => ("Ark Coding Plan", "Run Ark CLI with a personal SSO profile. It may contact Ark and renew its session."),
+        "ark-agent-plan" => ("Ark Agent Plan", "Run the signed Ark CLI from the default Windows npm location. It may contact Ark."),
+        "zcode" => ("ZCode", "Use the selected Z.ai or BigModel API key to request coding plan limits."),
+        "github-copilot" => ("GitHub Copilot", "Use GitHub CLI (gh) signed in to github.com to check your account and request quota."),
+        "opencode-go" => ("OpenCode Go", "Use your configured OpenCode Go API key to request quota from OpenCode."),
+        "kiro" => ("Kiro", "Run kiro-cli 3.9.0+ with its existing sign-in. It may contact Kiro. The IDE alone is not enough."),
+        "command-code" => ("Command Code", "Use an API key from the environment or CLI auth file to request quota and plan details from Command Code."),
+        "qoder-cn" => ("Qoder CN", "Run the signed Qoder CN CLI on PATH, not Qoder International. It may contact Qoder."),
         _ => throw new InvalidOperationException("Missing source disclosure.")
     };
 }
