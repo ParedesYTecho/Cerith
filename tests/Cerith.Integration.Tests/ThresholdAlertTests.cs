@@ -41,6 +41,53 @@ public sealed class ThresholdAlertTests
     }
 
     [TestMethod]
+    public void LastEvaluationExplainsNonMatchesWithoutReplayingAnAlert()
+    {
+        var alert = new ThresholdAlert(Percent.Id);
+        alert.Configure(new(80), At(0));
+        Assert.IsNull(alert.LastEvaluation);
+        Assert.IsNull(Read(alert, At(0)));
+        Assert.AreEqual("Waiting for a reading.", alert.LastEvaluation);
+        Assert.IsNull(Read(alert, At(1), value: 79));
+        Assert.AreEqual("Ready. Below the threshold.", alert.LastEvaluation);
+        for (int i = 2; i < 7; i++) Assert.IsNull(Read(alert, At(i)));
+        Assert.AreEqual("Holding. 4 of 5 s.", alert.LastEvaluation);
+        Assert.AreEqual(At(7), Read(alert, At(7)));
+        Assert.AreEqual("Matched. Hold completed.", alert.LastEvaluation);
+        Assert.IsNull(Read(alert, At(8)));
+        Assert.AreEqual("Matched. Still above the clear level.", alert.LastEvaluation);
+        Assert.IsNull(Read(alert, At(9), value: 75));
+        Assert.AreEqual("Cooling down. 28 s left.", alert.LastEvaluation);
+        Assert.IsNull(Read(alert, At(10), state: MetricState.Stale));
+        Assert.AreEqual("Stale. Waiting for fresh data.", alert.LastEvaluation);
+        alert.Configure(null, At(11));
+        Assert.IsNull(Read(alert, At(12)));
+        Assert.IsNull(alert.LastEvaluation);
+        alert.Configure(new(95), At(13));
+        Assert.IsNull(alert.LastEvaluation);
+        Assert.IsNull(Read(alert, At(14)));
+        Assert.AreEqual("Ready. Below the threshold.", alert.LastEvaluation);
+    }
+
+    [TestMethod]
+    public void RepeatedAndMissingUpdatesExplainInterruptedHoldsAtTheSameValue()
+    {
+        var alert = new ThresholdAlert(Percent.Id);
+        alert.Configure(new(80), At(0));
+        Assert.IsNull(Read(alert, At(1)));
+        Assert.IsNull(Read(alert, At(3)));
+        Assert.AreEqual("Holding. 2 of 5 s.", alert.LastEvaluation);
+        Assert.IsNull(Read(alert, At(3), now: At(4)));
+        Assert.AreEqual("Repeated or out-of-order reading.", alert.LastEvaluation);
+        Assert.IsNull(Read(alert, At(5)));
+        Assert.AreEqual("Holding. 0 of 5 s.", alert.LastEvaluation);
+        Assert.IsNull(alert.Observe(Percent, null, At(6), TimeSpan.FromSeconds(6)));
+        Assert.AreEqual("Waiting for a reading.", alert.LastEvaluation);
+        Assert.IsNull(Read(alert, At(7)));
+        Assert.AreEqual("Holding. 0 of 5 s.", alert.LastEvaluation);
+    }
+
+    [TestMethod]
     public void EmitsOneAlertPerMatchAndKeepsTheOriginalCooldown()
     {
         var alert = new ThresholdAlert(Percent.Id);
@@ -86,6 +133,7 @@ public sealed class ThresholdAlertTests
         alert.Configure(new(80, 44, 14), start.AddSeconds(-6));
         for (int i = -5; i < 0; i++) Assert.IsNull(Read(alert, start.AddSeconds(i)));
         Assert.IsNull(Read(alert, start));
+        Assert.AreEqual("Quiet hours. Reading skipped.", alert.LastEvaluation);
         Assert.IsNull(Read(alert, end.AddSeconds(-1), now: end));
         for (int i = 0; i < 5; i++) Assert.IsNull(Read(alert, end.AddSeconds(i)));
         Assert.AreEqual(end.AddSeconds(5), Read(alert, end.AddSeconds(5)));
