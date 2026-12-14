@@ -21,12 +21,17 @@
 
 Cerith is a native Windows widget and history viewer. Check a current reading, open **History** and inspect the last 15 minutes through 30 days. The trace leaves missing intervals empty. The history view shows recorded numeric values, sample counts, extrema, sample-weighted averages and recent gaming sessions.
 
+Choose **Gaming** for game and hardware readings or **AI** for configured
+provider metrics. Switching views does not grant access or change what runs
+in the background. **Compact** and **Second screen** use the same selection.
+The tray's **Preview overlay on Cerith** shows sample data, not a live game overlay.
+
 ![CPU history in the native Windows app](docs/assets/history-dark.png)
 
 | Domain | Available in the developer build | Limits |
 | --- | --- | --- |
 | Hardware | CPU, GPU, memory, storage and network metrics | Device and driver coverage varies. Some sensors cannot be read without elevated rights. |
-| Gaming | Displayed FPS, frame time, rolling low statistic and session label | Requires compatible PresentMon. Full-screen detection is heuristic. Windowed games need an explicit target. |
+| Gaming | [Display interval rate (FPS) and mean (ms)](docs/METRICS.md#displayed-gaming-metrics-cer-m2-001), rolling P1 and session label | Requires compatible PresentMon. Full-screen detection is heuristic. Windowed games need an explicit target. |
 | AI | Provider-specific allowances and reset windows, latest eligible OpenCode activity | Coverage depends on source version, local sign-in and routing. Polling may miss events. Usage counters cannot establish a bill. |
 
 [Manual imports](docs/QUOTA_IMPORT_COVERAGE.md) show existing Claude, Antigravity, Muse and Kimi observations, or a private DeepSeek API balance. Each is a separate opt-in. The widget marks these readings as unverified, not live. Recording can retain the amounts after a snapshot expires.
@@ -87,6 +92,12 @@ The [unpackaged, framework-dependent build](https://learn.microsoft.com/en-us/wi
 - [.NET Runtime 10 x64](https://dotnet.microsoft.com/en-us/download/dotnet/10.0). Both processes request `Microsoft.NETCore.App` `10.0.0`; use the latest 10.0.x patch.
 - [Windows App Runtime x64](https://learn.microsoft.com/en-us/windows/apps/windows-app-sdk/downloads), stable 2.7, framework version 2.7.2.0 or later in that line. Windows must allow deployment of the runtime's MSIX packages.
 - [Visual C++ v14 Redistributable x64](https://learn.microsoft.com/en-us/cpp/windows/latest-supported-vc-redist?view=msvc-170).
+
+**A portable folder is not an isolated profile.** Running another copy under
+the same Windows account uses that account's existing [source permissions](docs/SECURITY_PRIVACY.md#choose-sources-in-the-widget),
+layout and history. Replacing or retiring the folder does not reset or restore
+that data. For a first-run test, use a separate disposable standard Windows
+account.
 
 Start `./publish/Cerith.WidgetHost.exe`. Missing runtimes can prevent startup; the Windows App SDK bootstrapper may show a prompt if it finds no matching framework. PresentMon is optional: only its loader ships, not the service needed for game metrics.
 

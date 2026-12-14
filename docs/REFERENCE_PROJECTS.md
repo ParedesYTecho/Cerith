@@ -90,6 +90,8 @@ Boundary:
 Role in Cerith:
 - product/capability/UX references;
 - examples of monitoring, overlays, layouts, sensor surfaces and customization.
+- [MSI's monitoring and OSD guide](https://www.msi.com/blog/msi-afterburner-on-screen-display/) distinguishes selecting and ordering hardware sensors from setting up the overlay. It also distinguishes live frame readings from average FPS and 1% lows produced by a benchmark interval.
+- The [RTSS 7.3.7 developer changelog](https://www.guru3d.com/download/rtss-rivatuner-statistics-server-download/) documents separately configurable layouts and PresentMon-backed metrics, including present-to-present versus display-to-display timing. Use the configuration and preview as UX references, not the capture or hook implementation.
 
 Boundary:
 - they are not Cerith's codebase or architectural template;
