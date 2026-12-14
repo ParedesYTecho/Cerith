@@ -62,6 +62,17 @@
                 <RowDefinition Height="*" />
                 <RowDefinition Height="Auto" />
             </Grid.RowDefinitions>
+            <StackPanel>
+                <local:WorkspaceSelector x:Name="WorkspacePicker" Margin="0,0,0,4" />
+                <TextBlock x:Name="WorkspaceStatus" Margin="0,0,0,4" Visibility="Collapsed"
+                           Style="{StaticResource CerithCaptionTextStyle}" />
+                <TextBlock x:Name="ScreenWorkspace" Margin="0,0,0,4" Visibility="Collapsed"
+                           Style="{StaticResource CerithLabelTextStyle}" />
+                <TextBlock x:Name="StorageWarning" Margin="0,0,0,8" Visibility="Collapsed"
+                           Style="{StaticResource CerithCaptionTextStyle}" Foreground="{ThemeResource CerithStaleBrush}" />
+                <TextBlock x:Name="SourceNotice" Margin="0,0,0,8" Visibility="Collapsed"
+                           Style="{StaticResource CerithLabelTextStyle}" AutomationProperties.LiveSetting="Polite" />
+            </StackPanel>
             <Grid Grid.Row="2" ColumnDefinitions="*,*,*" ColumnSpacing="6" Margin="0,10,0,0" MaxWidth="520">
                 <Button x:Name="SourcesButton" IsEnabled="False" Click="OnSources" HorizontalAlignment="Stretch"
                         VerticalAlignment="Stretch" Padding="3,9" AutomationProperties.Name="Choose sources" AutomationProperties.AutomationId="Sources">
@@ -85,19 +96,16 @@
                                Style="{StaticResource CerithLabelTextStyle}" />
                 </Button>
             </Grid>
-            <StackPanel>
-                <TextBlock x:Name="StorageWarning" Margin="0,0,0,8" Visibility="Collapsed"
-                           Style="{StaticResource CerithCaptionTextStyle}" Foreground="{ThemeResource CerithStaleBrush}" />
-                <TextBlock x:Name="SourceNotice" Margin="0,0,0,8" Visibility="Collapsed"
-                           Style="{StaticResource CerithLabelTextStyle}" AutomationProperties.LiveSetting="Polite" />
-            </StackPanel>
             <Grid Grid.Row="1">
-                <StackPanel x:Name="SourceIntro" Visibility="Collapsed" VerticalAlignment="Center" Spacing="8">
-                    <TextBlock Text="Choose what to monitor" FontSize="20" FontWeight="SemiBold"
-                               TextWrapping="Wrap" Foreground="{ThemeResource CerithTextBrush}" />
-                    <TextBlock Text="No live sources selected. Open Sources to choose readings and decide whether to save local history."
-                               Style="{StaticResource CerithLabelTextStyle}" />
-                </StackPanel>
+                <ScrollViewer x:Name="SourceIntro" Visibility="Collapsed" VerticalContentAlignment="Center"
+                              VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+                    <StackPanel Spacing="8">
+                        <TextBlock x:Name="WorkspaceTitle" FontSize="20" FontWeight="SemiBold"
+                                   TextWrapping="Wrap" AutomationProperties.HeadingLevel="Level1"
+                                   Foreground="{ThemeResource CerithTextBrush}" />
+                        <TextBlock x:Name="WorkspaceHint" Style="{StaticResource CerithLabelTextStyle}" />
+                    </StackPanel>
+                </ScrollViewer>
                 <Grid x:Name="OverviewView">
                     <Grid.RowDefinitions>
                         <RowDefinition Height="*" />
@@ -141,7 +149,12 @@
         <local:QuotaPreviewPane x:Name="QuotaPreview" Grid.Row="1" Visibility="Collapsed" />
         <ScrollViewer x:Name="CompactShell" Grid.Row="1" Visibility="Collapsed" Padding="16,0,16,8"
                       HorizontalScrollBarVisibility="Disabled" VerticalScrollBarVisibility="Auto">
-            <StackPanel x:Name="CompactPanel" />
+            <StackPanel>
+                <TextBlock x:Name="CompactWorkspace" Style="{StaticResource CerithLabelTextStyle}" />
+                <StackPanel x:Name="CompactPanel" />
+                <TextBlock x:Name="CompactStatus"
+                           Style="{StaticResource CerithCaptionTextStyle}" Visibility="Collapsed" />
+            </StackPanel>
         </ScrollViewer>
     </Grid>
 </Window>

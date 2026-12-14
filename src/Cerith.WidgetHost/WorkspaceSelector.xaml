@@ -1,0 +1,10 @@
+<UserControl x:Class="Cerith.WidgetHost.WorkspaceSelector"
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    IsTabStop="False">
+    <SelectorBar x:Name="WorkspaceBar" HorizontalAlignment="Left"
+                 AutomationProperties.Name="Workspace" AutomationProperties.AutomationId="WorkspaceSelector">
+        <SelectorBarItem x:Name="GamingItem" Text="Gaming" AutomationProperties.AutomationId="WorkspaceGaming" />
+        <SelectorBarItem x:Name="AiItem" Text="AI" AutomationProperties.AutomationId="WorkspaceAi" />
+    </SelectorBar>
+</UserControl>
