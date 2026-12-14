@@ -42,28 +42,41 @@
         <Grid>
             <Border Width="3" Margin="0,9" HorizontalAlignment="Left"
                     Background="{ThemeResource Rail}" CornerRadius="0,2,2,0" />
-            <StackPanel Orientation="Horizontal" Margin="16,7,14,8">
-                <StackPanel MinWidth="103">
-                    <TextBlock Text="DISPLAYED FPS" Style="{StaticResource Caption}" Foreground="{ThemeResource Rail}" />
-                    <TextBlock x:Name="Fps" Style="{StaticResource Number}" />
-                </StackPanel>
-                <StackPanel MinWidth="78" Margin="10,0,0,0">
-                    <TextBlock Text="FRAME TIME" Style="{StaticResource Caption}" />
-                    <StackPanel Orientation="Horizontal" Spacing="4">
-                        <TextBlock x:Name="Frame" Style="{StaticResource Number}" />
-                        <TextBlock Text="ms" VerticalAlignment="Bottom" Margin="0,0,0,4"
-                                   Style="{StaticResource CerithLabelTextStyle}" />
+            <StackPanel Margin="16,7,14,8" Spacing="5">
+                <Grid ColumnSpacing="12">
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="Auto" />
+                        <ColumnDefinition Width="*" />
+                    </Grid.ColumnDefinitions>
+                    <TextBlock x:Name="SampleLabel" Text="PREVIEW · SAMPLE DATA"
+                               Style="{StaticResource Caption}" Foreground="{ThemeResource Rail}" />
+                    <TextBlock Grid.Column="1" Text="Esc" HorizontalAlignment="Right"
+                               Style="{StaticResource Caption}" />
+                </Grid>
+                <Border Background="{ThemeResource Hairline}" Height="1" />
+                <StackPanel Orientation="Horizontal">
+                    <StackPanel MinWidth="100">
+                        <TextBlock Text="DISPLAYED FPS" Style="{StaticResource Caption}" Foreground="{ThemeResource Rail}" />
+                        <TextBlock x:Name="Fps" Style="{StaticResource Number}" />
                     </StackPanel>
-                </StackPanel>
-                <StackPanel x:Name="Hardware" Orientation="Horizontal" Spacing="16" Visibility="Collapsed">
-                    <Border Background="{ThemeResource Hairline}" Margin="12,3,0,3" Width="1" />
-                    <StackPanel MinWidth="63">
-                        <TextBlock Text="CPU" Style="{StaticResource Caption}" />
-                        <TextBlock x:Name="Cpu" Style="{StaticResource Number}" />
+                    <StackPanel MinWidth="78" Margin="10,0,0,0">
+                        <TextBlock Text="FRAME TIME" Style="{StaticResource Caption}" />
+                        <StackPanel Orientation="Horizontal" Spacing="4">
+                            <TextBlock x:Name="Frame" Style="{StaticResource Number}" />
+                            <TextBlock Text="ms" VerticalAlignment="Bottom" Margin="0,0,0,4"
+                                       Style="{StaticResource CerithLabelTextStyle}" />
+                        </StackPanel>
                     </StackPanel>
-                    <StackPanel MinWidth="63">
-                        <TextBlock Text="RAM" Style="{StaticResource Caption}" />
-                        <TextBlock x:Name="Ram" Style="{StaticResource Number}" />
+                    <StackPanel x:Name="Hardware" Orientation="Horizontal" Spacing="12" Visibility="Collapsed">
+                        <Border Background="{ThemeResource Hairline}" Margin="12,3,0,3" Width="1" />
+                        <StackPanel MinWidth="57">
+                            <TextBlock Text="CPU" Style="{StaticResource Caption}" />
+                            <TextBlock x:Name="Cpu" Style="{StaticResource Number}" />
+                        </StackPanel>
+                        <StackPanel MinWidth="57">
+                            <TextBlock Text="RAM" Style="{StaticResource Caption}" />
+                            <TextBlock x:Name="Ram" Style="{StaticResource Number}" />
+                        </StackPanel>
                     </StackPanel>
                 </StackPanel>
             </StackPanel>
