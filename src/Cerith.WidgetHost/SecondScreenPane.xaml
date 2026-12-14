@@ -1,0 +1,46 @@
+<UserControl
+    x:Class="Cerith.WidgetHost.SecondScreenPane"
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    IsTabStop="False">
+    <UserControl.Resources>
+        <ResourceDictionary>
+            <ResourceDictionary.ThemeDictionaries>
+                <ResourceDictionary x:Key="Light">
+                    <SolidColorBrush x:Key="CerithAccentBrush" Color="#12647D" />
+                </ResourceDictionary>
+                <ResourceDictionary x:Key="Dark">
+                    <SolidColorBrush x:Key="CerithAccentBrush" Color="#83D9EC" />
+                </ResourceDictionary>
+                <ResourceDictionary x:Key="HighContrast">
+                    <SolidColorBrush x:Key="CerithAccentBrush" Color="{ThemeResource SystemColorWindowTextColor}" />
+                </ResourceDictionary>
+            </ResourceDictionary.ThemeDictionaries>
+            <Style x:Key="FeatureReading" TargetType="Button">
+                <Setter Property="Background" Value="Transparent" />
+                <Setter Property="BorderBrush" Value="{ThemeResource CerithSeparatorBrush}" />
+                <Setter Property="BorderThickness" Value="0,1,0,0" />
+                <Setter Property="CornerRadius" Value="0" />
+                <Setter Property="Padding" Value="0" />
+                <Setter Property="HorizontalAlignment" Value="Stretch" />
+                <Setter Property="HorizontalContentAlignment" Value="Stretch" />
+                <Setter Property="VerticalAlignment" Value="Stretch" />
+            </Style>
+        </ResourceDictionary>
+    </UserControl.Resources>
+    <ScrollViewer x:Name="Viewport" IsTabStop="True" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled"
+                  VerticalContentAlignment="Center" HorizontalContentAlignment="Center"
+                  AutomationProperties.Name="Second screen. Select a reading to feature it. Escape returns to the widget.">
+        <Grid x:Name="Board" RowDefinitions="Auto,Auto" ColumnDefinitions="Auto,Auto" Margin="0,4"
+              HorizontalAlignment="Center" VerticalAlignment="Center">
+            <Grid x:Name="LeadColumn" VerticalAlignment="Top">
+                <StackPanel VerticalAlignment="Center">
+                    <Border Background="{ThemeResource CerithAccentBrush}" Width="56" Height="3"
+                            HorizontalAlignment="Left" />
+                    <Border x:Name="Featured" AutomationProperties.LiveSetting="Off" />
+                </StackPanel>
+            </Grid>
+            <Grid x:Name="Shelf" VerticalAlignment="Center" />
+        </Grid>
+    </ScrollViewer>
+</UserControl>

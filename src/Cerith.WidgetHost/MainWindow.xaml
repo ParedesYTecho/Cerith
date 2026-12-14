@@ -3,7 +3,7 @@
     xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
     xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
     xmlns:local="using:Cerith.WidgetHost">
-    <Grid x:Name="Root" Background="{ThemeResource CerithSurfaceBrush}">
+    <Grid x:Name="Root" Background="{ThemeResource CerithSurfaceBrush}" KeyDown="OnWindowKeyDown">
         <Grid.RowDefinitions>
             <RowDefinition Height="44" />
             <RowDefinition Height="*" />
@@ -62,20 +62,27 @@
                 <RowDefinition Height="*" />
                 <RowDefinition Height="Auto" />
             </Grid.RowDefinitions>
-            <Grid Grid.Row="2" ColumnDefinitions="*,*" ColumnSpacing="8" Margin="0,10,0,0">
+            <Grid Grid.Row="2" ColumnDefinitions="*,*,*" ColumnSpacing="6" Margin="0,10,0,0" MaxWidth="520">
                 <Button x:Name="SourcesButton" IsEnabled="False" Click="OnSources" HorizontalAlignment="Stretch"
-                        Padding="8,9" AutomationProperties.Name="Choose sources" AutomationProperties.AutomationId="Sources">
-                    <StackPanel Orientation="Horizontal" Spacing="8">
-                        <FontIcon Glyph="&#xE72E;" FontSize="16" Foreground="{ThemeResource CerithAccentBrush}" />
-                        <TextBlock Text="Sources" Style="{StaticResource CerithLabelTextStyle}" />
-                    </StackPanel>
+                        VerticalAlignment="Stretch" Padding="3,9" AutomationProperties.Name="Choose sources" AutomationProperties.AutomationId="Sources">
+                    <TextBlock TextAlignment="Center" Style="{StaticResource CerithLabelTextStyle}">
+                        <Run Text="&#xE72E;" FontFamily="{ThemeResource SymbolThemeFontFamily}" FontSize="16"
+                             Foreground="{ThemeResource CerithAccentBrush}" /><Run Text=" Sources" />
+                    </TextBlock>
                 </Button>
                 <Button Grid.Column="1" HorizontalAlignment="Stretch" Click="OnHistory"
-                        Padding="8,9" AutomationProperties.Name="Open history">
-                    <StackPanel Orientation="Horizontal" Spacing="8">
-                        <FontIcon Glyph="&#xE81C;" FontSize="16" Foreground="{ThemeResource CerithAccentBrush}" />
-                        <TextBlock Text="History" Style="{StaticResource CerithLabelTextStyle}" />
-                    </StackPanel>
+                        VerticalAlignment="Stretch" Padding="3,9" AutomationProperties.Name="Open history">
+                    <TextBlock TextAlignment="Center" Style="{StaticResource CerithLabelTextStyle}">
+                        <Run Text="&#xE81C;" FontFamily="{ThemeResource SymbolThemeFontFamily}" FontSize="16"
+                             Foreground="{ThemeResource CerithAccentBrush}" /><Run Text=" History" />
+                    </TextBlock>
+                </Button>
+                <Button x:Name="ScreenButton" Grid.Column="2" HorizontalAlignment="Stretch" IsEnabled="False"
+                        VerticalAlignment="Stretch" Padding="3,9" Click="OnToggleScreen" AutomationProperties.AutomationId="SecondScreen"
+                        AutomationProperties.Name="Second screen"
+                        ToolTipService.ToolTip="Turn this window into a panel. Move it to your preferred display.">
+                    <TextBlock x:Name="ScreenLabel" Text="Second screen" TextAlignment="Center"
+                               Style="{StaticResource CerithLabelTextStyle}" />
                 </Button>
             </Grid>
             <StackPanel>
@@ -127,6 +134,7 @@
                         <StackPanel x:Name="MetricsPanel" />
                     </StackPanel>
                 </ScrollViewer>
+                <local:SecondScreenPane x:Name="Screen" Visibility="Collapsed" />
             </Grid>
         </Grid>
         <local:SourceSelector x:Name="Selector" Grid.Row="1" Visibility="Collapsed" />
