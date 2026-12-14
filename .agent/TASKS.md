@@ -13,9 +13,9 @@ Pick one independently verifiable outcome. [Roadmap](../docs/ROADMAP.md) defines
 
 ## CER14 candidate journeys
 
-- **Play.** Replay a known trace with the [pinned PresentMon version](../docs/METRICS.md#displayed-gaming-metrics-cer-m2-001) and compare the display interval rate and mean with an independent trace of the same swap chain. Include dropped frames, gaps and focus changes. Keep rolling P1 separate; a recorded arithmetic example is not a game test.
+- **Play.** Replay a known trace with the [pinned PresentMon version](../docs/METRICS.md#displayed-gaming-metrics-cer-m2-001) and compare the display interval rate and mean with an independent trace of the same swap chain. Include dropped frames, gaps and focus changes; compare the longest sampled interval for the same window. Keep rolling P1 separate; a recorded arithmetic example is not a game test.
 - **Investigate a slowdown.** Compare a real session's timeline, visible extrema and gaps against independent start and stop evidence. Add synchronized CPU, GPU and frame comparisons without claiming causation. Check visible and hidden costs on the same candidate before the 24-hour run.
-- **Inspect AI.** Check opted-in [automatic routes](../docs/AUTOMATIC_QUOTA_ACCEPTANCE.md) through the widget and permitted history without prompts, spend or imports. Verify resets per window, expiry, owner changes and late readers. Make previously enabled quotas easy to revisit without toggling consent or activating other providers.
+- **Inspect AI.** Check opted-in [automatic routes](../docs/AUTOMATIC_QUOTA_ACCEPTANCE.md) through the widget and permitted history without prompts, spend or imports. Verify resets per window, expiry, owner changes and late readers. Reopen an enabled source through AI → Quotas without toggling consent or activating other providers. Verify return preserves layout trends and session alerts with permissions unchanged; compare each reported reset with the original source.
 - **Personalise.** Check the Gaming layouts popup and draft restore with the physical keyboard and a screen reader at default and minimum sizes. Verify alerts disarm on explicit layout replacement. Check compact and second-screen focus, scrolling, mixed DPI and display unplug/replug.
 - **Overlay.** Start with a reserved, app-owned single-chain window. Prove matching foreground and display observations, prompt revocation, click-through and cost before considering live games. A sampled foreground check cannot rule out a switch away and back. Keep ambiguous targets unsupported.
 
@@ -31,7 +31,7 @@ Pick one independently verifiable outcome. [Roadmap](../docs/ROADMAP.md) defines
 
 ## Distribution and owner choices
 
-- **CER-M12-001.** Complete the notice bundle including MPL file checks. Follow [portable rehearsal boundaries](../docs/LOCAL_INSTALL_QA.md). On a clean standard-user VM, test missing and installed runtimes, first launch, upgrades, schema refusal, recovery of data separately from binaries, and uninstall with a retention choice. Apply the [release checklist](../PUBLIC_READINESS_CHECKLIST.md) to the exact candidate.
+- **CER-M12-001.** Integrate and recheck the separate WebView2 notice fix; reconcile remaining dependency notices, WinAppSDK redistribution terms and MPL/PawnIO source obligations against the exact artifact. Follow [portable rehearsal boundaries](../docs/LOCAL_INSTALL_QA.md). On a clean standard-user VM, test missing and installed runtimes, first launch, upgrades, schema refusal, recovery of data separately from binaries, and uninstall with a retention choice. Apply the [release checklist](../PUBLIC_READINESS_CHECKLIST.md) to the exact candidate.
 - Owner decisions remain on name and mark clearance, security alert settings, signing and distribution. Confirm secret scanning, push protection and Dependabot alerts directly in GitHub before changing them. Do not change branch protections.
 
 M9–M11 scope and later experiments are in [ROADMAP](../docs/ROADMAP.md). Keep this list focused on executable work.
