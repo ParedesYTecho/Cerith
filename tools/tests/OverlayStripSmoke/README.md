@@ -12,6 +12,13 @@ larger width it adds CPU and RAM. If the narrow plate would clip, nothing
 is shown. It never turns on gaming, reads a game, requests foreground access,
 persists a setting, subscribes to a metric or sends a sample to the recorder.
 
+The hidden probe rendered both widths at 100% on a synthetic gradient.
+These are sample controls, not captures of a running game or the desktop.
+
+![Dark preview, narrow and wide](../../../docs/assets/overlay-preview-dark.png)
+
+![Light preview, narrow and wide](../../../docs/assets/overlay-preview-light.png)
+
 The [tray menu](https://learn.microsoft.com/windows/win32/api/winuser/nf-winuser-trackpopupmenu#remarks)
 still calls `SetForegroundWindow` on its owner before tracking a command,
 as it did before this feature. Opening that menu can move focus to Cerith.
