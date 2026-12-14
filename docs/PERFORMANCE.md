@@ -29,6 +29,72 @@ On 2026-12-12, two framework-dependent win-x64 Release publishes to empty folder
 - M5's initial 268-second recorder sample produced 11,987 rows. Recheck retention using a real day before adjusting the 12-hour raw tier.
 - Synthetic foreground checks at 500 ms intervals, using a fresh frame on every poll: from 0 through 5 s, the probe ran 11 times before the probation recheck and 18 times with it. An uninterrupted game was confirmed at 5 s in both cases. Losing focus during that last poll and returning at 5.5 s moved confirmation from 5 to 8.5 s. After confirmation both versions used 200 probes for 200 more polls. These are delegate counts, not Win32 latencies or a gameplay benchmark.
 
+## Measure an already running candidate pair
+
+The [Windows meter](../tools/measure_candidate.py) needs Python 3.10+ and a
+[trusted extracted candidate](RESOURCE_PROVENANCE.md#local-candidate-and-copy-check)
+on a fixed local drive. Use the same standard account and session.
+Use a clean extracted QA slot only, not the install prototype's `current`
+slot: its extra receipt is intentionally rejected. Never point the meter
+at a user profile. This is a QA tool, not a physical or daily-use result.
+After warm-up, supply the two authorized PIDs for that exact slot. Use the independently verified
+SHA-256 of the **payload manifest**, not the ZIP or Core DLL. Example:
+
+```powershell
+$manifest = (Get-Item ./artifacts/qa-01/candidate/*.sha256).FullName
+$pin = Read-Host 'Trusted manifest SHA-256'
+$service = Read-Host 'Service PID'
+$widget = Read-Host 'Widget PID'
+python -I -S -B ./tools/measure_candidate.py --slot ./artifacts/qa-01/previous-slot --manifest $manifest --pin $pin --service $service --widget $widget --seconds 3600 --interval 10
+```
+
+The meter launches and stops nothing. It checks the complete slot at segment
+boundaries, then reports only aggregates per role in one JSON line. It opens
+only the two supplied PIDs, once. It does not enumerate processes, request
+VM-read access, prompt for a replacement PID or print identifiers.
+The [process handles](https://learn.microsoft.com/en-us/windows/win32/api/winbase/nf-winbase-queryfullprocessimagenamew)
+must match the two exact image paths, token user and session. It checks the
+candidate executables and assemblies predate the processes. Keep the trusted
+slot stationary. Boundary checks do not attest loaded modules or make this
+safe against a concurrent writer. Do not share the
+command line or shell history: they can contain local paths and IDs.
+No profile, process search, database or trace file is needed.
+
+- Set 1–86,400 seconds of sampling and a 1–300 second interval. This is not
+  a timeout on file verification or OS scheduling. An exit ends measurement
+  at the last complete pair sample, with no row if none completed. After a
+  restart, launch a separate measurement with separately authorized PIDs.
+  Exit codes: 0 finished, 2 rejected, 3 interrupted by process exit, 130 cancelled.
+- Disk verification reads up to 256 MiB of payload twice and a manifest of up
+  to 64 KiB. That work is outside the monitored interval. At the shortest
+  interval over a full day, retaining four arrays of eight-byte memory samples
+  takes about 2.64 MiB of values, plus Python overhead and median scratch space.
+  Do not include the sampler's own CPU or these boundary reads as application cost.
+- CPU is the segment mean across logical processors. Working set and private
+  bytes are first, last, sampled peak and sample median, never a lifetime peak
+  or a time-weighted median. The median is null for fewer than three samples
+  or a gap longer than two intervals. [I/O](https://learn.microsoft.com/en-us/windows/win32/api/winnt/ns-winnt-io_counters)
+  is transferred bytes, not physical disk use. One sample gives no rates or deltas.
+  Check observed seconds and longest interval for delays or suspension. This
+  does not measure game impact, recorder health, data loss or full-day coverage.
+
+For [synthetic segment checks](../tools/tests/test_measure_candidate.py),
+`recording_summary(segment, counters, retained_in_window, lifetime=...)` takes one emitted
+segment and already scoped observations. It does not collect them. Supply
+ordered Fresh `dropped` / `rejected` counts spanning the same verified lifetime
+and segment, tagged with a caller-local `lifetime` ordinal. The caller must
+establish that scope; the meter does not emit a process identifier or attest
+the input records. Use null for unavailable observations;
+missing, decreasing or cross-restart counters give null deltas, not zero.
+Count retained rows within that segment separately for `raw`, `minute` and
+`hour`; pass null where retention or incomplete coverage prevents a count.
+The rates are retained rows per observed minute, not ingestion speed. Never
+subtract total database sizes or sum tiers to infer lost samples.
+
+A short hidden WinUI fixture can isolate callbacks and layout work but does
+not measure DWM, a published pair, or game performance. Do not substitute
+such a fixture or any non-Cerith process for either role here.
+
 ## Reproducible protocol
 
 1. Use a standard Windows account and the same Release publish method, runtime, power mode, display, theme, layout, source activity and game settings. Record revision, hardware class, logical processor count and environment without personal identifiers.
