@@ -36,6 +36,8 @@ The root is `artifacts/cerith-local-<id>`. `Active` is the proposed executable p
 
 On the **test account**, use a native x64 PowerShell shell. The commands below check the standard .NET host and the matching App Runtime framework registered for that account. They do not start Cerith, install a runtime, query other users or change Windows. Run them in Windows PowerShell if the Appx command is unavailable in your shell.
 
+For the App SDK 2.7.2 candidate, the minimum runtime framework version is `2.7.2.0`. The [stable MSIX family uses the major number](https://github.com/microsoft/WindowsAppSDK/blob/main/specs/Deployment/MSIXPackageVersioning.md), so look for `Microsoft.WindowsAppRuntime.2_8wekyb3d8bbwe`, not a package named `Microsoft.WindowsAppRuntime.2.7`.
+
 ```powershell
 if (-not [Environment]::Is64BitProcess -or $env:PROCESSOR_ARCHITECTURE -ne 'AMD64') {
     throw 'Use an x64 PowerShell shell on the test PC.'
@@ -51,16 +53,20 @@ if ($env:DOTNET_ROOT_X64 -or $env:DOTNET_ROOT) {
     if ($LASTEXITCODE -ne 0) { $net = 'Runtime query failed' }
     elseif ($versions.Count) { $net = $versions -join ', ' }
 }
+$minimum = [version]'2.7.2.0'
 $framework = try {
-    $versions = @(Get-AppxPackage -Name Microsoft.WindowsAppRuntime.2.7 -PackageTypeFilter Framework -ErrorAction Stop |
-        Where-Object { $_.IsFramework -and $_.Architecture -eq 'X64' } |
-        Select-Object -ExpandProperty Version)
-    if ($versions.Count) { $versions -join ', ' } else { 'Not registered for this account' }
+    $latest = Get-AppxPackage -Name Microsoft.WindowsAppRuntime.2 -PackageTypeFilter Framework -ErrorAction Stop |
+        Where-Object { $_.IsFramework -and $_.Architecture -eq 'X64' -and
+            $_.PackageFamilyName -ceq 'Microsoft.WindowsAppRuntime.2_8wekyb3d8bbwe' } |
+        ForEach-Object { [version]$_.Version } | Sort-Object -Descending | Select-Object -First 1
+    if (-not $latest) { 'Not registered for this account' }
+    elseif ($latest -ge $minimum) { "Registered $latest (meets minimum $minimum)" }
+    else { "Registered $latest (below minimum $minimum)" }
 } catch { 'Package query unavailable' }
-[pscustomobject]@{ DotNet10X64 = $net; AppRuntime27X64 = $framework }
+[pscustomobject]@{ DotNet10X64 = $net; AppRuntime2X64 = $framework }
 ```
 
-Detection is not a startup test. A nonstandard runtime location or an unavailable query does not prove a prerequisite is missing. The Appx result describes this account's registration, not other accounts or provisioned packages. Compare against [the candidate prerequisites](../README.md#run-the-local-build), including the x64 Visual C++ redistributable, which this snippet does not test. PresentMon is optional and its service is not packaged.
+Detection is not a startup test. Do not reinstall a runtime already detected at the required version. A nonstandard runtime location or an unavailable query does not prove a prerequisite is missing. The Appx result describes this account's registration, not other accounts or provisioned packages. Compare against [the candidate prerequisites](../README.md#run-the-local-build), including the x64 Visual C++ redistributable, which this snippet does not test. PresentMon is optional and its service is not packaged.
 
 On an authorized disposable Windows VM, use a standard account with no Cerith data or real provider sign-ins for the first-run gate. Without an isolated profile, leave this gate open. Compare a snapshot without prerequisites with one already provisioned with the required versions. Record the missing-runtime error or prompt; do not install anything as part of the check. With prerequisites present, start only the checked candidate. Verify the widget opens, sources and startup begin off, and enabling one source works without enabling others. Then close both processes before switching binaries. A copied portable slot, a clean first launch and the distribution installer remain separate gates.
 
