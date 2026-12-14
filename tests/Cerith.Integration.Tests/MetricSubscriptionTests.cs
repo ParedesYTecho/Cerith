@@ -323,11 +323,14 @@ public sealed class MetricSubscriptionTests
     [DataRow("game.fps.display", "rate", "FPS")]
     [DataRow("game.frametime.display", "duration", "ms")]
     [DataRow("game.fps.display.p01", "rate", "FPS")]
+    [DataRow("game.fps.display.interval", "rate", "FPS")]
+    [DataRow("game.frametime.display.interval", "duration", "ms")]
     public async Task SilentMeasuredFrameClearsBothConsumersAndRecoversOnTheSamePipe(
         string metric, string semantic, string unit)
     {
         using var stop = new CancellationTokenSource(TimeSpan.FromSeconds(10));
-        var clock = new FrameClock();
+        var observedInterval = metric.EndsWith(".interval", StringComparison.Ordinal);
+        var clock = new FrameClock(observedInterval);
         var id = new MetricId(metric);
         var name = Name();
         using var peer = Peer(name);
@@ -345,7 +348,7 @@ public sealed class MetricSubscriptionTests
         subscription.Updated += row => updates.Writer.TryWrite(MetricPresentation.Create(spec, row));
         var run = subscription.RunAsync(stop.Token);
         Task Send(double amount) => MetricIpcProtocol.WriteSnapshotAsync(peer,
-            new(id, MetricValue.From(amount), DateTimeOffset.UnixEpoch, MetricState.Fresh,
+            new(id, MetricValue.From(amount), observedInterval ? clock.GetUtcNow() : DateTimeOffset.UnixEpoch, MetricState.Fresh,
                 MetricConfidence.Measured, "PresentMon"), stop.Token);
         try
         {
@@ -408,13 +411,70 @@ public sealed class MetricSubscriptionTests
             DateTimeOffset.UnixEpoch, state, confidence, source)));
     }
 
-    private sealed class FrameClock : TimeProvider
+    [TestMethod]
+    public async Task IntervalSourceAgeConsumesTheDisplayBudgetAndExpiredRowsNeverFlash()
+    {
+        using var stop = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+        var clock = new FrameClock(allowUtc: true);
+        var id = new MetricId("game.fps.display.interval");
+        var name = Name();
+        using var peer = Peer(name);
+        var accepted = Accept(peer, new(id, "Frames", "rate", MetricValueKind.Double, unit: "FPS"), stop.Token);
+        var subscription = new MetricSubscription(id, new(), name, clock);
+        var updates = Channel.CreateUnbounded<MetricSnapshot?>();
+        subscription.Updated += row => updates.Writer.TryWrite(row.Snapshot);
+        var run = subscription.RunAsync(stop.Token);
+        Task Send(double amount, double ageMs) => MetricIpcProtocol.WriteSnapshotAsync(peer,
+            new(id, MetricValue.From(amount), clock.GetUtcNow() - TimeSpan.FromMilliseconds(ageMs),
+                MetricState.Fresh, MetricConfidence.Measured, "PresentMon"), stop.Token);
+        try
+        {
+            Assert.AreEqual(id, await accepted.WaitAsync(stop.Token));
+            Assert.IsNull(await updates.Reader.ReadAsync(stop.Token));
+
+            await Send(88, 2100);
+            Assert.IsNull(await updates.Reader.ReadAsync(stop.Token));
+            Assert.IsFalse(clock.HasTimer);
+            await Send(89, -2);
+            Assert.IsNull(await updates.Reader.ReadAsync(stop.Token));
+            Assert.IsFalse(clock.HasTimer);
+
+            await Send(90, 600);
+            Assert.AreEqual(90d, (await updates.Reader.ReadAsync(stop.Token))!.Value!.Value.AsDouble());
+            var deadline = await clock.Next(stop.Token);
+            Assert.AreEqual(TimeSpan.FromMilliseconds(1400), deadline.Due);
+            clock.Advance(deadline.Due);
+            deadline.Fire();
+            Assert.IsNull(await updates.Reader.ReadAsync(stop.Token));
+            Assert.AreEqual(MetricConnectionState.Waiting, subscription.ConnectionState);
+        }
+        finally { stop.Cancel(); await run.WaitAsync(TimeSpan.FromSeconds(5)); }
+    }
+
+    [TestMethod]
+    [DataRow("game.fps.display", "PresentMon", "Replaced · edit metrics")]
+    [DataRow("game.frametime.display", "PresentMon", "Replaced · edit metrics")]
+    [DataRow("game.fps.display.interval", "PresentMon", "Unavailable")]
+    [DataRow("game.fps.display", "example", "Unavailable")]
+    public void UpgradeHintIsOnlyForKnownLegacyMetrics(string name, string source, string status)
+    {
+        var id = new MetricId(name);
+        var sample = new MetricSnapshot(id, null, DateTimeOffset.UnixEpoch, MetricState.Unavailable,
+            MetricConfidence.Unknown, source, "display_average_superseded");
+        var result = MetricPresentation.Create(new MetricPresentationSpec(id, "0"), null, sample);
+        Assert.AreEqual(status, result.StateText);
+        Assert.AreEqual("—", result.ValueText);
+    }
+
+    private sealed class FrameClock(bool allowUtc = false) : TimeProvider
     {
         private readonly Channel<Deadline> _timers = Channel.CreateUnbounded<Deadline>();
         private long _ticks;
         public override long TimestampFrequency => TimeSpan.TicksPerSecond;
         public override long GetTimestamp() => Interlocked.Read(ref _ticks);
-        public override DateTimeOffset GetUtcNow() => throw new InvalidOperationException("Use monotonic time only.");
+        public override DateTimeOffset GetUtcNow() => allowUtc
+            ? DateTimeOffset.UnixEpoch.AddTicks(GetTimestamp())
+            : throw new InvalidOperationException("Use monotonic time only.");
         public void Advance(TimeSpan amount) => Interlocked.Add(ref _ticks, amount.Ticks);
         public bool HasTimer => _timers.Reader.TryPeek(out _);
         public ValueTask<Deadline> Next(CancellationToken token) => _timers.Reader.ReadAsync(token);

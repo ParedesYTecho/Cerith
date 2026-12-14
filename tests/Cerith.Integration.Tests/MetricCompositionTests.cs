@@ -290,8 +290,22 @@ public sealed class MetricCompositionTests
         var json = original.Serialize();
         StringAssert.Contains(json, "\"version\":1");
         CollectionAssert.AreEqual(original.Rows.ToArray(), MetricComposition.Parse(Encoding.UTF8.GetBytes(json)).Rows.ToArray());
-        Assert.AreEqual(7, MetricComposition.Default.Rows.Length);
+        Assert.AreEqual(8, MetricComposition.Default.Rows.Length);
         Assert.IsFalse(MetricComposition.Default.Rows.Any(row => row.Kind == CompositionKind.Sparkline));
+    }
+
+    [TestMethod]
+    public void DefaultsUseObservedDisplayMetricsWithoutRemappingASavedLegacyMetric()
+    {
+        var defaults = MetricComposition.Default.Rows.Select(row => row.Id).ToArray();
+        CollectionAssert.Contains(defaults, "game.fps.display.interval");
+        CollectionAssert.Contains(defaults, "game.frametime.display.interval");
+        CollectionAssert.DoesNotContain(defaults, "game.fps.display");
+        CollectionAssert.DoesNotContain(defaults, "game.frametime.display");
+
+        var composition = new MetricComposition([new(CompositionKind.Text, "game.fps.display", "0.0")]);
+        var saved = MetricComposition.Parse(Encoding.UTF8.GetBytes(composition.Serialize()));
+        Assert.AreEqual("game.fps.display", saved.Rows.Single().Id);
     }
 
     [TestMethod]

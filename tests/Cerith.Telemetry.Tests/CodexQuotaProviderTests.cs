@@ -1088,7 +1088,7 @@ public sealed class CodexQuotaProviderTests
 
         await using var cpuReader = bus.Subscribe(new MetricId("cpu.total.usage")).GetAsyncEnumerator();
         await using var memoryReader = bus.Subscribe(new MetricId("ram.usage")).GetAsyncEnumerator();
-        await using var presentMonReader = bus.Subscribe(new MetricId("game.fps.display")).GetAsyncEnumerator();
+        await using var presentMonReader = bus.Subscribe(new MetricId("game.fps.display.interval")).GetAsyncEnumerator();
         await using var codexReader = bus.Subscribe(new MetricId(Ids[0])).GetAsyncEnumerator();
         await using var openCodeReader = bus.Subscribe(new MetricId("ai.opencode.activity.latest.tokens.input"))
             .GetAsyncEnumerator();
@@ -1265,7 +1265,7 @@ public sealed class CodexQuotaProviderTests
         await commandCodeProvider.PollOnceAsync();
         await using var cpuReader = bus.Subscribe(new MetricId("cpu.total.usage")).GetAsyncEnumerator();
         await using var memoryReader = bus.Subscribe(new MetricId("ram.usage")).GetAsyncEnumerator();
-        await using var presentMonReader = bus.Subscribe(new MetricId("game.fps.display")).GetAsyncEnumerator();
+        await using var presentMonReader = bus.Subscribe(new MetricId("game.fps.display.interval")).GetAsyncEnumerator();
         await using var codexReader = bus.Subscribe(new MetricId(Ids[0])).GetAsyncEnumerator();
         await using var antigravityReader = bus.Subscribe(new MetricId("ai.antigravity.quota.3p-weekly.remaining"))
             .GetAsyncEnumerator();

@@ -62,6 +62,12 @@ internal static class MetricPresentation
                 _ => $"Error · {snapshot.ErrorCode}"
             }
             : snapshot.State.ToString();
+        if (snapshot is
+            {
+                State: MetricState.Unavailable, Source: "PresentMon", ErrorCode: "display_average_superseded",
+                MetricId.Value: "game.fps.display" or "game.frametime.display"
+            })
+            stateText = "Replaced · edit metrics";
         if (ManualQuota.IsCallback(snapshot.MetricId, snapshot.Source))
         {
             stateText = snapshot.State == MetricState.Stale

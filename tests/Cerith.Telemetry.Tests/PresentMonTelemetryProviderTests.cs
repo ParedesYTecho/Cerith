@@ -14,8 +14,8 @@ namespace Cerith.Telemetry.Tests;
 [TestClass]
 public sealed class PresentMonTelemetryProviderTests
 {
-    private static readonly MetricId FpsId = new("game.fps.display");
-    private static readonly MetricId FrameTimeId = new("game.frametime.display");
+    private static readonly MetricId FpsId = new("game.fps.display.interval");
+    private static readonly MetricId FrameTimeId = new("game.frametime.display.interval");
     private static readonly MetricId P1Id = new("game.fps.display.p01");
     private static readonly MetricId ApplicationId = new("game.session.application");
 
@@ -31,8 +31,8 @@ public sealed class PresentMonTelemetryProviderTests
 
         var (fps, frameTime, p1, application) = await PublishAndReadAsync(provider, bus);
 
-        AssertSnapshot(registry, fps, FpsId, 144.5, "Displayed FPS", "FPS", "rate");
-        AssertSnapshot(registry, frameTime, FrameTimeId, 6.92, "Displayed Frame Time", "ms", "duration");
+        AssertSnapshot(registry, fps, FpsId, 144.5, "Display interval rate", "FPS", "rate");
+        AssertSnapshot(registry, frameTime, FrameTimeId, 6.92, "Display interval mean", "ms", "duration");
         AssertSnapshot(registry, p1, P1Id, 35.25, "Displayed FPS P1 (10 s)", "FPS", "rate");
         Assert.IsTrue(registry.TryGet(P1Id, out var descriptor));
         StringAssert.Contains(descriptor!.Description!, "linearly interpolated 99th percentile");
@@ -63,6 +63,37 @@ public sealed class PresentMonTelemetryProviderTests
         Assert.AreEqual(MetricState.Fresh, frameTime.State);
         AssertValueless(p1, P1Id, MetricState.Unavailable);
         AssertApplication(application, MetricState.Fresh, Process.GetCurrentProcess().ProcessName);
+    }
+
+    [TestMethod]
+    public async Task UnverifiedIntervalsDoNotInvalidateP1OrRepublishLegacyValues()
+    {
+        using var bus = new MetricBus(1);
+        var registry = new MetricRegistry();
+        using var capture = new FakeCapture(new PresentMonReading(MetricState.Unavailable,
+            ErrorCode: PresentMonIntervalWindow.Unverified, P1State: MetricState.Fresh, P1Fps: 25,
+            HasRecentDisplayEvidence: true));
+        using var provider = new PresentMonTelemetryProvider(registry, bus, Environment.ProcessId, _ => capture);
+        var oldFpsId = new MetricId("game.fps.display");
+        var oldFrameTimeId = new MetricId("game.frametime.display");
+        using var cancellation = new CancellationTokenSource(TimeSpan.FromSeconds(5));
+        var oldFps = ReadNextAsync(bus, oldFpsId, cancellation.Token);
+        var oldFrameTime = ReadNextAsync(bus, oldFrameTimeId, cancellation.Token);
+
+        var (rate, mean, p1, application) = await PublishAndReadAsync(provider, bus);
+
+        AssertValueless(rate, FpsId, MetricState.Unavailable);
+        AssertValueless(mean, FrameTimeId, MetricState.Unavailable);
+        Assert.AreEqual(PresentMonIntervalWindow.Unverified, rate.ErrorCode);
+        Assert.AreEqual(MetricState.Fresh, p1.State);
+        Assert.AreEqual(25d, p1.Value!.Value.AsDouble());
+        AssertApplication(application, MetricState.Fresh, Process.GetCurrentProcess().ProcessName);
+        AssertValueless(await oldFps, oldFpsId, MetricState.Unavailable);
+        AssertValueless(await oldFrameTime, oldFrameTimeId, MetricState.Unavailable);
+        Assert.AreEqual(PresentMonTelemetryProvider.LegacyAverageSuperseded, (await oldFps).ErrorCode);
+        Assert.AreEqual(PresentMonTelemetryProvider.LegacyAverageSuperseded, (await oldFrameTime).ErrorCode);
+        Assert.IsTrue(registry.TryGet(oldFpsId, out var legacyDescriptor));
+        StringAssert.Contains(legacyDescriptor!.Description!, "Display interval rate");
     }
 
     [TestMethod]

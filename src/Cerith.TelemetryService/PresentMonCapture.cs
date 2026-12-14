@@ -19,7 +19,9 @@ internal readonly record struct PresentMonReading(
     string? ErrorCode = null,
     MetricState P1State = MetricState.Unavailable,
     double? P1Fps = null,
-    string? P1ErrorCode = null);
+    string? P1ErrorCode = null,
+    bool HasRecentDisplayEvidence = false,
+    DateTimeOffset? IntervalObservedAt = null);
 
 internal sealed class PresentMonCaptureException(MetricState state, string errorCode) : Exception
 {
@@ -36,19 +38,24 @@ internal sealed class PresentMonCapture : IPresentMonCapture
     private const int MetricTypeDynamicFrame = 3;
     private const int DataTypeDouble = 0;
     private const int DataTypeUInt64 = 5;
+    private const int DataTypeBoolean = 6;
     private const int DataTypeVoid = 7;
+    private const int UnitDimensionless = 0;
     private const int UnitFramesPerSecond = 4;
     private const int UnitMilliseconds = 6;
     private const int UnitQpc = 30;
     private const int MetricAvailable = 0;
     private const uint DefaultDeviceId = 0;
+    private const int MetricSwapChainAddress = 1;
     private const int MetricDisplayedFps = 11;
-    private const int MetricDisplayedFrameTime = 85;
+    private const int MetricDroppedFrames = 16;
     private const int MetricPresentStartQpc = 77;
     private const int MetricBetweenDisplayChange = 80;
+    private const int MetricUntilDisplayed = 81;
     private const int StatisticNone = 0;
     private const int StatisticAverage = 1;
     private const int StatisticPercentile01 = 5;
+    private const int StatisticNewest = 12;
     private const int StatusSuccess = 0;
     private const int StatusInvalidPid = 6;
     private const int StatusPipeError = 12;
@@ -58,6 +65,7 @@ internal sealed class PresentMonCapture : IPresentMonCapture
     private const int StatusMiddlewareVersionLow = 18;
     private const int StatusMiddlewareVersionHigh = 19;
     private const int StatusMiddlewareServiceMismatch = 20;
+    private const int StatusQueryMalformed = 21;
     private const int StatusFeatureDisabled = 23;
     private const int MaxSwapChains = 16;
     private const int FrameCapacity = 4096;
@@ -72,16 +80,14 @@ internal sealed class PresentMonCapture : IPresentMonCapture
     private readonly uint _processId;
     private readonly Process _process;
     private IntPtr _session;
-    private IntPtr _dynamicQuery;
     private IntPtr _p1Query;
     private IntPtr _frameQuery;
-    private QueryElement[] _dynamicElements = [];
     private QueryElement[] _p1Elements = [];
     private QueryElement[] _frameElements = [];
-    private byte[] _dynamicBlob = [];
     private byte[] _p1Blob = [];
     private byte[] _frameBlob = [];
     private int _frameRowSize;
+    private readonly PresentMonIntervalWindow? _intervals;
     private long _lastDisplayedQpc;
     private long _firstDisplayedQpc;
     private MetricState? _p1SetupFailureState;
@@ -106,38 +112,18 @@ internal sealed class PresentMonCapture : IPresentMonCapture
                 throw Failure(MetricState.Error, "presentmon_api_mismatch");
 
             Check(Native.pmOpenSession(out _session));
-            var supportsP1 = ValidateCapabilities();
+            var (supportsP1, supportsIntervals) = ValidateCapabilities();
 
             var trackStatus = Native.pmStartTrackingProcess(_session, _processId);
             Check(trackStatus);
             _tracking = true;
 
-            _dynamicElements =
-            [
-                new QueryElement { Metric = MetricDisplayedFps, Statistic = StatisticAverage },
-                new QueryElement { Metric = MetricDisplayedFrameTime, Statistic = StatisticAverage }
-            ];
-            Check(Native.pmRegisterDynamicQuery(_session, out _dynamicQuery, _dynamicElements,
-                (ulong)_dynamicElements.Length, 1000d, 0d));
-            var dynamicRowSize = GetDynamicQueryRowStride(GetRowSize(_dynamicElements, 64));
-            if (dynamicRowSize == 0 || _dynamicElements[0].DataSize != sizeof(double) ||
-                _dynamicElements[1].DataSize != sizeof(double))
-                throw Failure(MetricState.Error, "presentmon_query_layout");
-            _dynamicBlob = new byte[checked(dynamicRowSize * MaxSwapChains)];
-
             if (supportsP1) RegisterP1Query();
 
-            _frameElements =
-            [
-                new QueryElement { Metric = MetricPresentStartQpc, Statistic = StatisticNone },
-                new QueryElement { Metric = MetricBetweenDisplayChange, Statistic = StatisticNone }
-            ];
-            Check(Native.pmRegisterFrameQuery(_session, out _frameQuery, _frameElements,
-                (ulong)_frameElements.Length, out var frameRowSize));
-            if (frameRowSize == 0 || frameRowSize > 64 || GetRowSize(_frameElements, 64) > frameRowSize ||
-                _frameElements[0].DataSize != sizeof(ulong) || _frameElements[1].DataSize != sizeof(double))
-                throw Failure(MetricState.Error, "presentmon_query_layout");
-            _frameRowSize = checked((int)frameRowSize);
+            // Screen-time reconstruction is qualified against the 3.4 API and v2.6.0 source.
+            if (supportsIntervals && version.Minor == ApiMinor && TryRegisterFrameQuery(includeIntervals: true))
+                _intervals = new PresentMonIntervalWindow(Stopwatch.Frequency, FrameCapacity);
+            if (_intervals is null) TryRegisterFrameQuery(includeIntervals: false);
             _frameBlob = new byte[checked(_frameRowSize * FrameCapacity)];
         }
         catch
@@ -147,25 +133,61 @@ internal sealed class PresentMonCapture : IPresentMonCapture
         }
     }
 
+    private bool TryRegisterFrameQuery(bool includeIntervals)
+    {
+        _frameElements = includeIntervals
+            ? [new QueryElement { Metric = MetricPresentStartQpc },
+               new QueryElement { Metric = MetricBetweenDisplayChange },
+               new QueryElement { Metric = MetricSwapChainAddress },
+               new QueryElement { Metric = MetricUntilDisplayed },
+               new QueryElement { Metric = MetricDroppedFrames }]
+            : [new QueryElement { Metric = MetricPresentStartQpc },
+               new QueryElement { Metric = MetricBetweenDisplayChange }];
+        var status = Native.pmRegisterFrameQuery(_session, out _frameQuery, _frameElements,
+            (ulong)_frameElements.Length, out var rowSize);
+        var valid = _frameQuery != IntPtr.Zero && ValidFrameLayout(_frameElements, rowSize);
+        if (includeIntervals && (status == StatusQueryMalformed || (status == StatusSuccess && !valid)))
+        {
+            if (_frameQuery != IntPtr.Zero)
+            {
+                var invalid = _frameQuery;
+                _frameQuery = IntPtr.Zero;
+                Check(Native.pmFreeFrameQuery(invalid));
+            }
+            return false;
+        }
+        Check(status);
+        if (!valid) throw Failure(MetricState.Error, "presentmon_query_layout");
+        _frameRowSize = checked((int)rowSize);
+        return true;
+    }
+
     public PresentMonReading Poll()
     {
         ObjectDisposedException.ThrowIf(_disposed, this);
         if (TargetHasExited()) return StoppedReading();
 
-        uint swapChains = MaxSwapChains;
-        Check(Native.pmPollDynamicQuery(_dynamicQuery, _processId, _dynamicBlob, ref swapChains));
-
         uint frameCount = FrameCapacity;
         Check(Native.pmConsumeFrames(_frameQuery, _processId, _frameBlob, ref frameCount));
         var frameOverflow = frameCount >= FrameCapacity;
+        var now = Stopwatch.GetTimestamp();
+        _intervals?.BeginPoll(now, frameOverflow);
         if (!frameOverflow)
         {
             for (var i = 0; i < frameCount; i++)
             {
                 var offset = checked(i * _frameRowSize);
                 var qpc = BitConverter.ToUInt64(_frameBlob, offset + checked((int)_frameElements[0].DataOffset));
-                var displayDelta = BitConverter.ToDouble(_frameBlob, offset + checked((int)_frameElements[1].DataOffset));
-                if (qpc > long.MaxValue || !double.IsFinite(displayDelta) || displayDelta <= 0) continue;
+                var displayDelta = ReadDouble(_frameBlob, offset, _frameElements[1]);
+                if (_intervals is not null)
+                {
+                    var chain = BitConverter.ToUInt64(_frameBlob, offset + checked((int)_frameElements[2].DataOffset));
+                    var latency = ReadDouble(_frameBlob, offset, _frameElements[3]);
+                    var dropped = _frameBlob[offset + checked((int)_frameElements[4].DataOffset)];
+                    _intervals.Observe(chain, qpc, dropped, latency, displayDelta);
+                    if (dropped != 0) continue;
+                }
+                if (qpc == 0 || qpc > (ulong)now || !double.IsFinite(displayDelta) || displayDelta <= 0) continue;
                 if (qpc <= (ulong)_lastDisplayedQpc) continue;
                 if (_lastDisplayedQpc == 0 || qpc - (ulong)_lastDisplayedQpc > (ulong)MaxFrameAge)
                     _firstDisplayedQpc = (long)qpc;
@@ -175,51 +197,20 @@ internal sealed class PresentMonCapture : IPresentMonCapture
             }
         }
 
-        var now = Stopwatch.GetTimestamp();
         var hasRecentDisplayEvidence = HasRecentDisplayEvidence(_lastDisplayedQpc, now);
         if (!hasRecentDisplayEvidence) _firstDisplayedQpc = 0;
-
-        MetricState averageState;
-        double? fpsValue = null;
-        double? frameTimeValue = null;
-        string? averageErrorCode = null;
-        if (swapChains > 1)
-        {
-            averageState = MetricState.Error;
-            averageErrorCode = "multiple_swap_chains";
-        }
-        else if (frameOverflow || swapChains != 1)
-        {
-            averageState = MetricState.Unavailable;
-        }
-        else
-        {
-            var fps = ReadDouble(_dynamicBlob, 0, _dynamicElements[0]);
-            var frameTime = ReadDouble(_dynamicBlob, 0, _dynamicElements[1]);
-            if (!double.IsFinite(fps) || !double.IsFinite(frameTime) || fps < 0 || frameTime < 0)
-            {
-                averageState = MetricState.Error;
-                averageErrorCode = "invalid_reading";
-            }
-            else if (fps == 0 || frameTime == 0 || !hasRecentDisplayEvidence)
-            {
-                averageState = MetricState.Unavailable;
-            }
-            else
-            {
-                averageState = MetricState.Fresh;
-                fpsValue = fps;
-                frameTimeValue = frameTime;
-            }
-        }
 
         var p1 = frameOverflow
             ? (MetricState.Unavailable, (double?)null, (string?)null)
             : PollP1(now, hasRecentDisplayEvidence);
         if (TargetHasExited()) return StoppedReading();
 
-        return new PresentMonReading(averageState, fpsValue, frameTimeValue, averageErrorCode,
-            p1.Item1, p1.Item2, p1.Item3);
+        var completedUtc = DateTimeOffset.UtcNow;
+        var intervals = _intervals?.Read(Stopwatch.GetTimestamp()) ??
+            (MetricState.Unavailable, (double?)null, (double?)null, PresentMonIntervalWindow.Unsupported, (TimeSpan?)null);
+        var intervalObservedAt = intervals.Item5 is TimeSpan elapsed ? completedUtc - elapsed : (DateTimeOffset?)null;
+        return new PresentMonReading(intervals.Item1, intervals.Item2, intervals.Item3, intervals.Item4,
+            p1.Item1, p1.Item2, p1.Item3, hasRecentDisplayEvidence && !frameOverflow, intervalObservedAt);
     }
 
     private (MetricState State, double? Value, string? ErrorCode) PollP1(long now, bool hasRecentDisplayEvidence)
@@ -298,24 +289,27 @@ internal sealed class PresentMonCapture : IPresentMonCapture
         }
     }
 
-    private bool ValidateCapabilities()
+    private (bool SupportsP1, bool SupportsIntervals) ValidateCapabilities()
     {
         Check(Native.pmGetIntrospectionRoot(_session, out var root));
         try
         {
             var data = Marshal.PtrToStructure<IntrospectionRoot>(root);
-            if (!Supports(data.Metrics, MetricDisplayedFps, MetricTypeDynamic, UnitFramesPerSecond,
-                    DataTypeDouble, DataTypeDouble, StatisticAverage) ||
-                !Supports(data.Metrics, MetricDisplayedFrameTime, MetricTypeDynamic, UnitMilliseconds,
-                    DataTypeDouble, DataTypeDouble, StatisticAverage) ||
-                !Supports(data.Metrics, MetricPresentStartQpc, MetricTypeFrameEvent, UnitQpc,
+            if (!Supports(data.Metrics, MetricPresentStartQpc, MetricTypeFrameEvent, UnitQpc,
                     DataTypeVoid, DataTypeUInt64, StatisticNone) ||
                 !Supports(data.Metrics, MetricBetweenDisplayChange, MetricTypeDynamicFrame, UnitMilliseconds,
                     DataTypeDouble, DataTypeDouble, StatisticAverage))
                 throw Failure(MetricState.Unavailable, "presentmon_metric_unavailable");
 
-            return Supports(data.Metrics, MetricDisplayedFps, MetricTypeDynamic, UnitFramesPerSecond,
+            var p1 = Supports(data.Metrics, MetricDisplayedFps, MetricTypeDynamic, UnitFramesPerSecond,
                 DataTypeDouble, DataTypeDouble, StatisticPercentile01);
+            var intervals = Supports(data.Metrics, MetricSwapChainAddress, MetricTypeDynamicFrame, UnitDimensionless,
+                    DataTypeUInt64, DataTypeUInt64, StatisticNewest) &&
+                Supports(data.Metrics, MetricUntilDisplayed, MetricTypeDynamicFrame, UnitMilliseconds,
+                    DataTypeDouble, DataTypeDouble, StatisticAverage) &&
+                Supports(data.Metrics, MetricDroppedFrames, MetricTypeDynamicFrame, UnitDimensionless,
+                    DataTypeDouble, DataTypeBoolean, StatisticAverage);
+            return (p1, intervals);
         }
         finally
         {
@@ -386,6 +380,21 @@ internal sealed class PresentMonCapture : IPresentMonCapture
         return size;
     }
 
+    internal static bool ValidFrameLayout(QueryElement[] elements, uint rowSize)
+    {
+        if (rowSize is 0 or > 64 || elements.Length is not (2 or 5)) return false;
+        ulong end = 0;
+        for (var i = 0; i < elements.Length; i++)
+        {
+            var element = elements[i];
+            var expectedSize = i == 4 ? sizeof(byte) : sizeof(ulong);
+            if (rowSize < expectedSize || element.DataSize != (ulong)expectedSize || element.DataOffset < end ||
+                element.DataOffset > rowSize - (ulong)expectedSize) return false;
+            end = element.DataOffset + element.DataSize;
+        }
+        return true;
+    }
+
     internal static ulong GetDynamicQueryRowStride(ulong rowSize) =>
         checked((rowSize + DynamicQueryRowAlignment - 1) & ~(DynamicQueryRowAlignment - 1));
 
@@ -430,12 +439,10 @@ internal sealed class PresentMonCapture : IPresentMonCapture
         _disposed = true;
         if (_frameQuery != IntPtr.Zero) Native.pmFreeFrameQuery(_frameQuery);
         if (_p1Query != IntPtr.Zero) Native.pmFreeDynamicQuery(_p1Query);
-        if (_dynamicQuery != IntPtr.Zero) Native.pmFreeDynamicQuery(_dynamicQuery);
         if (_tracking && _session != IntPtr.Zero) Native.pmStopTrackingProcess(_session, _processId);
         if (_session != IntPtr.Zero) Native.pmCloseSession(_session);
         _frameQuery = IntPtr.Zero;
         _p1Query = IntPtr.Zero;
-        _dynamicQuery = IntPtr.Zero;
         _session = IntPtr.Zero;
     }
 
@@ -465,7 +472,7 @@ internal sealed class PresentMonCapture : IPresentMonCapture
     private struct ApiVersion { public ushort Major, Minor, Patch; }
 
     [StructLayout(LayoutKind.Sequential)]
-    private struct QueryElement
+    internal struct QueryElement
     {
         public int Metric, Statistic;
         public uint DeviceId, ArrayIndex;
