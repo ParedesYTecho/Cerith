@@ -10,8 +10,9 @@ if ($target.Attributes -ne -1) { throw 'Expected a new test directory.' }
 $fixture = New-Item -ItemType Directory -Path $target.FullName
 $package = Join-Path $fixture.FullName 'publish'
 $licences = @('LICENSE', 'LICENSE-EXCEPTION.md', 'THIRD-PARTY-NOTICES.md')
+$runtimeNotices = 'dotnet-system-third-party-notices.txt', 'winappsdk-winui-2.7.2-notice.txt'
 $notices = @('SHA256SUMS', 'HidSharp-2.6.4.txt', 'MPL-2.0.txt', 'PawnIO.Modules-0.2.2.txt',
-    'WebView2-1.0.3719.77-LICENSE.txt', 'WebView2-1.0.3719.77-NOTICE.txt')
+    'WebView2-1.0.3719.77-LICENSE.txt', 'WebView2-1.0.3719.77-NOTICE.txt') + $runtimeNotices
 
 # Fail after the service has been written, without touching either real project.
 & {
@@ -42,7 +43,7 @@ $notices = @('SHA256SUMS', 'HidSharp-2.6.4.txt', 'MPL-2.0.txt', 'PawnIO.Modules-
     }
     $source = New-Item -ItemType Directory -Path (Join-Path $fixture.FullName 'notices')
     foreach ($name in $notices) {
-        if ($name -ne 'MPL-2.0.txt') {
+        if ($name -ne 'MPL-2.0.txt' -and $runtimeNotices -cnotcontains $name) {
             Copy-Item -LiteralPath (Join-Path $root "notices/$name") -Destination $source.FullName
         }
     }
@@ -65,6 +66,12 @@ $notices = @('SHA256SUMS', 'HidSharp-2.6.4.txt', 'MPL-2.0.txt', 'PawnIO.Modules-
     [IO.File]::WriteAllText($list, $lines)
     Assert-Rejected 'Unexpected notice manifest.'
     foreach ($name in 'MPL-2.0.txt', 'SHA256SUMS') {
+        Copy-Item -LiteralPath (Join-Path $root "notices/$name") -Destination $source.FullName
+    }
+    foreach ($name in $runtimeNotices) {
+        Assert-Rejected "Missing notice: $name"
+        [IO.File]::WriteAllText((Join-Path $source.FullName $name), 'changed')
+        Assert-Rejected "Notice checksum mismatch: $name"
         Copy-Item -LiteralPath (Join-Path $root "notices/$name") -Destination $source.FullName
     }
     [IO.File]::WriteAllText((Join-Path $source.FullName 'extra.txt'), 'untracked')

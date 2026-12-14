@@ -37,7 +37,8 @@ foreach ($xaml in Get-ChildItem -LiteralPath (Join-Path $root 'src/Cerith.Widget
 }
 foreach ($name in 'LICENSE', 'LICENSE-EXCEPTION.md', 'THIRD-PARTY-NOTICES.md', 'notices/SHA256SUMS',
     'notices/HidSharp-2.6.4.txt', 'notices/MPL-2.0.txt', 'notices/PawnIO.Modules-0.2.2.txt',
-    'notices/WebView2-1.0.3719.77-LICENSE.txt', 'notices/WebView2-1.0.3719.77-NOTICE.txt') {
+    'notices/WebView2-1.0.3719.77-LICENSE.txt', 'notices/WebView2-1.0.3719.77-NOTICE.txt',
+    'notices/dotnet-system-third-party-notices.txt', 'notices/winappsdk-winui-2.7.2-notice.txt') {
     $expected.Add($name, (Get-FileHash -LiteralPath (Join-Path $root $name)).Hash)
 }
 $loaderNotice = 'PresentMonAPI2Loader.LICENSE.txt'
