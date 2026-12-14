@@ -514,18 +514,29 @@ public sealed partial class MainWindow : Window
     {
         if (_workspacePolicyConfirmed || _workspacePolicy is not { State: SourcePolicyState.Valid } policy) return;
         var readers = _subscriptions;
+        var checkedReaders = new HashSet<MetricSubscription>();
         foreach (var reader in readers) reader.Updated += CheckAccepted;
 
         void CheckAccepted(MetricSubscription reader)
         {
-            // A loaded policy marker is created before this service can accept a reader.
-            if (reader.ConnectionState != MetricConnectionState.Waiting) return;
-            foreach (var current in readers) current.Updated -= CheckAccepted;
-            if (_closing || _workspacePolicyConfirmed || !ReferenceEquals(policy, _workspacePolicy) || !confirm(policy)) return;
+            if (_closing || _workspacePolicyConfirmed || !ReferenceEquals(policy, _workspacePolicy))
+            {
+                Detach();
+                return;
+            }
+            if (reader.ConnectionState == MetricConnectionState.Unavailable) checkedReaders.Remove(reader);
+            // Waiting can also mean an expired frame. Check each accepted connection once.
+            if (reader.ConnectionState != MetricConnectionState.Waiting || !checkedReaders.Add(reader) || !confirm(policy)) return;
+            Detach();
             _workspacePolicyConfirmed = true;
             if (SourceNotice.Text == UnconfirmedSources) ShowSourceNotice(null);
-            // Do not change size, visibility or focus after the user has started interacting.
+            // Do not move or activate the window after the user has started interacting.
             UpdateWorkspaceViews();
+        }
+
+        void Detach()
+        {
+            foreach (var reader in readers) reader.Updated -= CheckAccepted;
         }
     }
 
