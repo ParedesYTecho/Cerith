@@ -42,7 +42,7 @@ No standalone `System.IO.FileSystem.AccessControl.dll` or `Mono.Posix.NETStandar
 
 ## Open-source notice files
 
-Keep this file, the `notices` directory and the PresentMon loader notice together. The [SHA-256 list](notices/SHA256SUMS) covers only the five local texts, not binaries or source archives. `publish.ps1` checks the staged copies against the pinned list before exposing the build. When updating a dependency, verify the files as bytes from the pinned inputs before changing the list or its hash:
+Keep this file, the `notices` directory and the PresentMon loader notice together. The [SHA-256 list](notices/SHA256SUMS) covers the seven local texts, not binaries or source archives. `publish.ps1` checks the staged copies against the pinned list before exposing the build. When updating a dependency, verify the files as bytes from the pinned inputs before changing the list or its hash:
 
 | Local copy | Source and scope |
 | --- | --- |
@@ -50,12 +50,14 @@ Keep this file, the `notices` directory and the PresentMon loader notice togethe
 | [MPL-2.0](notices/MPL-2.0.txt) | [DiskInfoToolkit LICENSE](https://github.com/Blacktempel/DiskInfoToolkit/blob/25319eae5781e75bcf141e844ceab2afe94d40ea/LICENSE), identical to RAMSPDToolkit's. BlackSharp prefixes its copyright line; LibreHardwareMonitor's Exhibit A uses HTTP instead of HTTPS. See sections 3.1–3.4. |
 | [LGPL-2.1 text for PawnIO.Modules](notices/PawnIO.Modules-0.2.2.txt) | [PawnIO.Modules 0.2.2 COPYING](https://github.com/namazso/PawnIO.Modules/blob/e12a858d952461ee2e919897cacbff7f905fe370/COPYING), identical to [the embedded modules' companion file](https://github.com/LibreHardwareMonitor/LibreHardwareMonitor/blob/3d331e3370efb858411f19511373eff65a218701/LibreHardwareMonitorLib/Resources/PawnIo/COPYING). See sections 1, 4 and 6. |
 | [WebView2 SDK licence](notices/WebView2-1.0.3719.77-LICENSE.txt) and [third-party notice](notices/WebView2-1.0.3719.77-NOTICE.txt) | Unmodified `LICENSE.txt` and `NOTICE.txt` from [Microsoft.Web.WebView2 1.0.3719.77](https://api.nuget.org/v3-flatcontainer/microsoft.web.webview2/1.0.3719.77/microsoft.web.webview2.1.0.3719.77.nupkg), SHA-256 `2f6be3a10a1a8d6d1fde986af4131dab344f8181fffe75590824e0f4b037ed73`. The notice includes Antlr3.Runtime 3.5.2-rc1. |
+| [Shared .NET System notice](notices/dotnet-system-third-party-notices.txt) | Unmodified `THIRD-PARTY-NOTICES.TXT` from [System.CodeDom 10.0.2](https://api.nuget.org/v3-flatcontainer/system.codedom/10.0.2/system.codedom.10.0.2.nupkg), SHA-256 `30028b346c7b99ccdc484ea7edbdc7bd038b3c2f007e4e4cbfa3d45768651c2d`. The two other System packages ship the same bytes. This notice is separate from the .NET MIT text below. |
+| [WinUI third-party notice](notices/winappsdk-winui-2.7.2-notice.txt) | Unmodified root `NOTICE.txt` from [Microsoft.WindowsAppSDK.WinUI 2.7.2](https://api.nuget.org/v3-flatcontainer/microsoft.windowsappsdk.winui/2.7.2/microsoft.windowsappsdk.winui.2.7.2.nupkg), SHA-256 `59eda5a550a80c0613d4ad8529b51241fbbbcec20da8a029fd9931e71f2b6435`. It includes Newtonsoft.Json 13.0.1 and is not the Windows App SDK license. |
 
 **Open distribution gates.** Verify these on the actual candidate, not just this repository:
 
-- Confirm the package includes all five texts and their checksums. Verify access to the four MPL source revisions and tell recipients how to obtain them. Check files without headers and any local modifications.
+- Confirm the package includes all seven texts and their checksums. Verify access to the four MPL source revisions and tell recipients how to obtain them. Check files without headers and any local modifications.
 - Record how to obtain the corresponding source and build materials for the twelve PawnIO modules. Review the applicable replacement or relinking terms for their embedded form. The source links above are not a source offer.
-- Select and retain the applicable terms and attributions for both ID databases. Check the shared System `THIRD-PARTY-NOTICES.TXT`, Windows App SDK package terms and WinUI `NOTICE.txt`. Those three texts are not reproduced in this directory. Verify the SDK host pack and Windows SDK terms separately.
+- Select and retain the applicable terms and attributions for both ID databases. Review Windows App SDK package terms for the exact redistributed files, including section 3 and the distributor and external end-user terms. This notice bundle neither reproduces nor accepts those terms. Verify the SDK host pack and Windows SDK terms separately.
 
 ### CrystalDiskInfo via DiskInfoToolkit
 
