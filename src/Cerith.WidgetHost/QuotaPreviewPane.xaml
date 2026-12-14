@@ -5,11 +5,11 @@
     KeyDown="OnKeyDown">
     <Grid Padding="20,0,20,10" RowDefinitions="*,Auto" RowSpacing="8">
         <ScrollViewer x:Name="Scroll" HorizontalScrollBarVisibility="Disabled" Margin="0,0,-16,0"
-                      IsTabStop="True" AutomationProperties.Name="New quota readings">
+                      IsTabStop="True" AutomationProperties.Name="Quota readings">
             <StackPanel Margin="0,0,16,0" Spacing="8">
-                <TextBlock Text="New quota readings" FontSize="20" FontWeight="SemiBold" TextWrapping="Wrap"
+                <TextBlock Text="Quota readings" FontSize="20" FontWeight="SemiBold" TextWrapping="Wrap"
                            Foreground="{ThemeResource CerithTextBrush}" AutomationProperties.HeadingLevel="Level1" />
-                <ComboBox x:Name="Picker" AutomationProperties.Name="Newly enabled source" HorizontalAlignment="Stretch"
+                <ComboBox x:Name="Picker" AutomationProperties.Name="Quota source" HorizontalAlignment="Stretch"
                           SelectionChanged="OnSourceChanged" />
                 <TextBlock x:Name="Hint" Style="{StaticResource CerithCaptionTextStyle}" FontSize="12" />
                 <TextBlock x:Name="Waiting" Text="Waiting for readings…" Style="{StaticResource CerithLabelTextStyle}"

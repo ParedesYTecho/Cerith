@@ -29,6 +29,9 @@ internal sealed class MetricSubscription(MetricId metricId, MetricConnectionAtte
 
     public void DetachConsumers() => Updated = null;
 
+    internal bool IsReading(MetricId id, string pipe) =>
+        MetricId == id && pipeName == pipe && Volatile.Read(ref _running) != 0;
+
     public static MetricSubscription[] ForDistinctMetrics(IEnumerable<MetricId> ids,
         MetricConnectionAttempt connectionAttempt, string pipeName) =>
         ids.Distinct().Select(id => new MetricSubscription(id, connectionAttempt, pipeName)).ToArray();

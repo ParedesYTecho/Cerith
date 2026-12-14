@@ -21,11 +21,11 @@ public sealed partial class QuotaPreviewPane : UserControl
     public QuotaPreviewPane() => InitializeComponent();
 
     internal async Task ShowAsync(ImmutableArray<QuotaPreset> presets, string pipe, Func<bool> confirmed,
-        CancellationToken stop)
+        CancellationToken stop, MetricSubscription[]? layout = null, int selected = 0)
     {
         _dismissed = false;
         Picker.ItemsSource = presets.Select(p => p.Label).ToArray();
-        Picker.SelectedIndex = 0;
+        Picker.SelectedIndex = selected;
         Picker.IsEnabled = presets.Length > 1;
         Scroll.Focus(FocusState.Programmatic);
         try
@@ -45,7 +45,7 @@ public sealed partial class QuotaPreviewPane : UserControl
                 foreach (var row in rows) Readings.Children.Add(row);
                 try
                 {
-                    if (!await preset.WatchAsync(pipe, confirmed, Render, page.Token)) return;
+                    if (!await preset.WatchAsync(pipe, confirmed, Render, page.Token, layout)) return;
                 }
                 finally
                 {
