@@ -312,10 +312,10 @@ Silent-startup auth acceptance is DEFERRED/UNRESOLVED, distinct from live UI com
 | `ai.cursor.quota.plan.total.used_percent` | double / % / quota_used | Direct `individualUsage.plan.totalPercentUsed`. |
 | `ai.cursor.quota.plan.auto.used_percent` | double / % / quota_used | Direct `individualUsage.plan.autoPercentUsed`. |
 | `ai.cursor.quota.plan.api.used_percent` | double / % / quota_used | Direct `individualUsage.plan.apiPercentUsed`. |
-| `ai.cursor.quota.plan.reset` | DateTimeOffset / timestamp | Explicit `billingCycleEnd`. |
+| `ai.cursor.quota.plan.reset` | DateTimeOffset / none / quota_reset | Explicit `billingCycleEnd`, not a confirmed quota reset. |
 | `ai.cursor.quota.plan.duration` | TimeSpan / duration | Explicit billing-cycle end minus start. |
 | `ai.cursor.quota.grok_bot.period.used_percent` | double / % / quota_used | Reported Sand usage percentage. |
-| `ai.cursor.quota.grok_bot.period.reset` | DateTimeOffset / timestamp | Reported Sand period reset. |
+| `ai.cursor.quota.grok_bot.period.reset` | DateTimeOffset / none / quota_reset | Reported Sand period reset. |
 | `ai.cursor.quota.grok_bot.period.duration` | TimeSpan / duration | Reported Sand period end minus start. |
 
 Percentages remain used percentages in the finite 0–100 range; they are never inverted into remaining capacity. Missing values publish valueless `Unavailable`, malformed values publish sanitized `Error`, and an elapsed reset invalidates that quota family. The provider bounds polling to 60 seconds, requests to 10 seconds, response bodies to 64 KiB, and cached values to 15 minutes.
@@ -446,9 +446,9 @@ reported timestamps; the local check does not advance either window.
 | MetricId | Kind / unit / semantic type | Exact source meaning |
 | --- | --- | --- |
 | `ai.commandcode.quota.5h.used_percent` | double / % / quota_used | `windowLimits.fiveHour.used / cap × 100`. |
-| `ai.commandcode.quota.5h.reset` | DateTimeOffset / timestamp | `windowLimits.fiveHour.resetAt`, Unix milliseconds. |
+| `ai.commandcode.quota.5h.reset` | DateTimeOffset / none / quota_reset | `windowLimits.fiveHour.resetAt`, Unix milliseconds. |
 | `ai.commandcode.quota.weekly.used_percent` | double / % / quota_used | `windowLimits.weekly.used / cap × 100`. |
-| `ai.commandcode.quota.weekly.reset` | DateTimeOffset / timestamp | `windowLimits.weekly.resetAt`, Unix milliseconds. |
+| `ai.commandcode.quota.weekly.reset` | DateTimeOffset / none / quota_reset | `windowLimits.weekly.resetAt`, Unix milliseconds. |
 | `ai.commandcode.subscription.status` | string / none / subscription_status | Validated source `status` value. |
 | `ai.commandcode.subscription.plan` | string / none / subscription_plan | Known display label mapped from source `planId`; unknown plans remain Unavailable. |
 
@@ -500,19 +500,19 @@ The preserved provider branch `codex/CER-M3-004-ark-agent` is accepted for stagi
 | `ai.ark.agent_plan.5h.used` | decimal / AFP / quota_used | `periods[label=5h].used`. |
 | `ai.ark.agent_plan.5h.total` | decimal / AFP / quota_limit | `periods[label=5h].total`. |
 | `ai.ark.agent_plan.5h.used_percent` | decimal / % / quota_used_percent | `periods[label=5h].percent`, used percentage. |
-| `ai.ark.agent_plan.5h.reset` | DateTimeOffset / timestamp / timestamp | `periods[label=5h].reset_at`. |
+| `ai.ark.agent_plan.5h.reset` | DateTimeOffset / none / timestamp | `periods[label=5h].reset_at`. |
 | `ai.ark.agent_plan.daily.used` | decimal / AFP / quota_used | `Result.AFPDaily.Used`. |
 | `ai.ark.agent_plan.daily.total` | decimal / AFP / quota_limit | `Result.AFPDaily.Quota`. |
 | `ai.ark.agent_plan.daily.used_percent` | decimal / % / quota_used_percent | `Used / Quota × 100`; unavailable when either input is absent or quota is zero. |
-| `ai.ark.agent_plan.daily.reset` | DateTimeOffset / timestamp / timestamp | `Result.AFPDaily.ResetTime`, Unix milliseconds. |
+| `ai.ark.agent_plan.daily.reset` | DateTimeOffset / none / timestamp | `Result.AFPDaily.ResetTime`, Unix milliseconds. |
 | `ai.ark.agent_plan.weekly.used` | decimal / AFP / quota_used | `periods[label=weekly].used`. |
 | `ai.ark.agent_plan.weekly.total` | decimal / AFP / quota_limit | `periods[label=weekly].total`. |
 | `ai.ark.agent_plan.weekly.used_percent` | decimal / % / quota_used_percent | `periods[label=weekly].percent`, used percentage. |
-| `ai.ark.agent_plan.weekly.reset` | DateTimeOffset / timestamp / timestamp | `periods[label=weekly].reset_at`. |
+| `ai.ark.agent_plan.weekly.reset` | DateTimeOffset / none / timestamp | `periods[label=weekly].reset_at`. |
 | `ai.ark.agent_plan.monthly.used` | decimal / AFP / quota_used | `periods[label=monthly].used`. |
 | `ai.ark.agent_plan.monthly.total` | decimal / AFP / quota_limit | `periods[label=monthly].total`. |
 | `ai.ark.agent_plan.monthly.used_percent` | decimal / % / quota_used_percent | `periods[label=monthly].percent`, used percentage. |
-| `ai.ark.agent_plan.monthly.reset` | DateTimeOffset / timestamp / timestamp | `periods[label=monthly].reset_at`. |
+| `ai.ark.agent_plan.monthly.reset` | DateTimeOffset / none / timestamp | `periods[label=monthly].reset_at`. |
 
 ## CER-M3-004 — Volcengine Ark Coding Plan
 
@@ -525,9 +525,9 @@ The validation host has no `arkcli` command on `PATH`, so no live command, accou
 | `ai.ark-coding-plan.quota.session.used` | double / % / quota_used | `items[product=coding-plan].periods[label=session].percent`; used percentage. |
 | `ai.ark-coding-plan.quota.weekly.used` | double / % / quota_used | `items[product=coding-plan].periods[label=weekly].percent`; used percentage. |
 | `ai.ark-coding-plan.quota.monthly.used` | double / % / quota_used | `items[product=coding-plan].periods[label=monthly].percent`; used percentage. |
-| `ai.ark-coding-plan.quota.session.reset` | DateTimeOffset / timestamp / timestamp | `periods[label=session].reset_at`, explicit UTC or numeric offset. |
-| `ai.ark-coding-plan.quota.weekly.reset` | DateTimeOffset / timestamp / timestamp | `periods[label=weekly].reset_at`, explicit UTC or numeric offset. |
-| `ai.ark-coding-plan.quota.monthly.reset` | DateTimeOffset / timestamp / timestamp | `periods[label=monthly].reset_at`, explicit UTC or numeric offset. |
+| `ai.ark-coding-plan.quota.session.reset` | DateTimeOffset / none / timestamp | `periods[label=session].reset_at`, explicit UTC or numeric offset. |
+| `ai.ark-coding-plan.quota.weekly.reset` | DateTimeOffset / none / timestamp | `periods[label=weekly].reset_at`, explicit UTC or numeric offset. |
+| `ai.ark-coding-plan.quota.monthly.reset` | DateTimeOffset / none / timestamp | `periods[label=monthly].reset_at`, explicit UTC or numeric offset. |
 
 The percentages are used values and are not inverted into remaining. Missing fields remain `Unavailable`; invalid percentages or reset timestamps are valueless errors. An elapsed reset makes both metrics for that period unavailable. Team products and unsupported auth methods are not inferred or substituted. The preserved provider branch is `codex/CER-M3-004-ark-coding-plan` at `c5841bf2ee6140d61ee517db62d8b176a996ce21`; integration and automated validation are recorded in `.agent/TASKS.md` and `.agent/WORKLOG.md`.
 

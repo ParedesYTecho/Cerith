@@ -32,7 +32,7 @@ internal sealed class OpenCodeGoQuotaProvider : IDisposable
         ("ai.opencode-go.quota.rolling.used", "5h Usage", "quota_used", MetricValueKind.Double, "%"),
         ("ai.opencode-go.quota.weekly.used", "Weekly Usage", "quota_used", MetricValueKind.Double, "%"),
         ("ai.opencode-go.quota.monthly.used", "Monthly Usage", "quota_used", MetricValueKind.Double, "%"),
-        ("ai.opencode-go.quota.rolling.reset", "5h Reset At", "timestamp", MetricValueKind.DateTimeOffset, null),
+        ("ai.opencode-go.quota.rolling.reset", "5h reset (can move before first use)", "timestamp", MetricValueKind.DateTimeOffset, null),
         ("ai.opencode-go.quota.weekly.reset", "Weekly Reset At", "timestamp", MetricValueKind.DateTimeOffset, null),
         ("ai.opencode-go.quota.monthly.reset", "Monthly Reset At", "timestamp", MetricValueKind.DateTimeOffset, null)
     ];

@@ -49,7 +49,8 @@ public sealed class OpenCodeGoQuotaProviderTests
                 MetricValueKind.DateTimeOffset, MetricValueKind.Double
             }, descriptors.Select(item => item.ValueKind).ToArray());
         Assert.AreEqual("OpenCode Go 5h Usage", descriptors.Single(item => item.Id.Value == MetricIds[0]).DisplayName);
-        Assert.AreEqual("OpenCode Go 5h Reset At", descriptors.Single(item => item.Id.Value == MetricIds[3]).DisplayName);
+        Assert.AreEqual("OpenCode Go 5h reset (can move before first use)",
+            descriptors.Single(item => item.Id.Value == MetricIds[3]).DisplayName);
         Assert.IsTrue(descriptors.Where(item => item.SemanticType == "quota_used")
             .All(item => item.Unit == "%"));
         Assert.IsTrue(descriptors.Where(item => item.SemanticType == "timestamp")
