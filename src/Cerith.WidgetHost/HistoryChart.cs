@@ -59,11 +59,19 @@ internal sealed class HistoryChart
         var time = TimeZoneInfo.ConvertTime(point.At, zone).ToString("yyyy-MM-dd HH:mm:ss.fff 'UTC'zzz", CultureInfo.InvariantCulture);
         var label = $"{index + 1}/{Series.Points.Count}  ·  {time}" + (AfterGap(index) ? "  ·  after gap" : "");
         var suffix = string.IsNullOrEmpty(unit) ? "(unit unknown)" : unit;
-        if (Series.Resolution == HistoryResolution.Raw) return $"{label}  ·  {Format(point.Average)} {suffix}";
+        var raw = Series.Resolution == HistoryResolution.Raw;
+        var extreme = Minimum == Maximum ? "" : (point.Min == Minimum, point.Max == Maximum) switch
+        {
+            (true, true) => "  ·  Contains view minimum and maximum",
+            (true, false) => raw ? "  ·  Lowest in view" : "  ·  Contains view minimum",
+            (false, true) => raw ? "  ·  Highest in view" : "  ·  Contains view maximum",
+            _ => ""
+        };
+        if (raw) return $"{label}  ·  {Format(point.Average)} {suffix}{extreme}";
 
         var bucket = Series.Resolution == HistoryResolution.Minute ? "minute" : "hour";
         return $"{label}  ·  {bucket} bucket  ·  mean {Format(point.Average)} {suffix}" +
-            $"  ·  min {Format(point.Min)}  ·  max {Format(point.Max)}  ·  {point.Count:N0} {(point.Count == 1 ? "sample" : "samples")}";
+            $"  ·  min {Format(point.Min)}  ·  max {Format(point.Max)}  ·  {point.Count:N0} {(point.Count == 1 ? "sample" : "samples")}{extreme}";
     }
 
     internal (int Shown, string Csv)? PreviewCsv(DateTimeOffset from, DateTimeOffset to)
