@@ -42,13 +42,23 @@ public sealed class MetricCompositionTests
             Assert.IsTrue(rows.Length is > 0 and <= 16);
             Assert.AreEqual(rows.Length, page.Composition.OverviewRows().Length);
             Assert.IsTrue(rows.All(r => r.Kind == CompositionKind.Text && r.Id.StartsWith("ai.", StringComparison.Ordinal)));
-            Assert.IsTrue(rows.All(r => (page.Grant == "github-copilot" && r.Id == "ai.github_copilot.quota.account.reset_at")
-                || r.Id.Split('.').Last() is
+            string[] resets = page.Grant switch
+            {
+                "codex" => ["ai.codex.quota.primary.reset", "ai.codex.quota.secondary.reset"],
+                "claude-callback" => ["ai.claude-callback.quota.five_hour.reset", "ai.claude-callback.quota.seven_day.reset"],
+                "antigravity-callback" =>
+                    ["ai.antigravity-callback.quota.gemini-5h.reset", "ai.antigravity-callback.quota.gemini-weekly.reset",
+                     "ai.antigravity-callback.quota.3p-5h.reset", "ai.antigravity-callback.quota.3p-weekly.reset"],
+                "github-copilot" => ["ai.github_copilot.quota.account.reset_at"],
+                _ => []
+            };
+            CollectionAssert.AreEqual(resets, rows.TakeLast(resets.Length).Select(r => r.Id).ToArray());
+            Assert.IsTrue(rows.SkipLast(resets.Length).All(r => r.Id.Split('.').Last() is
                 "remaining" or "remaining_count" or "remaining_percent" or "percent_remaining" or "used" or "used_percent"));
         }
         var codex = pages.Single(p => p.Grant == "codex");
         CollectionAssert.AreEqual(new[] { "ai.codex.quota.primary.remaining", "ai.codex.quota.secondary.remaining" },
-            codex.Composition.Rows.Select(r => r.Id).ToArray());
+            codex.Composition.Rows.SkipLast(2).Select(r => r.Id).ToArray());
         var desktop = pages.Single(p => p.Grant == ClaudeDesktopUsage.Grant);
         CollectionAssert.AreEqual(new[] { ClaudeDesktopUsage.FiveHour.Value, ClaudeDesktopUsage.SevenDay.Value },
             desktop.Composition.Rows.Select(r => r.Id).ToArray());
@@ -56,8 +66,40 @@ public sealed class MetricCompositionTests
         {
             var route = page.Grant == "claude-callback"
                 ? TelemetryService.StatusLineRelay.Claude : TelemetryService.StatusLineRelay.Antigravity;
-            CollectionAssert.AreEquivalent(route.Descriptors.Where(d => d.SemanticType is "quota_remaining" or "quota_remaining_count")
+            CollectionAssert.AreEquivalent(route.Descriptors.Where(d => d.SemanticType is "quota_remaining" or "quota_remaining_count" or "timestamp")
                 .Select(d => d.Id.Value).ToArray(), page.Composition.Rows.Select(r => r.Id).ToArray());
+        }
+    }
+
+    [TestMethod]
+    public void WindowResetsRequireTheirOwnGrantDescriptorAndValue()
+    {
+        var registry = new MetricRegistry();
+        using var bus = new MetricBus(1);
+        // Register actual Codex descriptors only. No account read, poll or service startup.
+        using var codex = new CodexQuotaProvider(registry, bus);
+        foreach (var descriptor in StatusLineRelay.Claude.Descriptors.Concat(StatusLineRelay.Antigravity.Descriptors))
+            Assert.IsTrue(registry.TryRegister(descriptor));
+
+        foreach (var page in QuotaPreset.Added([], ["codex", "claude-callback", "antigravity-callback"]))
+        {
+            var rows = page.Composition.Rows;
+            var waiting = page.VisibleRows(_ => false);
+            int meters = page.Grant == "antigravity-callback" ? 4 : 2;
+            Assert.AreEqual(meters, waiting.Length);
+            Assert.AreEqual(meters, rows.Count(r => r.Id.EndsWith(".reset", StringComparison.Ordinal)));
+            for (int i = rows.Length - meters; i < rows.Length; i++)
+            {
+                var id = new MetricId(rows[i].Id);
+                Assert.IsTrue(registry.TryGet(id, out var descriptor));
+                Assert.IsTrue(page.CanDisplay(i, descriptor));
+                Assert.IsFalse(ThresholdPreview.Supports(descriptor));
+                Assert.IsFalse((page with { Grant = ClaudeDesktopUsage.Grant }).CanDisplay(i, descriptor));
+                Assert.IsFalse(page.CanDisplay(i, new(id, "Value", "timestamp", MetricValueKind.Double)));
+                Assert.IsFalse(page.CanDisplay(i, new(id, "Activity", "observed", MetricValueKind.DateTimeOffset)));
+                Assert.IsFalse(page.CanDisplay(i, new(id, "Reset", "timestamp", MetricValueKind.DateTimeOffset, unit: "%")));
+                CollectionAssert.AreEqual(waiting.Append(i).ToArray(), page.VisibleRows(index => index == i).ToArray());
+            }
         }
     }
 
@@ -155,28 +197,41 @@ public sealed class MetricCompositionTests
             var layout = File.ReadAllBytes(Path.Combine(fixture.FullName, "layout.db"));
             int allowed = 1;
             MetricSubscription[]? seen = null;
+            Assert.AreEqual(4, page.Composition.Rows.Length);
             var id = new MetricId(page.Composition.Rows[0].Id);
             var sample = new MetricSnapshot(id, MetricValue.From(72.5d), DateTimeOffset.UtcNow, MetricState.Stale,
                 MetricConfidence.Unknown, StatusLineRelay.Claude.Source) { WindowDuration = TimeSpan.FromHours(5) };
+            var resetId = new MetricId("ai.claude-callback.quota.five_hour.reset");
+            var at = DateTimeOffset.FromUnixTimeSeconds(sample.ObservedAt.ToUnixTimeSeconds() + 1800);
+            var reset = new MetricSnapshot(resetId, MetricValue.From(at), sample.ObservedAt, sample.State,
+                sample.Confidence, sample.Source) { WindowDuration = sample.WindowDuration };
             var preview = page.WatchAsync(pipe, () => Volatile.Read(ref allowed) == 1, items =>
             {
-                if (items[0].Snapshot is not { } current) return;
+                if (items[0].Snapshot is not { } current || items[2].Snapshot is not { } timestamp) return;
                 Assert.IsNull(seen);
                 seen = items;
                 var view = MetricPresentation.Create(new(id, "0.00"), items[0].Descriptor, current);
                 Assert.AreEqual("72.50 %", view.ValueText);
                 Assert.AreEqual("Unverified", view.ConfidenceText);
                 Assert.AreEqual(MetricState.Stale, view.State);
+                CollectionAssert.AreEqual(new[] { 0, 1, 2 }, page.VisibleRows(i => items[i].Snapshot?.Value is not null).ToArray());
+                Assert.IsTrue(page.CanDisplay(2, items[2].Descriptor));
+                Assert.AreEqual("Claude 5h Reset (status line)", items[2].Descriptor?.DisplayName);
+                var date = MetricPresentation.Create(new(resetId, "0.00"), items[2].Descriptor, timestamp);
+                Assert.AreEqual(at.ToLocalTime().ToString("d MMM yyyy HH:mm:ss.FFFFFFF zzz", CultureInfo.CurrentCulture), date.ValueText);
+                Assert.AreEqual(MetricState.Stale, date.State);
+                Assert.AreEqual("Unverified", date.ConfidenceText);
                 Volatile.Write(ref allowed, 0);
             }, stop.Token);
             while (!preview.IsCompleted)
             {
                 await bus.PublishAsync(sample, stop.Token);
+                await bus.PublishAsync(reset, stop.Token);
                 await Task.Delay(50, stop.Token);
             }
             Assert.IsFalse(await preview);
             Assert.IsNotNull(seen);
-            Assert.AreEqual(2, seen.Length);
+            Assert.AreEqual(4, seen.Length);
             Assert.IsTrue(seen.All(s => s.Snapshot is null && s.Descriptor is null));
             using var back = CancellationTokenSource.CreateLinkedTokenSource(stop.Token);
             var next = page.WatchAsync(pipe, () => true, _ => back.Cancel(), back.Token);

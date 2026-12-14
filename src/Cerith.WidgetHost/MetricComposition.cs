@@ -43,6 +43,18 @@ internal sealed record CompositionRow(CompositionKind Kind, string Id, string Fo
 internal sealed record QuotaPreset(string Grant, string Label, MetricComposition Composition)
 {
     private const string CopilotAccountReset = "ai.github_copilot.quota.account.reset_at";
+    // Explicit, per-window timestamps only. Keep the account-wide Copilot reset separate.
+    private static readonly (string Grant, string Id)[] WindowResets =
+    [
+        ("codex", "ai.codex.quota.primary.reset"),
+        ("codex", "ai.codex.quota.secondary.reset"),
+        ("claude-callback", "ai.claude-callback.quota.five_hour.reset"),
+        ("claude-callback", "ai.claude-callback.quota.seven_day.reset"),
+        ("antigravity-callback", "ai.antigravity-callback.quota.gemini-5h.reset"),
+        ("antigravity-callback", "ai.antigravity-callback.quota.gemini-weekly.reset"),
+        ("antigravity-callback", "ai.antigravity-callback.quota.3p-5h.reset"),
+        ("antigravity-callback", "ai.antigravity-callback.quota.3p-weekly.reset")
+    ];
 
     private static readonly QuotaPreset[] Presets =
     [
@@ -74,8 +86,18 @@ internal sealed record QuotaPreset(string Grant, string Label, MetricComposition
             "ai.zcode.coding_plan.weekly.remaining_percent", "ai.zcode.coding_plan.tools.remaining_percent")
     ];
 
-    private static QuotaPreset Page(string grant, string label, params string[] ids) =>
-        new(grant, label, new(ids.Select(id => new CompositionRow(CompositionKind.Text, id, "0.00"))));
+    private static QuotaPreset Page(string grant, string label, params string[] ids)
+    {
+        var dates = WindowResets.Where(r => r.Grant == grant).Select(r => r.Id);
+        return new(grant, label, new(ids.Concat(dates).Select(id => new CompositionRow(CompositionKind.Text, id, "0.00"))));
+    }
+
+    private static string? WindowResetOwner(string id)
+    {
+        foreach (var reset in WindowResets)
+            if (reset.Id == id) return reset.Grant;
+        return null;
+    }
 
     internal static ImmutableArray<QuotaPreset> Added(IEnumerable<string> before, IEnumerable<string> selected)
     {
@@ -86,8 +108,9 @@ internal sealed record QuotaPreset(string Grant, string Label, MetricComposition
     internal bool CanDisplay(int index, MetricDescriptor? descriptor)
     {
         if (descriptor is null || descriptor.Id.Value != Composition.Rows[index].Id) return false;
-        if (descriptor.Id.Value == CopilotAccountReset)
-            return Grant == "github-copilot" && descriptor is
+        var owner = descriptor.Id.Value == CopilotAccountReset ? "github-copilot" : WindowResetOwner(descriptor.Id.Value);
+        if (owner is not null)
+            return Grant == owner && descriptor is
                 { ValueKind: MetricValueKind.DateTimeOffset, SemanticType: "timestamp", Unit: null };
         return descriptor.ValueKind is MetricValueKind.Double or MetricValueKind.Decimal or MetricValueKind.Int64;
     }
@@ -98,6 +121,7 @@ internal sealed record QuotaPreset(string Grant, string Label, MetricComposition
         var visible = ImmutableArray.CreateBuilder<int>();
         for (int i = 0; i < rows.Length; i++)
         {
+            if (WindowResetOwner(rows[i].Id) is not null && !hasValue(i)) continue;
             // The same group reports a percentage OR an integer. When neither has arrived,
             // show one waiting state, not two empty rows or a guessed percentage.
             if (i + 1 < rows.Length && rows[i + 1].Id == rows[i].Id + "_count")
