@@ -17,6 +17,11 @@ internal readonly record struct ForegroundWindow(nint Handle, uint ThreadId, int
 internal readonly record struct ForegroundSample(ForegroundWindow Window, string ProcessName, long CreatedAt)
 {
     internal int ProcessId => Window.ProcessId;
+
+    internal bool StillForeground(ForegroundSample? after, int target, long createdAt) =>
+        Window is { Handle: not 0, ThreadId: > 0, ProcessId: > 0, CoversMonitor: true } &&
+        ProcessId == target && CreatedAt > 0 && CreatedAt == createdAt && this == after;
+
     public override string ToString() => nameof(ForegroundSample);
 }
 
@@ -53,7 +58,7 @@ internal sealed class GameTargetSelector
     private bool _proven;
     private TimeSpan _candidateSince;
     private TimeSpan _probationSince;
-    private TimeSpan? _freshSince;
+    private (ForegroundWindow Window, TimeSpan Since)? _proof;
     private TimeSpan _lastFresh;
 
     /// <param name="targetAlive">False once the current target exited or could not be identified.</param>
@@ -82,23 +87,29 @@ internal sealed class GameTargetSelector
             _candidate = null;
             _proven = false;
             _probationSince = now;
-            _freshSince = null;
+            _proof = null;
         }
 
         return new GameTarget(_target, _target is not null && !_proven, _createdAt);
     }
 
-    internal GameTarget Observe(bool fresh, TimeSpan now)
+    internal GameTarget Observe(ForegroundSample? before, ForegroundSample? afterFreshFrame, TimeSpan now)
     {
         if (_target is int target && !_proven)
         {
             if (now - _probationSince >= ProbationTimeout) Release(target, now);
-            else if (!fresh) _freshSince = null;
+            else if (before is not { } held || !held.StillForeground(afterFreshFrame, target, _createdAt))
+                _proof = null;
             else
             {
-                if (_freshSince is null || now - _lastFresh > MaximumGap) _freshSince = now;
+                if (_proof is not { } prior || prior.Window != held.Window || now - _lastFresh > MaximumGap)
+                    _proof = (held.Window, now);
+                else if (now - prior.Since >= Proof)
+                {
+                    _proven = true;
+                    _proof = null;
+                }
                 _lastFresh = now;
-                if (now - _freshSince >= Proof) _proven = true;
             }
         }
         return new GameTarget(_target, _target is not null && !_proven, _createdAt);
@@ -109,6 +120,7 @@ internal sealed class GameTargetSelector
         if (!_proven) _rejected[target] = (_createdAt, now + Cooldown);
         _target = null;
         _createdAt = 0;
+        _proof = null;
         _proven = false;
     }
 }

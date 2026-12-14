@@ -27,6 +27,7 @@ On 2026-12-12, two framework-dependent win-x64 Release publishes to empty folder
 - M4-011 slowed absent-pipe retries. Two paired 60-second disconnected runs reduced one-core CPU by 51.3% and 48.6% with about 0.49% residual. Short connected CPU and startup signals varied. The M4-013 configuration comparison found about 41 MiB more private memory in two short pairs per condition. Attribute retained allocations and startup separately before changing frameworks.
 - A D3D11 test target with PresentMon 2.6.0 produced 45 snapshots at 496–502 ms intervals and a stopped state by the next poll. No controlled gaming impact comparison. M0 loopback echo timing did not cover serialization or subscriber backpressure.
 - M5's initial 268-second recorder sample produced 11,987 rows. Recheck retention using a real day before adjusting the 12-hour raw tier.
+- Synthetic foreground checks at 500 ms intervals, using a fresh frame on every poll: from 0 through 5 s, the probe ran 11 times before the probation recheck and 18 times with it. An uninterrupted game was confirmed at 5 s in both cases. Losing focus during that last poll and returning at 5.5 s moved confirmation from 5 to 8.5 s. After confirmation both versions used 200 probes for 200 more polls. These are delegate counts, not Win32 latencies or a gameplay benchmark.
 
 ## Reproducible protocol
 

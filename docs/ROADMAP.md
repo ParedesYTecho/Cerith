@@ -55,6 +55,10 @@ Pick the smallest vertical slice with a reproducible user outcome. The exits bel
 
 **Depends on M4 bindings and M6 target identity.** First build a foreground-only, non-activating external overlay with explicit enablement, click-through and an immediate hide action. Use one subscription per distinct metric. Document unsupported exclusive full screen and protected games. Evaluate Game Bar or a taskbar surface only after testing supportability.
 
+**Not implemented.** The [live binding](ARCHITECTURE.md#widgethost-local-composition-cer-m4-006) clears silent frame readings. That is not evidence of focus. A [selected game](METRICS.md#automatic-target-selection-d-034) can keep publishing after Alt-Tab. Process lifetime checks stay inside the service. Neither the application label nor an open history session identifies the current foreground window. Before drawing, require opt-in and a short-lived, revocable foreground check tied to the proven target and observation. Keep raw process and window identifiers out of IPC and history. Hide on [unknown foreground](https://learn.microsoft.com/en-us/windows/win32/api/winuser/nf-winuser-getforegroundwindow), target change, conflicting evidence, expiry or revocation. Exclusive, protected and unverified modes remain unsupported.
+
+For the future external window, require [WS_EX_NOACTIVATE](https://learn.microsoft.com/en-us/windows/win32/winmsg/extended-window-styles), [SWP_NOACTIVATE](https://learn.microsoft.com/en-us/windows/win32/api/winuser/nf-winuser-setwindowpos) on show and reposition, and a [layered window with WS_EX_TRANSPARENT](https://learn.microsoft.com/en-us/windows/win32/winmsg/window-features#layered-windows) for mouse pass-through. Never activate it programmatically. These contracts do not replace physical focus and input tests.
+
 **Close when** a supported game keeps focus, input and frame delivery through Alt-Tab, DPI change and target exit. Compare frame times with the overlay off and on under the same workload. Disable unsupported paths safely. No process injection.
 
 ## M10 · Rules and profiles · P2

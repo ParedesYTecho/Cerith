@@ -78,14 +78,18 @@ internal sealed class PresentMonTelemetryProvider : IDisposable
         ObjectDisposedException.ThrowIf(_disposed, this);
         cancellationToken.ThrowIfCancellationRequested();
 
+        var foreground = _readForeground?.Invoke();
         if (_readForeground is not null)
-            SelectTarget(_selector.Next(_readForeground(), !_targetStopped && !_targetIdentityFailed, _clock()));
+            SelectTarget(_selector.Next(foreground, !_targetStopped && !_targetIdentityFailed, _clock()));
         if (_processId is null) StopTarget();
         else if (!_targetStopped && !_targetIdentityFailed) ReadNext(cancellationToken);
 
         if (_probation)
         {
-            SelectTarget(_selector.Observe(_lastReading.State == MetricState.Fresh, _clock()));
+            // A capture can keep returning frames after Alt-Tab. Never use those to start a session.
+            var afterFreshFrame = _lastReading.State == MetricState.Fresh && foreground?.ProcessId == _processId
+                ? _readForeground?.Invoke() : null;
+            SelectTarget(_selector.Observe(foreground, afterFreshFrame, _clock()));
             if (_processId is null) StopTarget();
         }
 
