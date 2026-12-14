@@ -34,9 +34,15 @@
             </Grid>
             <TextBlock x:Name="PresetInfo" Style="{StaticResource CerithCaptionTextStyle}" FontSize="12"
                        AutomationProperties.LiveSetting="Polite" />
-            <TextBlock Text="Preview only. No alerts. Closing stops evaluation."
+            <TextBlock Text="Closing stops the preview."
                        Style="{StaticResource CerithCaptionTextStyle}" FontSize="12" />
             <TextBlock x:Name="Rule" Style="{StaticResource CerithCaptionTextStyle}" FontSize="12" />
+            <CheckBox x:Name="InAppAlert" IsChecked="False"
+                      AutomationProperties.Name="Show alerts on this row for this session only"
+                      AutomationProperties.HelpText="No popup, sound or saved setting.">
+                <TextBlock Text="In-app alert (session only)" TextWrapping="Wrap" />
+            </CheckBox>
+            <TextBlock x:Name="AlertInfo" Style="{StaticResource CerithCaptionTextStyle}" FontSize="12" />
         </StackPanel>
     </ScrollViewer>
 </UserControl>

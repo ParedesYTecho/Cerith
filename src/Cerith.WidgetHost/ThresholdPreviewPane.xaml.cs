@@ -17,17 +17,25 @@ public sealed partial class ThresholdPreviewPane : UserControl
     private static readonly string[] Times = Enumerable.Range(0, 48)
         .Select(index => ThresholdPreset.Slot(index).ToString("HH:mm", CultureInfo.InvariantCulture)).ToArray();
     private readonly MetricId _id;
+    private readonly Action<ThresholdPreset?> _configureAlert;
+    private ThresholdPreset? _armed;
     private readonly Stopwatch _clock = Stopwatch.StartNew();
     private readonly DispatcherTimer _expiry = new() { Interval = TimeSpan.FromMilliseconds(500) };
     private ThresholdPreview? _preview;
     private ThresholdPresets? _presets;
     private bool _busy;
     private bool _stopped;
+    private bool _updatingAlert;
 
-    internal ThresholdPreviewPane(MetricId id, string label)
+    internal ThresholdPreviewPane(MetricId id, string label, ThresholdPreset? armed, Action<ThresholdPreset?> configureAlert)
     {
         InitializeComponent();
         _id = id;
+        _configureAlert = configureAlert;
+        _armed = armed;
+        InAppAlert.IsChecked = armed is not null;
+        InAppAlert.Checked += (_, _) => ToggleAlert();
+        InAppAlert.Unchecked += (_, _) => ToggleAlert();
         Title.Text = label;
         QuietStart.ItemsSource = QuietEnd.ItemsSource = Times;
         QuietStart.SelectedIndex = 22 * 2;
@@ -101,6 +109,7 @@ public sealed partial class ThresholdPreviewPane : UserControl
         _busy = busy;
         Level.IsEnabled = Quiet.IsEnabled = QuietStart.IsEnabled = QuietEnd.IsEnabled = !busy;
         if (busy) SavePreset.IsEnabled = ForgetPreset.IsEnabled = false;
+        ShowAlertState(Draft());
     }
 
     private void ShowPresetState(ThresholdPreset draft)
@@ -113,12 +122,40 @@ public sealed partial class ThresholdPreviewPane : UserControl
             : saved == draft ? "Saved for this metric." : "Unsaved changes.";
     }
 
+    private void ToggleAlert()
+    {
+        if (_stopped || _updatingAlert) return;
+        var draft = Draft();
+        var next = InAppAlert.IsChecked == true ? draft : null;
+        if (_busy || next is { IsValid: false })
+        {
+            _updatingAlert = true;
+            InAppAlert.IsChecked = _armed is not null;
+            _updatingAlert = false;
+            return;
+        }
+        _configureAlert(next);
+        _armed = next;
+        ShowAlertState(draft);
+    }
+
+    private void ShowAlertState(ThresholdPreset draft)
+    {
+        InAppAlert.IsEnabled = !_busy && (_armed is not null || draft.IsValid);
+        AlertInfo.Text = _armed is { } active
+            ? $"On at {active.Threshold}%. " +
+              (active.From is int from && active.Until is int until ? $"Quiet {Times[from]}–{Times[until]} local. " : "") +
+              "Closing this preview keeps it on for the session. Switch off and enable again to apply edits."
+            : "Off. A match appears on this row, without a popup or sound.";
+    }
+
     private void Reset()
     {
         if (_stopped || _busy) return;
         _expiry.Stop();
         var draft = Draft();
         ShowPresetState(draft);
+        ShowAlertState(draft);
         int threshold = draft.Threshold;
         Level.Header = $"At least {threshold}%";
         Rule.Text = $"Hold for {ThresholdPreview.HoldSeconds} s. Clear at {threshold - ThresholdPreview.ClearPoints}% or below. " +
