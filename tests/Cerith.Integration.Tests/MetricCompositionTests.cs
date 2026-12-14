@@ -272,7 +272,7 @@ public sealed class MetricCompositionTests
                 Assert.AreEqual(MetricState.Stale, view.State);
                 CollectionAssert.AreEqual(new[] { 0, 1, 2 }, page.VisibleRows(i => items[i].Snapshot?.Value is not null).ToArray());
                 Assert.IsTrue(page.CanDisplay(2, items[2].Descriptor));
-                Assert.AreEqual("Claude 5h Reset (status line)", items[2].Descriptor?.DisplayName);
+                Assert.AreEqual("Claude Plan 5h Reset", items[2].Descriptor?.DisplayName);
                 var date = MetricPresentation.Create(new(resetId, "0.00"), items[2].Descriptor, timestamp);
                 Assert.AreEqual(at.ToLocalTime().ToString("d MMM yyyy HH:mm:ss.FFFFFFF zzz", CultureInfo.CurrentCulture), date.ValueText);
                 Assert.AreEqual(MetricState.Stale, date.State);
