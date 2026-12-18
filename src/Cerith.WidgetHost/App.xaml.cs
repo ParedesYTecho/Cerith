@@ -33,27 +33,11 @@ public partial class App : Application
     protected override void OnLaunched(LaunchActivatedEventArgs args)
     {
         var dispatcher = DispatcherQueue.GetForCurrentThread();
-        _instance = SingleInstance.TryAcquire(SingleInstance.AppName,
-            () => dispatcher.TryEnqueue(() => _window?.BringForward()));
-        if (_instance is null)
-        {
-            SingleInstance.Signal(SingleInstance.AppName);
-            Exit();
-            return;
-        }
         var secondaryOnly = Environment.GetCommandLineArgs().Skip(1).Contains("--secondary-display", StringComparer.Ordinal);
-        DisplayArea? display = null;
-        if (secondaryOnly)
-        {
-            var displays = DisplayArea.FindAll();
-            for (var index = 0; index < displays.Count; index++)
-                if (!displays[index].IsPrimary)
-                {
-                    display = displays[index];
-                    break;
-                }
-        }
-        if (secondaryOnly && display is null)
+        if (!WidgetLaunchGate.TryStart(secondaryOnly, () => DisplayArea.FindAll().FirstOrDefault(d => !d.IsPrimary),
+            () => (_instance = SingleInstance.TryAcquire(SingleInstance.AppName,
+                () => dispatcher.TryEnqueue(() => _window?.BringForward()))) is not null,
+            () => SingleInstance.Signal(SingleInstance.AppName), out DisplayArea? display))
         {
             Exit();
             return;
