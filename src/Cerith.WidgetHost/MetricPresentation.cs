@@ -90,6 +90,7 @@ internal static class MetricPresentation
                     "desktop_missing" => "Desktop cache · No file",
                     "desktop_expired" => "Desktop cache · Expired",
                     "desktop_missing_meter" => "Desktop cache · No current meter",
+                    "desktop_invalid_meter" => "Desktop cache · Invalid percentage",
                     "desktop_ambiguous" => "Desktop cache · Multiple files",
                     "desktop_unreadable" => "Desktop cache · Cannot read file",
                     _ => "Desktop cache · Invalid file"

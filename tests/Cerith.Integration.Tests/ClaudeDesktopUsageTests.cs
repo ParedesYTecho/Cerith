@@ -152,7 +152,7 @@ public sealed class ClaudeDesktopUsageTests
     }
 
     [TestMethod]
-    public void RejectsUnknownShapeAmbiguousOwnerOrTimeAndInvalidPercentages()
+    public void RejectsUnknownShapeAmbiguousOwnerOrTime()
     {
         var good = Sample(At);
         var frame = Frame(good);
@@ -165,9 +165,7 @@ public sealed class ClaudeDesktopUsageTests
             Frame(good.Replace($"\"org\":\"{Org}\",", "")), Frame(Sample(At, org: "bad")),
             Frame(Sample(At.AddMilliseconds(1))), Frame(good.Replace("\"t\":", "\"t\":1,\"t\":")),
             Frame(good.Replace(",\"u\":", ".1,\"u\":")),
-            Frame(Sample(At, """{"fh":5,"fh":6}""")), Frame(Sample(At, """{"fh":-1}""")),
-            Frame(Sample(At, """{"fh":100.00000000000000000001}""")), Frame(Sample(At, """{"sd":"0"}""")),
-            Frame(Sample(At, """{"fh":1e-99}""")), Frame(Sample(At, "[]")),
+            Frame(Sample(At, """{"fh":5,"fh":6}""")), Frame(Sample(At, "[]")),
             Frame(good.Replace("\"t\":", "\"t\":\"secret\",\"x\":")), tooMany
         };
         Granted();
@@ -176,6 +174,49 @@ public sealed class ClaudeDesktopUsageTests
             Put(Classic, json);
             Absent(new ClaudeDesktopUsageReader(_local, _roaming, new Clock()).Poll(), "desktop_invalid");
         }
+    }
+
+    [TestMethod]
+    [DataRow("""{"fh":-1,"sd":0}""", 0, 100d)]
+    [DataRow("""{"fh":100.00000000000000000001,"sd":100}""", 0, 0d)]
+    [DataRow("""{"fh":1e-99,"sd":10.25}""", 0, 89.75d)]
+    [DataRow("""{"fh":17,"sd":"0"}""", 1, 83d)]
+    public void MalformedPercentageDoesNotHideTheOtherWindowOrRestoreAnOlderValue(string meters, int invalidSlot, double remaining)
+    {
+        var observed = At.AddMinutes(-1);
+        Put(Classic, Frame(Sample(At.AddMinutes(-5)), Sample(observed, meters)));
+        var rows = Granted().Poll();
+        var bad = rows[invalidSlot];
+        var good = rows[1 - invalidSlot];
+        Assert.IsNotNull(good.Value, "The independently valid window was hidden.");
+        Assert.AreEqual(remaining, good.Value.Value.AsDouble());
+        Assert.AreEqual(invalidSlot == 0 ? ClaudeDesktopUsage.FiveHour : ClaudeDesktopUsage.SevenDay, bad.MetricId);
+        Assert.AreEqual(MetricState.Error, bad.State);
+        Assert.AreEqual("desktop_invalid_meter", bad.ErrorCode);
+        Assert.IsNull(bad.Value);
+        var view = MetricPresentation.Create(new(bad.MetricId, "0.0"), null, bad);
+        Assert.AreEqual("—", view.ValueText);
+        StringAssert.Contains(view.StateText, "Invalid percentage");
+        Assert.AreEqual(invalidSlot == 1 ? ClaudeDesktopUsage.FiveHour : ClaudeDesktopUsage.SevenDay, good.MetricId);
+        Assert.AreEqual(invalidSlot == 1 ? TimeSpan.FromHours(5) : TimeSpan.FromDays(7), good.WindowDuration);
+        Assert.AreEqual(observed, good.ObservedAt);
+        Assert.AreEqual(MetricState.Stale, good.State);
+        Assert.AreEqual(MetricConfidence.Unknown, good.Confidence);
+        Assert.IsNull(good.Scope);
+    }
+
+    [TestMethod]
+    [DataRow("""{"fh":null,"sd":"0"}""", "desktop_missing_meter", "desktop_invalid_meter")]
+    [DataRow("""{"fh":101,"sd":-1}""", "desktop_invalid_meter", "desktop_invalid_meter")]
+    public void MissingAndMalformedWindowsRemainDistinct(string meters, string fiveHourCode, string weeklyCode)
+    {
+        Put(Classic, Frame(Sample(At.AddMinutes(-1)), Sample(At, meters)));
+        var rows = Granted().Poll();
+        Assert.IsTrue(rows.All(s => s.Value is null && s.Scope is null));
+        Assert.AreEqual(fiveHourCode, rows[0].ErrorCode);
+        Assert.AreEqual(weeklyCode, rows[1].ErrorCode);
+        Assert.AreEqual(fiveHourCode == "desktop_missing_meter" ? MetricState.Unavailable : MetricState.Error, rows[0].State);
+        Assert.AreEqual(MetricState.Error, rows[1].State);
     }
 
     [TestMethod]
