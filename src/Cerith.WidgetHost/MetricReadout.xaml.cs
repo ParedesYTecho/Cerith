@@ -84,6 +84,13 @@ public sealed partial class MetricReadout : UserControl
         PresentationChanged?.Invoke();
     }
 
+    // Keep the number next to the first line of a long label, before scrolling for its state.
+    internal void AlignOverviewValue(bool overflowing)
+    {
+        var alignment = overflowing ? VerticalAlignment.Top : VerticalAlignment.Center;
+        if (Reading.VerticalAlignment != alignment) Reading.VerticalAlignment = alignment;
+    }
+
     private Button AddPreviewButton()
     {
         var host = new ContentControl();

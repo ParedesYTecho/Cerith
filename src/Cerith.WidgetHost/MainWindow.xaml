@@ -112,10 +112,11 @@
                         <RowDefinition Height="Auto" />
                     </Grid.RowDefinitions>
                     <Grid x:Name="OverviewViewport">
-                        <StackPanel x:Name="OverviewPanel" VerticalAlignment="Top" />
-                        <TextBlock x:Name="OverviewSizeWarning" Visibility="Collapsed"
-                                   Style="{StaticResource CerithCaptionTextStyle}"
-                                   Text="This metric needs more space. Enlarge the window or open Composition details." />
+                        <ScrollViewer x:Name="OverviewScroll" IsTabStop="False"
+                                      HorizontalScrollBarVisibility="Disabled" VerticalScrollBarVisibility="Disabled"
+                                      AutomationProperties.Name="Current overview readings">
+                            <StackPanel x:Name="OverviewPanel" VerticalAlignment="Top" />
+                        </ScrollViewer>
                     </Grid>
                     <Grid x:Name="OverviewNavigation" Grid.Row="1" Margin="0,8,0,0" ColumnSpacing="8">
                         <Grid.ColumnDefinitions>

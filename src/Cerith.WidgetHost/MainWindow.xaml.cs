@@ -232,7 +232,7 @@ public sealed partial class MainWindow : Window
         _overview.Clear();
         _pages = [];
         _page = 0;
-        OverviewNavigation.Visibility = OverviewSizeWarning.Visibility = Visibility.Collapsed;
+        OverviewNavigation.Visibility = Visibility.Collapsed;
         foreach (var (element, subscription, _) in prepared.Elements)
             if (InCurrentWorkspace(subscription)) MetricsPanel.Children.Add(element);
         foreach (var (readout, subscription) in prepared.Overview)
@@ -276,17 +276,20 @@ public sealed partial class MainWindow : Window
         _page = 0;
         while (_page + 1 < _pages.Length && _pages[_page + 1].Start <= anchor) _page++;
         var (start, count, fits) = _pages[_page];
-        int visibleCount = fits ? count : 0;
-        bool same = OverviewPanel.Children.Count == visibleCount;
-        for (int i = 0; same && i < visibleCount; i++)
+        bool same = OverviewPanel.Children.Count == count;
+        for (int i = 0; same && i < count; i++)
             same = ReferenceEquals(OverviewPanel.Children[i], _overview[start + i]);
         if (!same)
         {
             OverviewPanel.Children.Clear();
-            for (int i = start; i < start + visibleCount; i++) OverviewPanel.Children.Add(_overview[i]);
+            for (int i = start; i < start + count; i++) OverviewPanel.Children.Add(_overview[i]);
+            OverviewScroll.ChangeView(null, 0, null, true);
         }
-        OverviewSizeWarning.Visibility = fits ? Visibility.Collapsed : Visibility.Visible;
+        for (int i = start; i < start + count; i++) _overview[i].AlignOverviewValue(!fits);
+        OverviewScroll.IsTabStop = !fits;
+        OverviewScroll.VerticalScrollBarVisibility = fits ? ScrollBarVisibility.Disabled : ScrollBarVisibility.Auto;
         string page = $"Page {_page + 1}/{_pages.Length} · Metrics {start + 1}–{start + count}/{_overview.Count}";
+        if (!fits) page = $"Page {_page + 1}/{_pages.Length} · Scroll for details";
         if (PageText.Text != page) PageText.Text = page;
         OverviewNavigation.Visibility = _pages.Length > 1 ? Visibility.Visible : Visibility.Collapsed;
         PreviousButton.IsEnabled = _page > 0;
