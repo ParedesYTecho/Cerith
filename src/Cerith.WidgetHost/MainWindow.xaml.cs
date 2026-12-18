@@ -53,6 +53,7 @@ public sealed partial class MainWindow : Window
     private bool _preferCompact;
     private RectInt32? _normalBounds;
     private bool _overviewPending;
+    private bool _windowDisplayed;
     private ImmutableArray<(int Start, int Count, bool Fits)> _pages = [];
     private sealed record PreparedComposition(MetricComposition Composition, MetricSubscription[] Subscriptions,
         List<(UIElement Element, MetricSubscription Subscription, Action<MetricSubscription> Apply)> Elements,
@@ -68,6 +69,8 @@ public sealed partial class MainWindow : Window
         _startupDisplay = startupDisplay;
         InitializeComponent();
         Selector.Completed += FinishSources;
+        _windowDisplayed = WindowDisplayed;
+        AppWindow.Changed += OnDisplayChanged;
         WorkspacePicker.Changed += ChangeWorkspace;
         WorkspacePicker.QuotaRequested += OpenQuota;
         OverviewViewport.SizeChanged += (_, _) => ScheduleOverviewPage();
@@ -252,9 +255,14 @@ public sealed partial class MainWindow : Window
 
     private void ScheduleOverviewPage()
     {
-        if (_overviewPending || _closing || _details || _compact || OnScreen || !CanShowWorkspace) return;
+        if (_overviewPending || _closing || !_windowDisplayed || NormalShell.Visibility != Visibility.Visible ||
+            _details || _compact || OnScreen || !CanShowWorkspace) return;
         _overviewPending = true;
-        if (!DispatcherQueue.TryEnqueue(() => { _overviewPending = false; ShowOverviewPage(); }))
+        if (!DispatcherQueue.TryEnqueue(() =>
+        {
+            _overviewPending = false;
+            if (!_closing && ScreenVisible) ShowOverviewPage();
+        }))
             _overviewPending = false;
     }
 
@@ -323,18 +331,25 @@ public sealed partial class MainWindow : Window
     }
 
     private bool OnScreen => Screen.Visibility == Visibility.Visible;
-    private bool ScreenVisible => NormalShell.Visibility == Visibility.Visible && AppWindow.IsVisible &&
+    private bool WindowDisplayed => AppWindow.IsVisible &&
         AppWindow.Presenter is not OverlappedPresenter { State: OverlappedPresenterState.Minimized };
+    private bool ScreenVisible => NormalShell.Visibility == Visibility.Visible && WindowDisplayed;
 
-    private void OnScreenWindowChanged(AppWindow window, AppWindowChangedEventArgs args)
+    private void OnDisplayChanged(AppWindow window, AppWindowChangedEventArgs args)
     {
-        if (!_closing && OnScreen) Screen.SetListening(ScreenVisible);
+        if (_closing) return;
+        bool displayed = WindowDisplayed;
+        if (_windowDisplayed == displayed) return;
+        _windowDisplayed = displayed;
+        if (OnScreen) Screen.SetListening(ScreenVisible);
+        else if (displayed) ScheduleOverviewPage();
     }
 
     private void ShowNormalShell(bool visible)
     {
         NormalShell.Visibility = NormalActions.Visibility = visible ? Visibility.Visible : Visibility.Collapsed;
         if (OnScreen) Screen.SetListening(ScreenVisible);
+        else if (visible) ScheduleOverviewPage();
     }
 
     private bool CanSetScreen => !_closing && !_busy && !_compact && ScreenButton.IsEnabled
@@ -368,16 +383,8 @@ public sealed partial class MainWindow : Window
     private void SetScreen(bool show)
     {
         Screen.Visibility = show ? Visibility.Visible : Visibility.Collapsed;
-        if (show)
-        {
-            BindScreen();
-            AppWindow.Changed += OnScreenWindowChanged;
-        }
-        else
-        {
-            AppWindow.Changed -= OnScreenWindowChanged;
-            Screen.Clear();
-        }
+        if (show) BindScreen();
+        else Screen.Clear();
         ScreenLabel.Text = show ? "Back to widget" : "Second screen";
         AutomationProperties.SetName(ScreenButton, ScreenLabel.Text);
         ToolTipService.SetToolTip(ScreenButton, show
@@ -933,7 +940,7 @@ public sealed partial class MainWindow : Window
         args.Cancel = true;
         if (_closing) return;
         _closing = true;
-        if (OnScreen) AppWindow.Changed -= OnScreenWindowChanged;
+        AppWindow.Changed -= OnDisplayChanged;
         Root.Loaded -= OnLoaded;
         if (Root.XamlRoot is { } xamlRoot)
             xamlRoot.Changed -= OnXamlRootChanged;
