@@ -24,6 +24,7 @@ public sealed partial class HistoryStore
     }
 
     private long? _sessionId;
+    private long _sessionStartMs;
     private string? _sessionLabel;
     private readonly Dictionary<long, Aggregate> _stats = new();
     private readonly HashSet<long> _dirtyStats = new();
@@ -78,7 +79,8 @@ public sealed partial class HistoryStore
             return;
         }
 
-        if (_sessionId is null || snapshot.State != MetricState.Fresh || snapshot.Value is not { } numeric) return;
+        // Independent providers can deliver a retained observation after the game starts.
+        if (_sessionId is null || at < _sessionStartMs || snapshot.State != MetricState.Fresh || snapshot.Value is not { } numeric) return;
         if (!IsNumeric(numeric.Kind)) return;
         if (!_stats.TryGetValue(metric, out var aggregate)) _stats[metric] = aggregate = new Aggregate();
         var number = Number(numeric);
@@ -97,6 +99,7 @@ public sealed partial class HistoryStore
         statement.StepDone();
         _sessionId = _db.ScalarInt64("SELECT last_insert_rowid()");
         _sessionLabel = label;
+        _sessionStartMs = at;
     }
 
     private void CloseSession(long at)
@@ -165,11 +168,12 @@ public sealed partial class HistoryStore
     private void RestoreSession()
     {
         ClearSession();
-        using (var statement = _db.Prepare("SELECT id, label FROM session WHERE \"end\" IS NULL ORDER BY id DESC LIMIT 1"))
+        using (var statement = _db.Prepare("SELECT id, label, start FROM session WHERE \"end\" IS NULL ORDER BY id DESC LIMIT 1"))
         {
             if (!statement.Step()) return;
             _sessionId = statement.Int64(0);
             _sessionLabel = statement.Text(1);
+            _sessionStartMs = statement.Int64(2);
         }
 
         using var stats = _db.Prepare("SELECT metric, n, min, max, sum FROM session_stat WHERE session=?1");
@@ -181,6 +185,7 @@ public sealed partial class HistoryStore
     private void ClearSession()
     {
         _sessionId = null;
+        _sessionStartMs = 0;
         _sessionLabel = null;
         _stats.Clear();
         _dirtyStats.Clear();
