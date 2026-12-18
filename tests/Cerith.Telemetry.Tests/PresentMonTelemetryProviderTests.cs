@@ -554,6 +554,22 @@ public sealed class PresentMonTelemetryProviderTests
     }
 
     [TestMethod]
+    public void P1QueryThatOutlivesItsDisplayEvidenceCannotDeliverAFreshNumber()
+    {
+        long started = Stopwatch.Frequency * 20;
+        long deadline = started + Stopwatch.Frequency * 2;
+        (MetricState State, double? Fps, string? Code) fresh = (MetricState.Fresh, 80d, null);
+        Assert.IsTrue(PresentMonCapture.HasP1Window(started / 2, started, started));
+        Assert.AreEqual(fresh, PresentMonCapture.CompleteP1(fresh, started, deadline));
+        var delayed = PresentMonCapture.CompleteP1(fresh, started, deadline + 1);
+        Assert.AreEqual(MetricState.Unavailable, delayed.State);
+        Assert.IsNull(delayed.Fps);
+        Assert.IsNull(delayed.Code);
+        (MetricState State, double? Fps, string? Code) failed = (MetricState.Error, null, "multiple_swap_chains");
+        Assert.AreEqual(failed, PresentMonCapture.CompleteP1(failed, started, deadline + 1));
+    }
+
+    [TestMethod]
     public void DynamicQueryRowsUsePresentMonSixteenByteStride()
     {
         Assert.AreEqual(16UL, PresentMonCapture.GetDynamicQueryRowStride(sizeof(double)));

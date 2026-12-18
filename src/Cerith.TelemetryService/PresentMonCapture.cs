@@ -208,6 +208,7 @@ internal sealed class PresentMonCapture : IPresentMonCapture
 
         var completedUtc = DateTimeOffset.UtcNow;
         var completedQpc = Stopwatch.GetTimestamp();
+        p1 = CompleteP1(p1, _lastDisplayedQpc, completedQpc);
         var (state, rate, mean, maximum, code, age) = _intervals?.Read(completedQpc) ??
             (MetricState.Unavailable, null, null, null, PresentMonIntervalWindow.Unsupported, null);
         var intervalObservedAt = age is TimeSpan elapsed ? completedUtc - elapsed : (DateTimeOffset?)null;
@@ -250,6 +251,13 @@ internal sealed class PresentMonCapture : IPresentMonCapture
             ? (MetricState.Fresh, fps, null)
             : (MetricState.Error, null, "invalid_reading");
     }
+
+    // The dynamic query can block after the evidence check at its start. Never stamp that result
+    // fresh on delivery once its last displayed frame is too old. Keep genuine query errors.
+    internal static (MetricState State, double? Fps, string? Code) CompleteP1(
+        (MetricState State, double? Fps, string? Code) result, long lastDisplayedQpc, long completedQpc) =>
+        result.State == MetricState.Fresh && !HasRecentDisplayEvidence(lastDisplayedQpc, completedQpc)
+            ? (MetricState.Unavailable, null, null) : result;
 
     internal static bool HasP1Window(long firstDisplayedQpc, long lastDisplayedQpc, long now) =>
         firstDisplayedQpc > 0 && lastDisplayedQpc > 0 && now >= firstDisplayedQpc && now >= lastDisplayedQpc &&
