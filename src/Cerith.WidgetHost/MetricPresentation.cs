@@ -47,9 +47,10 @@ internal static class MetricPresentation
 
         var imported = ManualQuota.Matches(snapshot.MetricId, snapshot.Source);
         var desktop = snapshot.Source == ClaudeDesktopUsage.Source && ClaudeDesktopUsage.Matches(snapshot.MetricId);
+        var daily = snapshot.Source == OpenRouterDaily.Source && snapshot.MetricId == OpenRouterDaily.Remaining;
         var valueText = snapshot.State switch
         {
-            MetricState.Fresh or MetricState.Stale => FormatValue(snapshot.Value!.Value, spec, descriptor, imported || desktop),
+            MetricState.Fresh or MetricState.Stale => FormatValue(snapshot.Value!.Value, spec, descriptor, imported || desktop, daily),
             MetricState.Unlimited => "Unlimited",
             _ => "—"
         };
@@ -68,7 +69,20 @@ internal static class MetricPresentation
                 MetricId.Value: "game.fps.display" or "game.frametime.display"
             })
             stateText = "Replaced · edit metrics";
-        if (ManualQuota.IsCallback(snapshot.MetricId, snapshot.Source))
+        if (daily)
+        {
+            stateText = snapshot.ErrorCode switch
+            {
+                "openrouter_key_required" => "Missing Windows credential · See Sources",
+                "openrouter_key_invalid" or "openrouter_key_denied" => "Check the regular API key in Windows Credentials",
+                "openrouter_meter_missing" => "No daily counter reported",
+                "openrouter_receipt_expired" => "Waiting for a current reading",
+                "openrouter_response_invalid" => "Invalid daily counter",
+                "openrouter_request_cancelled" or "openrouter_request_failed" => "OpenRouter unavailable",
+                _ => stateText
+            };
+        }
+        else if (ManualQuota.IsCallback(snapshot.MetricId, snapshot.Source))
         {
             stateText = snapshot.State == MetricState.Stale
                 ? $"Status line · Stale · Received {snapshot.ObservedAt.UtcDateTime:HH:mm:ss} UTC"
@@ -128,14 +142,15 @@ internal static class MetricPresentation
     private static string Seconds(TimeSpan value) =>
         (value.Ticks / (decimal)TimeSpan.TicksPerSecond).ToString("0.#######", CultureInfo.InvariantCulture);
 
-    private static string FormatValue(MetricValue value, MetricPresentationSpec spec, MetricDescriptor? descriptor, bool imported)
+    private static string FormatValue(MetricValue value, MetricPresentationSpec spec, MetricDescriptor? descriptor,
+        bool imported, bool daily)
     {
         var unit = descriptor?.Unit;
         var text = value.Kind switch
         {
             MetricValueKind.Double => value.AsDouble().ToString(spec.NumberFormat, CultureInfo.InvariantCulture),
             // Imported counts and monetary observations are exact, not rounded gauge readings.
-            MetricValueKind.Int64 when imported => value.AsInt64().ToString(CultureInfo.InvariantCulture),
+            MetricValueKind.Int64 when imported || daily => value.AsInt64().ToString(CultureInfo.InvariantCulture),
             MetricValueKind.Decimal when imported && unit is "USD" or "CNY" => value.AsDecimal().ToString(CultureInfo.InvariantCulture),
             MetricValueKind.Int64 => value.AsInt64().ToString(spec.NumberFormat, CultureInfo.InvariantCulture),
             MetricValueKind.Decimal => value.AsDecimal().ToString(spec.NumberFormat, CultureInfo.InvariantCulture),

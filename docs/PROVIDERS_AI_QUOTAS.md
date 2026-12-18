@@ -14,6 +14,13 @@ Default setup policy: first reuse a safe existing official local authorization w
 
 This broader policy does **not** retroactively change CER-M3-002 Codex: its accepted production path remains read-only and non-renewing. A provider-specific reconnect after genuine expiration/revocation is different from asking the user to repeat configuration on every Cerith startup.
 
+### Dedicated Windows credentials
+
+[OpenRouter free models](OPENROUTER_DAILY.md) reads just the reported daily
+free-model request allowance. It is not a credit or a model-availability check.
+The [Mistral API and Vibe Code](MISTRAL_BILLING.md) organization budget reader
+uses a separate grant, credential, header and endpoint. Neither enables the other.
+
 ### Local status line updates
 
 The optional [Claude Code callback](CLAUDE_STATUSLINE_CALLBACK.md) accepts

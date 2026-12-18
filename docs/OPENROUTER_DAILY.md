@@ -1,0 +1,78 @@
+# OpenRouter free-model requests
+
+**AI > Quotas > OpenRouter free models** shows how many free-model requests
+OpenRouter reports left for the current UTC day. It is not a credit balance,
+a per-minute limit or guaranteed access. Account, endpoint and BYOK exemptions
+can differ, and other limits may still block a request.
+
+## Set up once
+
+1. In Windows Credential Manager, under Windows Credentials, add a generic
+   credential with address `Cerith/OpenRouter/FreeRequests`, a local user
+   label and a **regular OpenRouter API key** as the password. Never use a
+   management or provisioning key. Do not send a key in chat or shell arguments.
+2. In Cerith **Sources**, enable **OpenRouter free models** and save. This
+   grant (`openrouter-daily`) does not enable recording or any other provider.
+   No file export, CLI, sign-in or model call is needed.
+3. For a permanent layout row use **Text**, format **0**, and
+   `ai.openrouter.quota.free_utc_day.requests.remaining`.
+
+Disable the source and save to stop reads once the collector confirms the
+change. Cerith does not create, refresh or remove the Windows credential.
+An older service will not recognize this grant: uncheck it before rolling back.
+
+## What is read
+
+Only the named generic credential for the current Windows user is read.
+It is not protected from other apps running as that same user. The sole
+request is a bearer-authenticated [GET /api/v1/key](https://openrouter.ai/docs/api/api-reference/api-keys/get-current-api-key)
+at `https://openrouter.ai`, without redirects, cookies or proxy fallback.
+No shared profile, other credential, management endpoint or prompt is used.
+The reader rejects a response that does not identify a non-management key
+or that marks the key as a provisioning key. This check is **after** the GET;
+the user must select the correct key beforehand.
+
+Only [free_model_daily_requests.remaining](https://openrouter.ai/docs/api_reference/limits)
+is published, as an integer in requests. Missing is not zero. Neither a reset
+time nor an allowance is calculated from spend, tier, usage, budget or cadence.
+The response is capped at 64 KiB with a five-second timeout. Successful
+polls are at least one minute apart. A 429 respects Retry-After, failures
+back off, and denied keys are not retried until replaced or restarted.
+
+The receipt keeps its observation time. At each three-second publication
+a new UTC date, an inconsistent clock or an age of two minutes invalidates
+the cached count without a forced poll. On receipt, the widget subscription
+sets a monotonic deadline for the earlier of two minutes from observation
+and midnight UTC. Only a fresh, measured nonnegative integer for the
+canonical source, descriptor and one-day window can supply a count.
+An incompatible reading clears the visible count without extending its
+deadline. A repeated receipt cannot extend it; an older receipt cannot
+replace a newer one unless a clock correction made the last receipt appear
+more than two seconds in the future and the provider withdrew it as expired.
+A new current reading can then recover on the same connection without
+reviving the replaced receipt. If that withdrawal was missed, reopening the
+quota reader clears its clock anchor, or the next later observation replaces it.
+A recognized provider status (unavailable, error or stopped) withdraws the
+previous receipt and shows no count. Even on a silent
+pipe, the count expires when the dispatcher handles the timeout. A clock
+change during silence does not move that timer. The temporary preview
+reflects expiry on its next refresh (normally once a second).
+
+Changes to the selected credential clear the reading, cancel pending work
+and start a new opaque history scope.
+Neither the key, its in-memory fingerprint, account metadata nor raw replies
+are recorded or sent to the widget.
+
+## Evidence and limits
+
+[Provider fixtures](../tests/Cerith.Integration.Tests/OpenRouterDailyTests.cs)
+and [subscription tests](../tests/Cerith.Integration.Tests/MetricSubscriptionTests.cs)
+use a fake key reader, clock and HTTP transport, a local named pipe and a
+temporary database. No real vault, account or live comparison is claimed. With History
+separately enabled, schema v5 preserves the metric ID, one-day window, value
+and separate series on reopen. Its public catalog leaves the separate source
+and unit labels blank: the ID itself identifies OpenRouter and requests.
+
+Synthetic WinUI views: [one-time setup, dark](assets/openrouter-daily-guide-dark.png)
+and [zero requests, light](assets/openrouter-daily-zero-light.png). The latter
+shows a reported zero, not the dash displayed when a credential is missing.

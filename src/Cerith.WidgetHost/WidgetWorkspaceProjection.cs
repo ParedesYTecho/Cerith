@@ -40,8 +40,8 @@ internal sealed record WidgetWorkspaceProjection(
     {
         "hardware" or "gaming" => WidgetWorkspace.Game,
         "codex" or "cursor" or "ark-coding-plan" or "ark-agent-plan" or "zcode" or "github-copilot" or
-        "opencode-go" or "kiro" or "command-code" or "qoder-cn" or "mistral-billing" or ClaudeDesktopUsage.Grant or "opencode-activity"
-            => WidgetWorkspace.Ai,
+        "opencode-go" or "kiro" or "command-code" or "qoder-cn" or "mistral-billing" or OpenRouterDaily.Grant or
+        ClaudeDesktopUsage.Grant or "opencode-activity" => WidgetWorkspace.Ai,
         _ when ManualQuota.IsGrant(grant) || ManualQuota.IsCallbackGrant(grant) => WidgetWorkspace.Ai,
         _ => null
     };

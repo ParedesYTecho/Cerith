@@ -20,7 +20,7 @@ public sealed class SourcePermissionTests
     private static readonly string[] Ai =
     [
         "codex", "cursor", "antigravity", "ark-coding-plan", "ark-agent-plan", "zcode",
-        "github-copilot", "opencode-go", "kiro", "command-code", "qoder-cn", "opencode-activity", "mistral-billing",
+        "github-copilot", "opencode-go", "kiro", "command-code", "qoder-cn", "opencode-activity", "mistral-billing", "openrouter-daily",
         "claude-desktop", "claude-callback", "antigravity-callback", "antigravity-cli", "claude-statusline", "muse-import", "kimi-snapshot",
         "antigravity-statusline", "claude-usage-report", "deepseek-balance-import"
     ];

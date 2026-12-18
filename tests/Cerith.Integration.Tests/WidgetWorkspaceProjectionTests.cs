@@ -139,7 +139,7 @@ public sealed class WidgetWorkspaceProjectionTests
         CollectionAssert.AreEquivalent(new[]
         {
             "codex", "cursor", "ark-coding-plan", "ark-agent-plan", "zcode", "github-copilot",
-            "opencode-go", "kiro", "command-code", "qoder-cn", "mistral-billing", "claude-desktop", "opencode-activity",
+            "opencode-go", "kiro", "command-code", "qoder-cn", "mistral-billing", "openrouter-daily", "claude-desktop", "opencode-activity",
             "claude-callback", "antigravity-callback", "antigravity-cli", "claude-statusline",
             "muse-import", "kimi-snapshot", "antigravity-statusline", "claude-usage-report", "deepseek-balance-import"
         }, owned[WidgetWorkspace.Ai].ToArray());

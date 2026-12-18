@@ -17,6 +17,7 @@ using Cerith.TelemetryService.Providers.AI.GitHubCopilot;
 using Cerith.TelemetryService.Providers.AI.Kiro;
 using Cerith.TelemetryService.Providers.AI.MistralBilling;
 using Cerith.TelemetryService.Providers.AI.OpenCode;
+using Cerith.TelemetryService.Providers.AI.OpenRouter;
 
 namespace Cerith.TelemetryService;
 
@@ -170,6 +171,11 @@ internal static class Program
             {
                 using var mistralBilling = new MistralBillingProvider(registry, bus);
                 await mistralBilling.RunAsync(stop.Token).ConfigureAwait(false);
+            },
+            [OpenRouterDaily.Grant] = async () =>
+            {
+                using var openRouter = new OpenRouterDailyProvider(registry, bus);
+                await openRouter.RunAsync(stop.Token).ConfigureAwait(false);
             },
             ["opencode-activity"] = async () =>
             {

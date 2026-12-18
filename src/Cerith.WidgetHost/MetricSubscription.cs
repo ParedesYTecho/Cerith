@@ -40,6 +40,7 @@ internal sealed class MetricSubscription(MetricId metricId, MetricConnectionAtte
     {
         if (Interlocked.Exchange(ref _running, 1) != 0)
             throw new InvalidOperationException("Metric subscription is already running.");
+        var daily = MetricId == OpenRouterDaily.Remaining;
         try
         {
             while (!cancellationToken.IsCancellationRequested)
@@ -56,39 +57,35 @@ internal sealed class MetricSubscription(MetricId metricId, MetricConnectionAtte
                     }, cancellationToken);
                     cancellationToken.ThrowIfCancellationRequested();
                     connected = true;
-                    Descriptor = client.Descriptor;
+                    Descriptor = daily && !OpenRouterDaily.MatchesDescriptor(client.Descriptor) ? null : client.Descriptor;
                     Snapshot = null;
                     ConnectionState = MetricConnectionState.Waiting;
                     Notify();
 
                     await using var frames = client.ReadSnapshotsAsync(cancellationToken).GetAsyncEnumerator();
-                    long? frameArrival = null;
-                    var frameRemaining = FrameSilence;
+                    DisplayDeadline? deadline = null;
+                    DailyReceiptState dailyReceipt = default;
                     while (true)
                     {
                         var next = frames.MoveNextAsync();
-                        bool received = frameArrival is long arrival
-                            ? await WaitForFrameAsync(next.AsTask(), arrival, frameRemaining, cancellationToken)
+                        bool received = deadline is { } active && active.Budget > TimeSpan.Zero
+                            ? await WaitForUpdateAsync(next.AsTask(), active.Start, active.Budget, cancellationToken)
                             : await next;
                         if (!received) break;
                         cancellationToken.ThrowIfCancellationRequested();
-                        Descriptor = client.Descriptor;
+                        Descriptor = daily && !OpenRouterDaily.MatchesDescriptor(client.Descriptor) ? null : client.Descriptor;
                         var candidate = frames.Current;
-                        var isMeasured = IsMeasuredFrame(candidate);
-                        var receivedAt = isMeasured ? _clock.GetTimestamp() : (long?)null;
-                        var sourceAge = isMeasured && IsObservedInterval(candidate.MetricId)
-                            ? _clock.GetUtcNow() - candidate.ObservedAt : TimeSpan.Zero;
-                        if (sourceAge < TimeSpan.Zero || sourceAge >= FrameSilence)
+                        var accepted = true;
+                        if (daily) accepted = AcceptDaily(candidate, ref dailyReceipt, out deadline);
+                        else deadline = FrameDeadlineFor(candidate);
+                        if (!accepted || deadline is { } current && current.Budget <= TimeSpan.Zero)
                         {
                             Snapshot = null;
-                            frameArrival = null;
                             ConnectionState = MetricConnectionState.Waiting;
                         }
                         else
                         {
                             Snapshot = candidate;
-                            frameArrival = receivedAt;
-                            frameRemaining = FrameSilence - sourceAge;
                             ConnectionState = MetricConnectionState.Connected;
                         }
                         Notify();
@@ -129,7 +126,95 @@ internal sealed class MetricSubscription(MetricId metricId, MetricConnectionAtte
     private static bool IsObservedInterval(MetricId id) => id.Value is
         "game.fps.display.interval" or "game.frametime.display.interval" or "game.frametime.display.interval.max";
 
-    private async ValueTask<bool> WaitForFrameAsync(
+    private readonly record struct DisplayDeadline(long Start, TimeSpan Budget,
+        DateTimeOffset? DailyReceipt = null, long DailyCount = 0);
+
+    private readonly record struct DailyReceiptState(DisplayDeadline? Last, DateTimeOffset? Retired, bool ClockWithdrawn);
+
+    private DisplayDeadline? FrameDeadlineFor(MetricSnapshot sample)
+    {
+        if (!IsMeasuredFrame(sample)) return null;
+        var arrival = _clock.GetTimestamp();
+        var age = IsObservedInterval(sample.MetricId) ? _clock.GetUtcNow() - sample.ObservedAt : TimeSpan.Zero;
+        return new(arrival, age < TimeSpan.Zero ? TimeSpan.Zero : FrameSilence - age);
+    }
+
+    private bool AcceptDaily(MetricSnapshot sample, ref DailyReceiptState receipt, out DisplayDeadline? active)
+    {
+        active = null;
+        if (Descriptor is null || sample.Source != OpenRouterDaily.Source ||
+            sample.WindowDuration != TimeSpan.FromDays(1)) return false;
+        if (sample is { State: MetricState.Error or MetricState.Unavailable or MetricState.Stopped,
+            Value: null, Confidence: MetricConfidence.Unknown })
+        {
+            if (!IsDailyStatusCode(sample)) return false;
+            // A valueless provider update withdraws the previous receipt but keeps its time floor.
+            if (receipt.Last is { } withdrawn)
+                receipt = receipt with
+                {
+                    Last = withdrawn with { Budget = TimeSpan.Zero },
+                    ClockWithdrawn = receipt.ClockWithdrawn || sample.ErrorCode == "openrouter_receipt_expired" &&
+                        IsAheadOfClock(withdrawn.DailyReceipt!.Value, _clock.GetUtcNow())
+                };
+            return true;
+        }
+        if (sample is not { State: MetricState.Fresh, Confidence: MetricConfidence.Measured,
+            Value: { Kind: MetricValueKind.Int64 } counter } || sample.ErrorCode is not null) return false;
+        var observed = sample.ObservedAt;
+        var count = counter.AsInt64();
+        if (count < 0 || observed == receipt.Retired ||
+            receipt.Last is { } recent && recent.DailyReceipt == observed && recent.DailyCount != count)
+            return false;
+
+        var now = _clock.GetUtcNow();
+        var previous = receipt.Last?.DailyReceipt;
+        var backward = previous is { } prior && observed < prior;
+        // Reset the UTC ordering anchor only on confirmed invalidation and a real local clock correction.
+        if (backward && (!receipt.ClockWithdrawn || !IsAheadOfClock(previous!.Value, now))) return false;
+        var deadline = DailyDeadlineFor(observed, count, now, receipt.Last);
+        if (deadline.Budget > TimeSpan.Zero)
+        {
+            receipt = new(deadline, backward ? previous : receipt.Retired, false);
+            active = deadline;
+            return true;
+        }
+        // A future or otherwise invalid new timestamp must not block a subsequent legitimate receipt.
+        if (previous == observed) receipt = receipt with { Last = deadline };
+        return false;
+    }
+
+    private static bool IsAheadOfClock(DateTimeOffset observed, DateTimeOffset now) =>
+        observed - now > TimeSpan.FromSeconds(2);
+
+    private static bool IsDailyStatusCode(MetricSnapshot sample) => sample.State switch
+    {
+        MetricState.Stopped => sample.ErrorCode is null,
+        MetricState.Unavailable => sample.ErrorCode is null or "openrouter_key_required" or
+            "openrouter_meter_missing" or "openrouter_receipt_expired",
+        MetricState.Error => sample.ErrorCode is "openrouter_key_invalid" or "openrouter_key_denied" or
+            "openrouter_response_invalid" or "openrouter_request_cancelled" or "openrouter_request_failed" or "rate_limited",
+        _ => false
+    };
+
+    private DisplayDeadline DailyDeadlineFor(DateTimeOffset observed, long count,
+        DateTimeOffset now, DisplayDeadline? previous)
+    {
+        var start = _clock.GetTimestamp();
+        var budget = now < observed || now.UtcDateTime.Date != observed.UtcDateTime.Date
+            ? TimeSpan.Zero : OpenRouterDaily.MaxReceiptAge - (now - observed);
+        var untilMidnight = TimeSpan.FromDays(1) - now.UtcDateTime.TimeOfDay;
+        if (untilMidnight < budget) budget = untilMidnight;
+        if (previous is { } prior && prior.DailyReceipt == observed)
+        {
+            // Republishing one receipt cannot renew it, even after a backward clock adjustment.
+            var elapsed = _clock.GetElapsedTime(prior.Start, start);
+            if (elapsed < TimeSpan.Zero || elapsed >= prior.Budget) budget = TimeSpan.Zero;
+            else if (prior.Budget - elapsed < budget) return prior;
+        }
+        return new(start, budget, observed, count);
+    }
+
+    private async ValueTask<bool> WaitForUpdateAsync(
         Task<bool> next, long arrival, TimeSpan remainingAtArrival, CancellationToken stop)
     {
         var elapsed = _clock.GetElapsedTime(arrival);
