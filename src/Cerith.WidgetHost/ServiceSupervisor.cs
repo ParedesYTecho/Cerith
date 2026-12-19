@@ -36,13 +36,17 @@ internal sealed class ServiceSupervisor(string servicePath)
 
     internal static int NextFailures(int failures, TimeSpan uptime) => uptime >= StableUptime ? 0 : failures + 1;
 
+    // Give a live child time to claim ownership; a stuck launcher must not block recovery forever.
+    internal static bool WaitingForClaim(Process? child, TimeSpan? elapsed) =>
+        elapsed is { } age && age < StableUptime && child is { HasExited: false };
+
     internal async Task RunAsync(CancellationToken cancellationToken)
     {
         var failures = 0;
         Stopwatch? sinceStart = null;
         while (!cancellationToken.IsCancellationRequested)
         {
-            if (!SingleInstance.ServiceClaimed)
+            if (!SingleInstance.ServiceClaimed && !WaitingForClaim(_started, sinceStart?.Elapsed))
             {
                 if (sinceStart is not null) failures = NextFailures(failures, sinceStart.Elapsed);
                 await Task.Delay(Delay(failures), cancellationToken).ConfigureAwait(false);
@@ -70,6 +74,7 @@ internal sealed class ServiceSupervisor(string servicePath)
         try
         {
             _started?.Dispose();
+            _started = null;
             _started = Process.Start(new ProcessStartInfo(servicePath)
             {
                 // Older binaries must reject the launch before opening the shared store.

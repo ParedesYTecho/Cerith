@@ -1,6 +1,7 @@
 #nullable enable
 
 using System;
+using System.Diagnostics;
 using System.IO;
 using System.Linq;
 using System.Threading;
@@ -40,6 +41,27 @@ public sealed class ServiceSupervisionTests
     {
         Assert.AreEqual(3, ServiceSupervisor.NextFailures(2, TimeSpan.FromSeconds(5)));
         Assert.AreEqual(0, ServiceSupervisor.NextFailures(2, TimeSpan.FromMinutes(2)));
+    }
+
+    [TestMethod]
+    public void LiveLaunchGetsTimeToClaimButCannotBlockOtherStartsForever()
+    {
+        using var live = Process.GetCurrentProcess();
+        Assert.IsTrue(ServiceSupervisor.WaitingForClaim(live, TimeSpan.FromSeconds(7.6)));
+        Assert.IsFalse(ServiceSupervisor.WaitingForClaim(live, TimeSpan.FromMinutes(1)));
+        Assert.IsFalse(ServiceSupervisor.WaitingForClaim(null, TimeSpan.FromSeconds(1)));
+    }
+
+    [TestMethod]
+    public void ChildThatExitedBeforeClaimDoesNotDelayRecovery()
+    {
+        using var child = Process.Start(new ProcessStartInfo(Path.Combine(Environment.SystemDirectory, "cmd.exe"))
+        {
+            ArgumentList = { "/d", "/c", "exit", "0" }, UseShellExecute = false, CreateNoWindow = true
+        });
+        Assert.IsNotNull(child);
+        Assert.IsTrue(child.WaitForExit(5_000));
+        Assert.IsFalse(ServiceSupervisor.WaitingForClaim(child, TimeSpan.FromSeconds(1)));
     }
 
     [TestMethod]
