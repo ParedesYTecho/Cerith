@@ -1,6 +1,6 @@
 # State
 
-Updated 2026-12-18. Direction and release gates are in [ROADMAP](../docs/ROADMAP.md) and D-036. Work through [TASKS](TASKS.md) in priority order, one independently mergeable outcome at a time.
+Updated 2026-12-19. Direction and release gates are in [ROADMAP](../docs/ROADMAP.md) and D-036. Work through [TASKS](TASKS.md) in priority order, one independently mergeable outcome at a time.
 
 ## On main
 
@@ -13,6 +13,8 @@ Updated 2026-12-18. Direction and release gates are in [ROADMAP](../docs/ROADMAP
 
 ## Candidate and evidence
 
+- **19 December local branch**, not remote main. Escape returns from Compact or Second screen while leaving an open dialog in control. A separate [OpenRouter grant](../docs/OPENROUTER_DAILY.md) shows reported free-model requests left for the UTC day, not credits. Missing and expired readings remain absent. The OpenRouter route was checked with synthetic transport, a temporary database and real local IPC; no OpenRouter account was tested. [Quota acceptance](../docs/AUTOMATIC_QUOTA_ACCEPTANCE.md) distinguishes historical, current external and in-app checks.
+- A replay of archived frames through recording, reopening and History found the largest observed interval (108.477 ms). Two overlapping samples covered the same event; their end times are not the time of the frame. An independent local Intel 2.6.0 probe of a hidden test window made 338 Present calls but provided no displayed-frame evidence: all 31 polls correctly returned no P1 or interval. Neither check measures a personal game or the app's cost during play.
 - **Local development cut.** The unsigned portable `da3614f` was built separately from #188. It keeps an oversized overview reading readable, makes a missing optional second display a no-op, checks monitor stability during game attribution and excludes pre-session observations from new session totals. One malformed Claude Desktop percentage no longer removes the other valid window. Both executables and every extracted member were verified; these checks did not start the app in a personal profile. Do not equate this local tree with an integrated release.
 - **Windows checks on 2026-12-18.** With permission, the packaged RAM and uptime readers agreed with independent Windows APIs over 32 checks (free RAM bracketed by adjacent reads; uptime within one second). A separate real Copilot read matched the official client for one reported percentage and one reset through the reader, local pipe and formatter. Neither exercise validates the physical widget, every quota provider or performance during a game.
 - The unsigned x64 portable candidate from #188 (`bd325b2`) includes the Frame pacing layout, History jump to the longest observed interval, and alert evaluation details. Its ZIP matched the recorded SHA-256, and all 73 files of the extracted copy matched the inventory, including the .NET System, Windows App SDK WinUI and two WebView2 texts. Neither integrity nor installed runtime prerequisites establish that a normal first launch succeeds. An [offline portable switch](../docs/LOCAL_INSTALL_QA.md) from #183 to #188 and back preserved both inventories with neither app running. That verifies portable files, not user data. A separate Core fixture covered migration, restore and refusal of a newer schema.
