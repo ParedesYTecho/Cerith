@@ -7,6 +7,7 @@ using System.Diagnostics;
 using System.IO;
 using System.Linq;
 using System.Runtime.Versioning;
+using System.Text;
 using System.Threading;
 using System.Threading.Tasks;
 using Cerith.Core;
@@ -36,9 +37,8 @@ internal sealed class ServiceSupervisor(string servicePath)
 
     internal static int NextFailures(int failures, TimeSpan uptime) => uptime >= StableUptime ? 0 : failures + 1;
 
-    // Give a live child time to claim ownership; a stuck launcher must not block recovery forever.
-    internal static bool WaitingForClaim(Process? child, TimeSpan? elapsed) =>
-        elapsed is { } age && age < StableUptime && child is { HasExited: false };
+    // An unclaimed child may still be starting. Never pile up processes if it hangs.
+    internal static bool NeedsStart(Process? child, bool claimed) => !claimed && child is not { HasExited: false };
 
     internal async Task RunAsync(CancellationToken cancellationToken)
     {
@@ -46,7 +46,7 @@ internal sealed class ServiceSupervisor(string servicePath)
         Stopwatch? sinceStart = null;
         while (!cancellationToken.IsCancellationRequested)
         {
-            if (!SingleInstance.ServiceClaimed && !WaitingForClaim(_started, sinceStart?.Elapsed))
+            if (NeedsStart(_started, SingleInstance.ServiceClaimed))
             {
                 if (sinceStart is not null) failures = NextFailures(failures, sinceStart.Elapsed);
                 await Task.Delay(Delay(failures), cancellationToken).ConfigureAwait(false);
@@ -61,12 +61,24 @@ internal sealed class ServiceSupervisor(string servicePath)
     }
 
     /// <summary>Asks the service to stop. Call after <see cref="RunAsync"/> has ended.</summary>
-    internal async Task StopServiceAsync()
+    internal Task StopServiceAsync() => StopServiceAsync(_started, () => SingleInstance.Signal(SingleInstance.ServiceName));
+
+    internal static async Task StopServiceAsync(Process? child, Action stopMatchingService)
     {
-        // A service started a moment ago may not be listening yet.
-        for (var attempt = 0; !SingleInstance.Signal(SingleInstance.ServiceName) && attempt < 50
-             && _started is { HasExited: false }; attempt++)
-            await Task.Delay(100).ConfigureAwait(false);
+        if (child is not { HasExited: false })
+        {
+            // A widget can adopt the scoped service left behind by a previous widget crash.
+            stopMatchingService();
+            return;
+        }
+        try
+        {
+            // Pipes retain the byte even if the child has not yet started managed code.
+            var input = child.StandardInput.BaseStream;
+            await input.WriteAsync(new byte[] { MetricIpcProtocol.WidgetStopByte }).ConfigureAwait(false);
+            await input.FlushAsync().ConfigureAwait(false);
+        }
+        catch (IOException error) { Debug.WriteLine(error); } // Child exited while closing.
     }
 
     private void Start()
@@ -78,7 +90,9 @@ internal sealed class ServiceSupervisor(string servicePath)
             _started = Process.Start(new ProcessStartInfo(servicePath)
             {
                 // Older binaries must reject the launch before opening the shared store.
-                ArgumentList = { MetricIpcProtocol.LaunchArgument, MetricIpcProtocol.ConsentArgument },
+                ArgumentList = { MetricIpcProtocol.LaunchArgument, MetricIpcProtocol.ConsentArgument, MetricIpcProtocol.WidgetControlArgument },
+                RedirectStandardInput = true,
+                StandardInputEncoding = new UTF8Encoding(false),
                 UseShellExecute = false,
                 CreateNoWindow = true,
                 WorkingDirectory = Path.GetDirectoryName(servicePath)!

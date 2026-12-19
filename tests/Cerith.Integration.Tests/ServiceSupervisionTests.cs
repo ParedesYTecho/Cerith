@@ -3,6 +3,7 @@
 using System;
 using System.Diagnostics;
 using System.IO;
+using System.IO.Pipes;
 using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
@@ -44,12 +45,12 @@ public sealed class ServiceSupervisionTests
     }
 
     [TestMethod]
-    public void LiveLaunchGetsTimeToClaimButCannotBlockOtherStartsForever()
+    public void UnclaimedLiveChildNeverStartsAnotherChild()
     {
         using var live = Process.GetCurrentProcess();
-        Assert.IsTrue(ServiceSupervisor.WaitingForClaim(live, TimeSpan.FromSeconds(7.6)));
-        Assert.IsFalse(ServiceSupervisor.WaitingForClaim(live, TimeSpan.FromMinutes(1)));
-        Assert.IsFalse(ServiceSupervisor.WaitingForClaim(null, TimeSpan.FromSeconds(1)));
+        Assert.IsFalse(ServiceSupervisor.NeedsStart(live, claimed: false));
+        Assert.IsFalse(ServiceSupervisor.NeedsStart(null, claimed: true));
+        Assert.IsTrue(ServiceSupervisor.NeedsStart(null, claimed: false));
     }
 
     [TestMethod]
@@ -61,7 +62,88 @@ public sealed class ServiceSupervisionTests
         });
         Assert.IsNotNull(child);
         Assert.IsTrue(child.WaitForExit(5_000));
-        Assert.IsFalse(ServiceSupervisor.WaitingForClaim(child, TimeSpan.FromSeconds(1)));
+        Assert.IsTrue(ServiceSupervisor.NeedsStart(child, claimed: false));
+    }
+
+    [TestMethod]
+    public async Task ExplicitQuitCanStopAnAdoptedMatchingServiceWithoutAChildPipe()
+    {
+        int signals = 0;
+        await ServiceSupervisor.StopServiceAsync(null, () => signals++);
+        Assert.AreEqual(1, signals);
+    }
+
+    [TestMethod]
+    public async Task BufferedChildStopSurvivesWidgetExitBeforeTheServiceStarts()
+    {
+        using var stop = new CancellationTokenSource();
+        using var input = new MemoryStream([MetricIpcProtocol.WidgetStopByte]);
+        var ended = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        using var registration = stop.Token.Register(() => ended.TrySetResult());
+        await Cerith.TelemetryService.Program.RunWithWidgetControlAsync(input, stop, () => ended.Task)
+            .WaitAsync(TimeSpan.FromSeconds(5));
+        Assert.IsTrue(stop.IsCancellationRequested);
+    }
+
+    [TestMethod]
+    public async Task WidgetCanCancelSynchronousStartupWithoutWaitingForItsFirstAwait()
+    {
+        using var stop = new CancellationTokenSource();
+        using var input = new MemoryStream([MetricIpcProtocol.WidgetStopByte]);
+        bool observed = false;
+        await Cerith.TelemetryService.Program.RunWithWidgetControlAsync(input, stop, () =>
+        {
+            observed = stop.Token.WaitHandle.WaitOne(TimeSpan.FromSeconds(4));
+            return Task.CompletedTask;
+        });
+        Assert.IsTrue(observed);
+    }
+
+    [TestMethod]
+    public async Task OpenControlPipeDoesNotBlockServiceStartOrIndependentExit()
+    {
+        var name = "cerith-widget-test-" + Guid.NewGuid().ToString("N");
+        using var input = new NamedPipeServerStream(name, PipeDirection.In, 1, PipeTransmissionMode.Byte, PipeOptions.Asynchronous);
+        using var widget = new NamedPipeClientStream(".", name, PipeDirection.Out, PipeOptions.Asynchronous);
+        using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(5));
+        await Task.WhenAll(input.WaitForConnectionAsync(deadline.Token), widget.ConnectAsync(deadline.Token));
+        using var stop = new CancellationTokenSource();
+        var started = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var finish = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var run = Cerith.TelemetryService.Program.RunWithWidgetControlAsync(input, stop, () =>
+        {
+            started.SetResult();
+            return finish.Task;
+        });
+        await started.Task.WaitAsync(deadline.Token);
+        Assert.IsFalse(stop.IsCancellationRequested);
+        finish.SetResult();
+        await run.WaitAsync(deadline.Token);
+        // Only now close the peer, releasing the optional read independently of service exit.
+        widget.Close();
+        Assert.IsFalse(stop.IsCancellationRequested);
+    }
+
+    [TestMethod]
+    [DataRow(-1)]
+    [DataRow(0)]
+    public void EofOrUnknownByteDoesNotRequestStop(int command)
+    {
+        using var input = new MemoryStream(command < 0 ? [] : [(byte)command]);
+        Assert.IsFalse(Cerith.TelemetryService.Program.ReadWidgetStop(input));
+    }
+
+    [TestMethod]
+    public void WidgetControlIsAnExplicitMatchedPairProtocol()
+    {
+        string v = MetricIpcProtocol.LaunchArgument, consent = MetricIpcProtocol.ConsentArgument,
+            control = MetricIpcProtocol.WidgetControlArgument;
+        Assert.IsTrue(Cerith.TelemetryService.Program.TryParseTarget([v, consent, control], out var pid));
+        Assert.IsNull(pid);
+        Assert.IsTrue(Cerith.TelemetryService.Program.TryParseTarget([v, consent], out _));
+        Assert.IsFalse(Cerith.TelemetryService.Program.TryParseTarget([v, control], out _));
+        Assert.IsFalse(Cerith.TelemetryService.Program.TryParseTarget([v, consent, control, control], out _));
+        Assert.IsFalse(Cerith.TelemetryService.Program.TryParseTarget(["--ipc-version=1", consent, control], out _));
     }
 
     [TestMethod]

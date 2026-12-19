@@ -52,6 +52,13 @@ internal static class Program
             Environment.ExitCode = 2;
             return;
         }
+        bool supervised = args is [_, MetricIpcProtocol.ConsentArgument, MetricIpcProtocol.WidgetControlArgument];
+        if (supervised && !Console.IsInputRedirected)
+        {
+            Console.Error.WriteLine("TelemetryService failed: missing_widget_control");
+            Environment.ExitCode = 2;
+            return;
+        }
         if (!TryParseTarget(args, out var processId))
         {
             Console.Error.WriteLine("TelemetryService failed: invalid_target_pid");
@@ -69,13 +76,45 @@ internal static class Program
             return;
         }
 
-        try { await RunAsync(processId, stop); }
+        try
+        {
+            if (supervised)
+                await RunWithWidgetControlAsync(Console.OpenStandardInput(), stop, () => RunAsync(processId, stop));
+            else await RunAsync(processId, stop);
+        }
         catch (OperationCanceledException) when (stop.IsCancellationRequested) { }
         catch (Exception)
         {
             Console.Error.WriteLine("TelemetryService failed: runtime_failure");
             Environment.ExitCode = 1;
         }
+    }
+
+    internal static async Task RunWithWidgetControlAsync(Stream input, CancellationTokenSource stop, Func<Task> run)
+    {
+        // The anonymous Windows pipe can do a blocking read. Never block startup or await
+        // that read on service exit. EOF (widget crashed or closed for background use) is not a stop.
+        var command = Task.Run(() => ReadWidgetStop(input));
+        var ended = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var watcher = Observe();
+        try { await run().ConfigureAwait(false); }
+        finally
+        {
+            ended.TrySetResult();
+            await watcher.ConfigureAwait(false);
+        }
+
+        async Task Observe()
+        {
+            if (await Task.WhenAny(command, ended.Task).ConfigureAwait(false) == command && await command.ConfigureAwait(false))
+                await stop.CancelAsync().ConfigureAwait(false);
+        }
+    }
+
+    internal static bool ReadWidgetStop(Stream input)
+    {
+        try { return input.ReadByte() == MetricIpcProtocol.WidgetStopByte; }
+        catch (Exception error) when (error is IOException or ObjectDisposedException) { return false; }
     }
 
     private static async Task RunAsync(int? processId, CancellationTokenSource stop)
@@ -265,7 +304,8 @@ internal static class Program
     internal static bool TryParseTarget(string[] args, out int? processId)
     {
         processId = null;
-        if (args.Length == 0 || args is [var version, MetricIpcProtocol.ConsentArgument] && version == MetricIpcProtocol.LaunchArgument) return true;
+        if (args.Length == 0 || args.Length is 2 or 3 && args[0] == MetricIpcProtocol.LaunchArgument &&
+            args[1] == MetricIpcProtocol.ConsentArgument && (args.Length == 2 || args[2] == MetricIpcProtocol.WidgetControlArgument)) return true;
         if (args.Length != 2 || !StringComparer.Ordinal.Equals(args[0], "--pid") ||
             !int.TryParse(args[1], NumberStyles.None, CultureInfo.InvariantCulture, out var value) || value <= 0)
             return false;
