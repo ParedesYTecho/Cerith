@@ -7,6 +7,7 @@ using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Automation;
 using Microsoft.UI.Xaml.Automation.Peers;
 using Microsoft.UI.Xaml.Controls;
+using Windows.Foundation;
 
 namespace Cerith.WidgetHost;
 
@@ -16,6 +17,8 @@ public sealed partial class MetricReadout : UserControl
     private readonly MetricSparklineSequence? _trend;
     private MetricPresentationResult? _lastPresentation;
     private readonly bool _offerPreview;
+    private bool _tightOverview;
+    private Size _overviewRoom;
     private Button? _previewButton;
     private ThresholdPreviewPane? _preview;
     private ThresholdAlert? _alert;
@@ -40,6 +43,29 @@ public sealed partial class MetricReadout : UserControl
             ValueText.MinWidth = 76;
             ValueText.FontSize = 29;
             Loaded += (_, _) => DrawTrend();
+        }
+    }
+
+    // Keep an oversized row tight for this viewport instead of changing its rhythm on each sample.
+    internal double MeasureOverview(Size room)
+    {
+        if (_tightOverview && room != _overviewRoom) SetTight(false);
+        _overviewRoom = room;
+        var limit = new Size(room.Width, double.PositiveInfinity);
+        Measure(limit);
+        if (!_tightOverview && DesiredSize.Height > room.Height)
+        {
+            SetTight(true);
+            Measure(limit);
+        }
+        return DesiredSize.Height;
+
+        void SetTight(bool tight)
+        {
+            _tightOverview = tight;
+            ReadoutRoot.MinHeight = tight ? 48 : 64;
+            ContentLayout.ColumnSpacing = tight ? 10 : 16;
+            ContentLayout.Padding = tight ? new Thickness(0, 3, 0, 1) : new Thickness(0, 15, 0, 16);
         }
     }
 
@@ -87,7 +113,7 @@ public sealed partial class MetricReadout : UserControl
     // Keep the number next to the first line of a long label, before scrolling for its state.
     internal void AlignOverviewValue(bool overflowing)
     {
-        var alignment = overflowing ? VerticalAlignment.Top : VerticalAlignment.Center;
+        var alignment = overflowing || _tightOverview ? VerticalAlignment.Top : VerticalAlignment.Center;
         if (Reading.VerticalAlignment != alignment) Reading.VerticalAlignment = alignment;
     }
 

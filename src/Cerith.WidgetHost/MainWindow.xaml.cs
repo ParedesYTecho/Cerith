@@ -274,11 +274,9 @@ public sealed partial class MainWindow : Window
         double availableHeight = Math.Max(0, OverviewViewport.ActualHeight);
         int anchor = _pages.IsEmpty ? 0 : _pages[Math.Clamp(_page, 0, _pages.Length - 1)].Start;
         var heights = new double[_overview.Count];
+        var room = new Size(width, availableHeight);
         for (int index = 0; index < _overview.Count; index++)
-        {
-            _overview[index].Measure(new Size(width, double.PositiveInfinity));
-            heights[index] = _overview[index].DesiredSize.Height;
-        }
+            heights[index] = _overview[index].MeasureOverview(room);
         _pages = MetricComposition.OverviewPages(heights, availableHeight);
         if (_pages.IsEmpty) return;
         _page = 0;
