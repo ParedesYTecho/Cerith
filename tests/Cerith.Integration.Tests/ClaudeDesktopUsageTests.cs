@@ -241,7 +241,15 @@ public sealed class ClaudeDesktopUsageTests
         Put(Classic, Frame(Sample(At.AddMinutes(-29))));
         Assert.IsNotNull(reader.Poll()[0].Value);
         clock.Elapsed += TimeSpan.FromMinutes(1);
-        Absent(reader.Poll(), "desktop_expired");
+        var expired = reader.Poll();
+        Absent(expired, "desktop_expired");
+        foreach (var row in expired)
+        {
+            var view = MetricPresentation.Create(new(row.MetricId, "0.0"), null, row);
+            Assert.AreEqual(MetricState.Unavailable, view.State);
+            Assert.AreEqual("\u2014", view.ValueText);
+            StringAssert.Contains(view.StateText, "Expired");
+        }
         Put(Classic, Frame(Sample(At)));
         clock.Elapsed += TimeSpan.FromMinutes(1);
         Assert.IsNotNull(reader.Poll()[0].Value);
