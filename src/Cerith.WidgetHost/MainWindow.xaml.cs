@@ -369,9 +369,20 @@ public sealed partial class MainWindow : Window
     private void OnWindowKeyDown(object sender, KeyRoutedEventArgs args)
     {
         if (args.Key != Windows.System.VirtualKey.Escape || _closing || args.Handled) return;
-        var canLeave = !_busy && OnScreen && NormalShell.Visibility == Visibility.Visible;
-        args.Handled = OverlayPreview.HandleEscape(args.KeyStatus.WasKeyDown,
-            () => _tray?.DismissPreview() == true, canLeave ? LeaveScreen : null);
+        args.Handled = HandlePresentationEscape(args.KeyStatus.WasKeyDown, () => _tray?.DismissPreview() == true);
+    }
+
+    private bool HandlePresentationEscape(bool repeated, Func<bool> dismissOverlay)
+    {
+        Action? leave = null;
+        if (!_busy && _dialog is null && Selector.Visibility != Visibility.Visible && QuotaPreview.Visibility != Visibility.Visible)
+        {
+            if (_compact && CompactShell.Visibility == Visibility.Visible) leave = LeaveCompact;
+            else if (OnScreen && NormalShell.Visibility == Visibility.Visible) leave = LeaveScreen;
+        }
+        return OverlayPreview.HandleEscape(repeated, dismissOverlay, leave);
+
+        void LeaveCompact() => ToggleCompact(FocusState.Keyboard);
 
         void LeaveScreen()
         {
@@ -465,7 +476,11 @@ public sealed partial class MainWindow : Window
 
     private void OnToggleCompact(object sender, RoutedEventArgs args) => ToggleCompact();
 
-    private void ToggleCompact()
+    private Button CompactReturnTarget => CompactButton.IsEnabled ? CompactButton : SourcesButton;
+
+    private void ToggleCompact() => ToggleCompact(FocusState.Programmatic);
+
+    private void ToggleCompact(FocusState focus)
     {
         if (_closing || Selector.Visibility == Visibility.Visible || (!_compact && NormalShell.Visibility != Visibility.Visible) ||
             (!_compact && !CompactButton.IsEnabled)) return;
@@ -498,7 +513,7 @@ public sealed partial class MainWindow : Window
         if (_compact) ExpandButton.Focus(FocusState.Programmatic);
         else
         {
-            CompactButton.Focus(FocusState.Programmatic);
+            CompactReturnTarget.Focus(focus);
             ScheduleOverviewPage();
         }
     }

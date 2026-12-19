@@ -51,7 +51,7 @@
                               AutomationProperties.Name="Keep Cerith on top" ToolTipService.ToolTip="Keep on top"
                               Click="OnTogglePin" />
                 <Button x:Name="ExpandButton" Style="{StaticResource CerithIconButtonStyle}" Content="&#xE740;"
-                        AutomationProperties.Name="Expand" ToolTipService.ToolTip="Expand"
+                        AutomationProperties.Name="Expand" ToolTipService.ToolTip="Expand (Escape)"
                         Click="OnToggleCompact" />
             </StackPanel>
         </Grid>
