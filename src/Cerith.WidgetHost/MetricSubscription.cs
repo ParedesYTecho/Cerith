@@ -129,7 +129,9 @@ internal sealed class MetricSubscription(MetricId metricId, MetricConnectionAtte
     private readonly record struct DisplayDeadline(long Start, TimeSpan Budget,
         DateTimeOffset? DailyReceipt = null, long DailyCount = 0);
 
-    private readonly record struct DailyReceiptState(DisplayDeadline? Last, DateTimeOffset? Retired, bool ClockWithdrawn);
+    private readonly record struct DailyReceiptState(DisplayDeadline? Last, DateTimeOffset? First,
+        (DateTimeOffset From, DateTimeOffset Through)? Retired, bool ClockWithdrawn,
+        (DateTimeOffset Utc, long Tick)? Clock = null, DateTimeOffset? NotBefore = null);
 
     private DisplayDeadline? FrameDeadlineFor(MetricSnapshot sample)
     {
@@ -144,6 +146,15 @@ internal sealed class MetricSubscription(MetricId metricId, MetricConnectionAtte
         active = null;
         if (Descriptor is null || sample.Source != OpenRouterDaily.Source ||
             sample.WindowDuration != TimeSpan.FromDays(1)) return false;
+        var now = _clock.GetUtcNow();
+        var tick = _clock.GetTimestamp();
+        if (receipt.Clock is { } priorClock)
+        {
+            var elapsed = _clock.GetElapsedTime(priorClock.Tick, tick);
+            if (elapsed < TimeSpan.Zero || (now - priorClock.Utc - elapsed).Duration() > TimeSpan.FromSeconds(2))
+                receipt = receipt with { NotBefore = now };
+        }
+        receipt = receipt with { Clock = (now, tick) };
         if (sample is { State: MetricState.Error or MetricState.Unavailable or MetricState.Stopped,
             Value: null, Confidence: MetricConfidence.Unknown })
         {
@@ -162,19 +173,35 @@ internal sealed class MetricSubscription(MetricId metricId, MetricConnectionAtte
             Value: { Kind: MetricValueKind.Int64 } counter } || sample.ErrorCode is not null) return false;
         var observed = sample.ObservedAt;
         var count = counter.AsInt64();
-        if (count < 0 || observed == receipt.Retired ||
+        // Only the active receipt already has a trusted monotonic deadline across a clock jump.
+        if (count < 0 || receipt.Retired is { } excluded && observed >= excluded.From && observed <= excluded.Through ||
+            (receipt.NotBefore is { } floor && observed < floor && observed != receipt.Last?.DailyReceipt) ||
             receipt.Last is { } recent && recent.DailyReceipt == observed && recent.DailyCount != count)
             return false;
 
-        var now = _clock.GetUtcNow();
         var previous = receipt.Last?.DailyReceipt;
         var backward = previous is { } prior && observed < prior;
         // Reset the UTC ordering anchor only on confirmed invalidation and a real local clock correction.
-        if (backward && (!receipt.ClockWithdrawn || !IsAheadOfClock(previous!.Value, now))) return false;
+        if (backward && (!receipt.ClockWithdrawn || !IsAheadOfClock(previous!.Value, now) || observed >= receipt.First))
+            return false;
         var deadline = DailyDeadlineFor(observed, count, now, receipt.Last);
         if (deadline.Budget > TimeSpan.Zero)
         {
-            receipt = new(deadline, backward ? previous : receipt.Retired, false);
+            // UTC alone cannot distinguish receipts from two passes through the same range.
+            // A conservative envelope stays bounded even under repeated clock changes.
+            var retired = receipt.Retired;
+            if (backward)
+            {
+                var first = receipt.First!.Value;
+                var last = previous!.Value;
+                retired = (retired is { } older && older.From < first ? older.From : first,
+                           retired is { } later && later.Through > last ? later.Through : last);
+            }
+            receipt = receipt with
+            {
+                Last = deadline, First = backward ? observed : receipt.First ?? observed,
+                Retired = retired, ClockWithdrawn = false
+            };
             active = deadline;
             return true;
         }

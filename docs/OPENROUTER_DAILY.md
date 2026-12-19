@@ -49,8 +49,17 @@ An incompatible reading clears the visible count without extending its
 deadline. A repeated receipt cannot extend it; an older receipt cannot
 replace a newer one unless a clock correction made the last receipt appear
 more than two seconds in the future and the provider withdrew it as expired.
-A new current reading can then recover on the same connection without
-reviving the replaced receipt. If that withdrawal was missed, reopening the
+A new current reading can then recover on the same connection. When UTC
+jumps by more than two seconds relative to the monotonic clock, the widget
+declines newly arriving receipts dated before the corrected time it just saw.
+The exact active receipt keeps its original monotonic deadline. A genuine
+in-flight reading that straddles the jump may therefore stay blank until the
+next successful poll (normally once a minute). The wire identifies a receipt
+by UTC, not by a sequence number. If the clock crosses a previously observed
+range again, a new value can be indistinguishable from an expired one. The
+widget leaves these timestamps blank until an unambiguous reading arrives.
+Multiple retired ranges are represented by their outer bounds rather than
+keeping an unlimited receipt log. If the provider withdrawal was missed, reopening the
 quota reader clears its clock anchor, or the next later observation replaces it.
 A recognized provider status (unavailable, error or stopped) withdraws the
 previous receipt and shows no count. Even on a silent

@@ -688,6 +688,64 @@ public sealed class MetricSubscriptionTests
     }
 
     [TestMethod]
+    [DataRow(145, true)] // back past the previous era's last receipt
+    [DataRow(130, true)] // partial catch-up, between the two receipts
+    [DataRow(79, true)] // exactly the first receipt's old timestamp
+    [DataRow(79, false)] // ordinary passage of time, without a second clock adjustment
+    public async Task WallClockCatchUpDoesNotReviveAnOlderDailyReceipt(int catchUpSeconds, bool jump)
+    {
+        using var stop = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+        var clock = new FrameClock(allowUtc: true);
+        clock.Advance(TimeSpan.FromHours(12));
+        var id = OpenRouterDaily.Remaining;
+        var name = Name();
+        using var peer = Peer(name);
+        var accepted = Accept(peer, DailyDescriptor(), stop.Token);
+        var subscription = new MetricSubscription(id, new(), name, clock);
+        var updates = Channel.CreateUnbounded<MetricSnapshot?>();
+        subscription.Updated += row => updates.Writer.TryWrite(row.Snapshot);
+        var run = subscription.RunAsync(stop.Token);
+        async Task<MetricSnapshot?> Send(MetricSnapshot sample)
+        {
+            await MetricIpcProtocol.WriteSnapshotAsync(peer, sample, stop.Token);
+            return await updates.Reader.ReadAsync(stop.Token);
+        }
+        try
+        {
+            Assert.AreEqual(id, await accepted.WaitAsync(stop.Token));
+            Assert.IsNull(await updates.Reader.ReadAsync(stop.Token));
+            var a = DailySnapshot(clock.GetUtcNow(), 100L);
+            Assert.AreEqual(100L, (await Send(a))!.Value!.Value.AsInt64());
+            clock.Advance(TimeSpan.FromSeconds(60));
+            var b = DailySnapshot(clock.GetUtcNow(), 90L);
+            Assert.AreEqual(90L, (await Send(b))!.Value!.Value.AsInt64());
+            clock.AdjustUtc(TimeSpan.FromSeconds(-200));
+            var withdrawal = DailySnapshot(clock.GetUtcNow(), null, MetricState.Unavailable, MetricConfidence.Unknown,
+                code: "openrouter_receipt_expired");
+            Assert.AreEqual(withdrawal.ErrorCode, (await Send(withdrawal))!.ErrorCode);
+            clock.Advance(TimeSpan.FromSeconds(61));
+            Assert.AreEqual(80L, (await Send(DailySnapshot(clock.GetUtcNow(), 80L)))!.Value!.Value.AsInt64());
+            if (jump) clock.AdjustUtc(TimeSpan.FromSeconds(catchUpSeconds));
+            else clock.Advance(TimeSpan.FromSeconds(catchUpSeconds));
+            Assert.IsNull(await Send(b));
+            // A looks recent by wall time, but the widget saw it 121 monotonic seconds ago.
+            Assert.IsNull(await Send(a));
+            // A just-delivered observation that predates the detected clock jump is ambiguous.
+            if (jump) Assert.IsNull(await Send(DailySnapshot(clock.GetUtcNow().AddSeconds(-1), 78L)));
+            // The wire has no receipt epoch; even a new count at a reused time is ambiguous.
+            if (clock.GetUtcNow() <= b.ObservedAt)
+            {
+                Assert.IsNull(await Send(DailySnapshot(clock.GetUtcNow(), 76L)));
+                clock.Advance(b.ObservedAt - clock.GetUtcNow() + TimeSpan.FromSeconds(1));
+            }
+            Assert.AreEqual(77L, (await Send(DailySnapshot(clock.GetUtcNow(), 77L)))!.Value!.Value.AsInt64());
+            clock.Advance(TimeSpan.FromSeconds(60));
+            Assert.AreEqual(75L, (await Send(DailySnapshot(clock.GetUtcNow().AddSeconds(-1), 75L)))!.Value!.Value.AsInt64());
+        }
+        finally { stop.Cancel(); await run.WaitAsync(TimeSpan.FromSeconds(5)); }
+    }
+
+    [TestMethod]
     [DataRow("missing")]
     [DataRow("kind")]
     [DataRow("semantic")]
