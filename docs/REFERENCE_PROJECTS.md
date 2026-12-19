@@ -175,6 +175,15 @@ The original master brief also named **Claude Code Usage Monitor** as a research
 
 These references do not outrank official provider sources merely because they are listed in Cerith docs.
 
+### Antigravity Desktop telemetry references (research queue — 2026-12-20)
+
+Current `main` only accepts Antigravity quotas through the interactive CLI `statusLine` callback ([ANTIGRAVITY_STATUSLINE_IMPORT.md](ANTIGRAVITY_STATUSLINE_IMPORT.md)), leaving standalone Desktop-only users without a local feed. These two open-source projects are queued for source-level inspection only; no code, schema or dependency has been imported, and D-023 remains authoritative until auth, account binding and schema semantics are independently validated.
+
+- **[n2ns/antigravity-panel](https://github.com/n2ns/antigravity-panel)** — pinned revision `ceb6f35ae70e29ffe9dd5df8bacc3c9274087ca9`, Apache-2.0. Public docs describe querying the local Antigravity `language_server` loopback RPC (`POST http://127.0.0.1:<port>/exa.language_server_pb.LanguageServerService/GetUserStatus`, fallback `GetCommandModelConfigs`) via Connect/Protobuf headers (`X-Codeium-Csrf-Token`) without reading raw OAuth refresh tokens, plus inspecting local `brain` and `code_tracker` caches.
+- **[WhiteBr1ck/agy-powertools](https://github.com/WhiteBr1ck/agy-powertools)** — pinned revision `74a9856010c0d826a5d5f77bfba29b2582c54fb4` (`2.20.12`), MIT. Attaches to the standalone Antigravity 2.x desktop client at runtime through `--remote-debugging-port=0` (CDP) without patching `app.asar` or `language_server.exe`, reads local session databases/logs read-only for requests, tokens, cache-hit rates and activity telemetry, maps current model families (including Gemini Helium), and renders 5-hour/7-day quota pacing. Note: `lib/conversation-title-translator.mjs` references loopback `csrfToken` handling and warrants explicit audit alongside CDP boundaries.
+
+Observed Desktop `2.42.0` delta (Windows, non-secret process-flag inspection): `language_server.exe` launches with `--standalone`, `--http_server_port`, `--https_server_port`, `--host_bridge_url` and `--read_host_bridge_token_from_stdin` (no `--csrf_token` flag on the command line), listening on four ephemeral loopback ports. The follow-up audit should verify whether `GetUserStatus` / `GetCommandModelConfigs` are safely reachable on standalone Desktop `2.42.0` without bypassing authentication, triggering paid inference or reading sensitive files (`mcp_oauth_tokens.json`, `.widget_ipc.auth`).
+
 ## AI quota validation hierarchy
 
 Research provenance and validation authority are different concepts.
