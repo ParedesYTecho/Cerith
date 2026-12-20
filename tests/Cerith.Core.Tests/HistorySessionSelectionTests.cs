@@ -138,6 +138,47 @@ public sealed class HistorySessionSelectionTests
     }
 
     [TestMethod]
+    public void RecoveredEndpointDoesNotBecomeAnotherGamesFirstFrameAfterClockRollback()
+    {
+        using (var first = HistoryStore.OpenWriter(PathName))
+            first.Append([App("before", 10), Frame(60, 12), Frame(75, 15)]);
+        using var second = HistoryStore.OpenWriter(PathName);
+        second.Append([App("after", 5), Frame(120, 20), Stop(21)]);
+        var metric = second.ReadCatalog(numericOnly: true).Single();
+        var after = second.ReadRecentSessions(T0, T0.AddMinutes(1), 5).Single(game => game.Label == "after");
+
+        // The last sample of the recovered game is at the inclusive left edge of the user's range.
+        var clipped = second.ReadSessionSeries(after, metric, T0.AddSeconds(15), T0.AddMinutes(1));
+        Assert.IsNotNull(clipped);
+        Assert.AreEqual(T0.AddSeconds(15).AddMilliseconds(1), clipped.From);
+        Assert.AreEqual(120d, clipped.Series.Points.Single().Average);
+        Assert.IsNull(second.ReadSessionSeries(after, metric, T0.AddSeconds(15), T0.AddSeconds(15).AddMilliseconds(1)));
+        var clear = second.ReadSessionSeries(after, metric, T0.AddSeconds(15).AddMilliseconds(1), T0.AddMinutes(1));
+        Assert.IsNotNull(clear);
+        Assert.AreEqual(120d, clear.Series.Points.Single().Average);
+    }
+
+    [TestMethod]
+    public void PrunedMinuteContainingTheRecoveredEndpointIsNotAssignedToTheOtherGame()
+    {
+        using (var first = HistoryStore.OpenWriter(PathName))
+            first.Append([App("before", 10), Frame(30, 60)]);
+        using var second = HistoryStore.OpenWriter(PathName);
+        second.Append([App("after", 5), Frame(90, 70), Frame(120, 130), Stop(185)]);
+        second.Maintain(T0.AddHours(15), HistoryRetention.Default);
+        Assert.IsEmpty(second.ReadRaw(Fps, T0, T0.AddMinutes(4)));
+        var after = second.ReadRecentSessions(T0, T0.AddMinutes(4), 5).Single(game => game.Label == "after");
+        var report = second.ReadSessionSeries(after, second.ReadCatalog(numericOnly: true).Single(),
+            T0.AddMinutes(1), T0.AddMinutes(3));
+
+        Assert.IsNotNull(report);
+        Assert.AreEqual(HistoryResolution.Minute, report.Series.Resolution);
+        Assert.AreEqual(T0.AddMinutes(1).AddMilliseconds(1), report.From);
+        Assert.AreEqual(120d, report.Series.Points.Single().Average);
+        Assert.AreEqual(1L, report.Series.Points.Single().Count);
+    }
+
+    [TestMethod]
     public void PrunedDetailUsesWholeRetainedMinutesWithinTheRequestedOffsetsOnly()
     {
         using var store = HistoryStore.OpenWriter(PathName);
