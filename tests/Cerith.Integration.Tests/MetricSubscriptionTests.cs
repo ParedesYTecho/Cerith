@@ -571,6 +571,37 @@ public sealed class MetricSubscriptionTests
         finally { stop.Cancel(); await run.WaitAsync(TimeSpan.FromSeconds(5)); }
     }
 
+    // Assert what a subscriber actually displays after the clock jumps, not the timer it schedules.
+    [TestMethod]
+    [DataRow(3600)]
+    [DataRow(-3600)]
+    [DataRow(150)]
+    public async Task IndependentUserOutcomeAfterTenSecondsOfPipeSilence(int correction)
+    {
+        using var stop = new CancellationTokenSource(TimeSpan.FromSeconds(5));
+        var clock = new FrameClock(allowUtc: true);
+        clock.Advance(TimeSpan.FromHours(23) + TimeSpan.FromMinutes(57));
+        var name = Name();
+        using var peer = Peer(name);
+        var accepted = Accept(peer, DailyDescriptor(), stop.Token);
+        var subscription = new MetricSubscription(OpenRouterDaily.Remaining, new(), name, clock);
+        var updates = Channel.CreateUnbounded<MetricSnapshot?>();
+        subscription.Updated += row => updates.Writer.TryWrite(row.Snapshot);
+        var run = subscription.RunAsync(stop.Token);
+        try {
+            await accepted.WaitAsync(stop.Token);
+            Assert.IsNull(await updates.Reader.ReadAsync(stop.Token));
+            await MetricIpcProtocol.WriteSnapshotAsync(peer, DailySnapshot(clock.GetUtcNow(), 38L), stop.Token);
+            Assert.AreEqual(38L, (await updates.Reader.ReadAsync(stop.Token))!.Value!.Value.AsInt64());
+            var timer = await clock.Next(stop.Token);
+            clock.AdjustUtc(TimeSpan.FromSeconds(correction));
+            var ten = TimeSpan.FromSeconds(10);
+            clock.Advance(ten);
+            if(timer.Due <= ten) { timer.Fire(); await updates.Reader.ReadAsync(stop.Token); }
+            Assert.IsNull(subscription.Snapshot, "A real widget consumer still sees synthetic value 38 after 10s; original due " + timer.Due);
+            Assert.AreEqual(MetricConnectionState.Waiting, subscription.ConnectionState);
+        } finally { stop.Cancel(); await run.WaitAsync(TimeSpan.FromSeconds(5)); }
+    }
     [TestMethod]
     public async Task AGenericIdWithTheDailySourceIsUnaffected()
     {

@@ -86,3 +86,15 @@ and unit labels blank: the ID itself identifies OpenRouter and requests.
 Synthetic WinUI views: [one-time setup, dark](assets/openrouter-daily-guide-dark.png)
 and [zero requests, light](assets/openrouter-daily-zero-light.png). The latter
 shows a reported zero, not the dash displayed when a credential is missing.
+
+### Clock-jump regression (offline)
+
+Run the integration test project in Release with the filter
+`FullyQualifiedName~IndependentUserOutcomeAfterTenSecondsOfPipeSilence`.
+It publishes one synthetic receipt on a local Windows named pipe, stops
+sending frames, jumps UTC by +3600, −3600 or +150 seconds and advances the
+monotonic clock by ten seconds. An observer must see no count, in the
+Waiting state. On the old widget all three cases still displayed the
+previous count (the scheduled timeout was 120 seconds); all three pass
+with the change. Normal passage through midnight was already bounded by
+the original deadline. This check is not a live-account or rendered UI test.
