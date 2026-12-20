@@ -15,6 +15,7 @@ public sealed partial class SecondScreenPane : UserControl
     private readonly List<(Button Button, Border Host)> _slots = [];
     private SecondScreenLayout _layout;
     private bool _listening;
+    private string? _featuredLabel;
 
     public SecondScreenPane()
     {
@@ -45,6 +46,12 @@ public sealed partial class SecondScreenPane : UserControl
             _bound.Add((view, source, Refresh));
             view.PresentationChanged += Refresh;
         }
+        ShelfGroup.Visibility = _slots.Count == 0 ? Visibility.Collapsed : Visibility.Visible;
+        LeadCaption.Visibility = ShelfGroup.Visibility;
+        LeadRule.Width = _slots.Count == 0 ? 56 : 24;
+        LeadRule.Height = _slots.Count == 0 ? 3 : 2;
+        AutomationProperties.SetHelpText(Viewport, _slots.Count == 0 ? "Escape returns to the widget."
+            : "Select another reading to feature it. Escape returns to the widget.");
         SetListening(visible);
         Viewport.ChangeView(null, 0, null, true);
     }
@@ -83,6 +90,8 @@ public sealed partial class SecondScreenPane : UserControl
         Shelf.ColumnDefinitions.Clear();
         Shelf.RowDefinitions.Clear();
         _layout = default;
+        _featuredLabel = null;
+        AutomationProperties.SetName(Viewport, "Second screen");
     }
 
     private void Reflow()
@@ -93,13 +102,17 @@ public sealed partial class SecondScreenPane : UserControl
         LeadColumn.Width = _layout.PrimaryWidth;
         LeadColumn.MinHeight = _layout.Beside ? Math.Max(0, ActualHeight - 12) : 0;
         lead.SizeForScreen(_layout.PrimaryWidth, _layout.PrimarySize, _layout.ShowLeadTrace);
-        Shelf.Visibility = _slots.Count == 0 ? Visibility.Collapsed : Visibility.Visible;
         if (_slots.Count == 0) return;
-        Shelf.Width = _layout.ShelfWidth;
+        // The short stacked layout needs the first alternate's value and state, not two headings.
+        bool shortStack = !_layout.ShowLeadTrace;
+        LeadCaption.Text = shortStack ? "Main reading · select another below" : "Main reading";
+        FeaturePrompt.Visibility = shortStack ? Visibility.Collapsed : Visibility.Visible;
+        ShelfGroup.RowSpacing = shortStack ? 0 : 6;
+        ShelfGroup.Width = _layout.ShelfWidth;
         Shelf.ColumnSpacing = SecondScreenLayout.Gap;
-        Grid.SetColumn(Shelf, _layout.Beside ? 1 : 0);
-        Grid.SetRow(Shelf, _layout.Beside ? 0 : 1);
-        Shelf.Margin = _layout.Beside ? new Thickness(SecondScreenLayout.Gap, 0, 0, 0) : new Thickness(0, 8, 0, 0);
+        Grid.SetColumn(ShelfGroup, _layout.Beside ? 1 : 0);
+        Grid.SetRow(ShelfGroup, _layout.Beside ? 0 : 1);
+        ShelfGroup.Margin = _layout.Beside ? new Thickness(SecondScreenLayout.Gap, 0, 0, 0) : new Thickness(0, 8, 0, 0);
         if (Shelf.ColumnDefinitions.Count != _layout.Columns)
         {
             Shelf.ColumnDefinitions.Clear();
@@ -122,12 +135,14 @@ public sealed partial class SecondScreenPane : UserControl
 
     private void RefreshValue(MetricReadout view)
     {
-        if (_layout.PrimarySize == 0) return;
         if (view == Featured.Child)
         {
+            IdentifyLead(view);
+            if (_layout.PrimarySize == 0) return;
             view.FitScreenValue(_layout.PrimaryWidth, _layout.PrimarySize);
             return;
         }
+        if (_layout.PrimarySize == 0) return;
         view.FitScreenValue(_layout.OtherWidth, _layout.OtherSize);
         foreach (var (button, host) in _slots)
             if (host.Child == view)
@@ -135,6 +150,15 @@ public sealed partial class SecondScreenPane : UserControl
                 AutomationProperties.SetName(button, $"Feature {AutomationProperties.GetName(view)}");
                 break;
             }
+    }
+
+    // Focus returns to this viewport after a swap. Name the selected metric, not its
+    // changing value, so each incoming sample doesn't repeat the focus announcement.
+    private void IdentifyLead(MetricReadout lead)
+    {
+        if (_featuredLabel == lead.ScreenLabel) return;
+        _featuredLabel = lead.ScreenLabel;
+        AutomationProperties.SetName(Viewport, $"Second screen. Main reading: {_featuredLabel}.");
     }
 
     internal void FocusReadings() => Viewport.Focus(FocusState.Programmatic);
@@ -151,6 +175,7 @@ public sealed partial class SecondScreenPane : UserControl
         selected.SizeForScreen(_layout.PrimaryWidth, _layout.PrimarySize, _layout.ShowLeadTrace);
         current.SizeForScreen(_layout.OtherWidth, _layout.OtherSize);
         RefreshValue(current);
+        IdentifyLead(selected);
         FocusReadings();
         Viewport.ChangeView(null, 0, null, true);
     }

@@ -13,8 +13,13 @@ public partial class App : Application
 {
     public App() => InitializeComponent();
 
-    protected override void OnLaunched(LaunchActivatedEventArgs args)
+    protected override async void OnLaunched(LaunchActivatedEventArgs args)
     {
+        if (Environment.GetCommandLineArgs() is [_, "--verify-feature" or "--capture-feature"])
+        {
+            Environment.Exit(await VerifyFeaturedReading(Environment.GetCommandLineArgs()[1] == "--capture-feature"));
+            return;
+        }
         if (Environment.GetCommandLineArgs() is not [_, "--verify"]) Environment.Exit(2);
         var evidence = Directory.CreateTempSubdirectory("Cerith-EscapeSmoke-").FullName;
         using var limit = new Timer(_ => Environment.Exit(4), null, 30000, Timeout.Infinite);
