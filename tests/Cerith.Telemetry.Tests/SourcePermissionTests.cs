@@ -188,7 +188,7 @@ public sealed class SourcePermissionTests
     [TestMethod]
     [DataRow(false)]
     [DataRow(true)]
-    public async Task FrequencyLimitUsesTheExistingHardwareGrant(bool granted)
+    public async Task WindowsFrequencyAndBatteryRespectTheHardwareGrant(bool granted)
     {
         var policy = SourcePermissions.Load(_local).Save(granted ? ["hardware"] : []);
         using var stop = new CancellationTokenSource(TimeSpan.FromSeconds(5));
@@ -196,6 +196,10 @@ public sealed class SourcePermissionTests
         var registry = new MetricRegistry();
         const string id = "cpu.clock.limit.windows.min";
         var calls = 0;
+        var batteryCalls = 0;
+        var battery = new MetricId("system.battery.charge");
+        var batterySample = new TaskCompletionSource<MetricSnapshot>(TaskCreationOptions.RunContinuationsAsynchronously);
+        using var batteryTap = bus.Tap(s => { if (s.MetricId == battery) batterySample.TrySetResult(s); });
         var published = new TaskCompletionSource<MetricSnapshot>(TaskCreationOptions.RunContinuationsAsynchronously);
         using var tap = bus.Tap(s => { if (s.MetricId.Value == id) published.TrySetResult(s); });
         var sources = new ServiceSources(
@@ -207,6 +211,11 @@ public sealed class SourcePermissionTests
                 {
                     Interlocked.Increment(ref calls);
                     return (2800d, null);
+                },
+                readBattery: () =>
+                {
+                    Interlocked.Increment(ref batteryCalls);
+                    return (0, 0);
                 }),
             Gaming: () => throw new AssertFailedException("Gaming was not granted."),
             Server: () => Task.Delay(Timeout.InfiniteTimeSpan, stop.Token),
@@ -219,11 +228,17 @@ public sealed class SourcePermissionTests
                 var sample = await published.Task.WaitAsync(stop.Token);
                 Assert.AreEqual(2800d, sample.Value!.Value.AsDouble());
                 Assert.IsTrue(Volatile.Read(ref calls) > 0);
+                Assert.AreEqual(0d, (await batterySample.Task.WaitAsync(stop.Token)).Value!.Value.AsDouble());
+                Assert.IsTrue(Volatile.Read(ref batteryCalls) > 0);
+                Assert.IsTrue(registry.TryGet(battery, out _));
                 Assert.IsTrue(registry.TryGet(new MetricId(id), out _));
             }
             else
             {
                 Assert.AreEqual(0, Volatile.Read(ref calls));
+                Assert.AreEqual(0, Volatile.Read(ref batteryCalls));
+                Assert.IsFalse(batterySample.Task.IsCompleted);
+                Assert.IsFalse(registry.TryGet(battery, out _));
                 Assert.IsFalse(published.Task.IsCompleted);
                 Assert.IsFalse(registry.TryGet(new MetricId(id), out _));
             }

@@ -34,6 +34,7 @@ internal sealed class HardwareTelemetryProvider : IDisposable
     private readonly Func<CpuTimes?> _readCpu;
     private readonly Func<(double? Megahertz, string? Error)>? _readCpuFrequencyLimit;
     private readonly Func<(ulong TotalPhysical, ulong AvailablePhysical)?> _readMemory;
+    private readonly Func<(byte Flags, byte Percent)?>? _readBattery;
     private readonly Func<ulong> _readUptimeMs;
     private readonly Func<NetworkInterface[]> _readInterfaces;
     private readonly NetworkCounters[] _network;
@@ -46,6 +47,8 @@ internal sealed class HardwareTelemetryProvider : IDisposable
         "CPU frequency limit reported by Windows", "frequency", MetricValueKind.Double,
         description: "Lowest frequency limit Windows reports across all logical processors in one processor group. Not measured clock speed or a diagnosis of throttling.",
         unit: "MHz");
+    private readonly MetricDescriptor _battery = new(new MetricId("system.battery.charge"), "System Battery Charge", "percentage",
+        MetricValueKind.Double, description: "Charge remaining as reported by Windows for the system, not an individual battery.", unit: "%");
     private readonly MetricDescriptor _uptime = new(new MetricId("system.uptime.seconds"), "Windows Uptime", "duration",
         MetricValueKind.Int64, description: "Elapsed time since Windows started, including sleep and hibernation.", unit: "s");
     public (int Cpu, int Gpu, int Storage, int Network) Discovered { get; private set; }
@@ -53,13 +56,14 @@ internal sealed class HardwareTelemetryProvider : IDisposable
     public HardwareTelemetryProvider(MetricRegistry registry, MetricBus bus, Func<IList<IHardware>>? discover = null,
         Func<CpuTimes?>? readCpu = null, Func<NetworkInterface[]>? readInterfaces = null, TimeProvider? clock = null,
         Func<(ulong TotalPhysical, ulong AvailablePhysical)?>? readMemory = null, Func<ulong>? readUptimeMs = null,
-        Func<(double? Megahertz, string? Error)>? readCpuFrequencyLimit = null)
+        Func<(double? Megahertz, string? Error)>? readCpuFrequencyLimit = null, Func<(byte Flags, byte Percent)?>? readBattery = null)
     {
         ArgumentNullException.ThrowIfNull(registry);
         _bus = bus ?? throw new ArgumentNullException(nameof(bus));
         _clock = clock ?? TimeProvider.System;
         _readCpu = readCpu ?? CpuTimes.Read;
         _readCpuFrequencyLimit = readCpuFrequencyLimit;
+        _readBattery = readBattery;
         _readMemory = readMemory ?? ReadMemory;
         _readUptimeMs = readUptimeMs ?? GetTickCount64;
         _readInterfaces = readInterfaces ?? NetworkInterface.GetAllNetworkInterfaces;
@@ -74,6 +78,9 @@ internal sealed class HardwareTelemetryProvider : IDisposable
                 throw new InvalidOperationException($"Metric registration failed: {_total.Id}");
             if (_readCpuFrequencyLimit is not null && !registry.TryRegister(_cpuFrequencyLimit))
                 throw new InvalidOperationException($"Metric registration failed: {_cpuFrequencyLimit.Id}");
+
+            if (_readBattery is not null && !registry.TryRegister(_battery))
+                throw new InvalidOperationException($"Metric registration failed: {_battery.Id}");
 
             var gpus = hardware
                 .Where(h => h.HardwareType is HardwareType.GpuAmd or HardwareType.GpuNvidia or HardwareType.GpuIntel)
@@ -316,6 +323,16 @@ internal sealed class HardwareTelemetryProvider : IDisposable
         // Older v5 writers reject the entire catalog if a new public source literal is persisted.
         await Publish(_uptime.Id, uptime, uptime.HasValue ? MetricState.Fresh : MetricState.Error,
             "Windows", uptime.HasValue ? null : "uptime_read_failed", _clock.GetUtcNow(), diagnostics, cancellationToken);
+        if (_readBattery is not null)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            (byte Flags, byte Percent)? raw;
+            try { raw = _readBattery(); }
+            catch (Exception) when (!cancellationToken.IsCancellationRequested) { raw = null; }
+            cancellationToken.ThrowIfCancellationRequested();
+            var (percent, error) = WindowsBattery.Project(raw);
+            await PublishCounter(_battery, percent, "Windows", error, _clock.GetUtcNow());
+        }
         return diagnostics;
 
         ValueTask PublishCounter(MetricDescriptor descriptor, double? reading, string source, string? error, DateTimeOffset at) =>

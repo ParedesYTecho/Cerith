@@ -18,12 +18,16 @@ namespace Cerith.Integration.Tests;
 public sealed class WindowsUptimeTests
 {
     [TestMethod]
-    public async Task ExplicitTextRowAndNumericHistoryConsumeTheSameUptime()
+    [DataRow("system.uptime.seconds", "duration", MetricValueKind.Int64, "s", 90061d)]
+    [DataRow("system.battery.charge", "percentage", MetricValueKind.Double, "%", 0d)]
+    public async Task ExplicitHardwareTextRowAndHistoryConsumeTheSameReading(
+        string name, string semantic, MetricValueKind kind, string unit, double expected)
     {
-        const string name = "system.uptime.seconds";
         var defaults = MetricComposition.Default;
         Assert.IsFalse(defaults.Rows.Any(r => r.Id == name));
-        var draft = new MetricComposition(defaults.Rows.Add(MetricComposition.UptimeExample));
+        var example = name == "system.uptime.seconds" ? MetricComposition.UptimeExample :
+            new CompositionRow(CompositionKind.Text, name, "0");
+        var draft = new MetricComposition(defaults.Rows.Add(example));
         var saved = MetricComposition.Parse(Encoding.UTF8.GetBytes(draft.Serialize()));
         CollectionAssert.AreEqual(defaults.Rows.ToArray(), saved.Rows.SkipLast(1).ToArray());
         var row = saved.Rows[^1];
@@ -32,7 +36,8 @@ public sealed class WindowsUptimeTests
         using var bus = new MetricBus(1);
         var registry = new MetricRegistry();
         using var provider = new HardwareTelemetryProvider(registry, bus, () => [],
-            () => null, () => [], readMemory: () => (4096, 1024), readUptimeMs: () => 90_061_999);
+            () => null, () => [], readMemory: () => (4096, 1024), readUptimeMs: () => 90_061_999,
+            readBattery: () => (4, 0));
         using var stop = new CancellationTokenSource(TimeSpan.FromSeconds(15));
         var pipe = "cerith-uptime-" + Guid.NewGuid().ToString("N");
         var server = new NamedPipeMetricServer(pipe, bus, registry).RunAsync(stop.Token);
@@ -45,20 +50,20 @@ public sealed class WindowsUptimeTests
             await provider.PublishNextAsync(stop.Token);
             Assert.IsTrue(await frames.MoveNextAsync());
             Assert.IsNotNull(client.Descriptor);
-            Assert.AreEqual("duration", client.Descriptor.SemanticType);
-            Assert.AreEqual(MetricValueKind.Int64, client.Descriptor.ValueKind);
+            Assert.AreEqual(semantic, client.Descriptor.SemanticType);
+            Assert.AreEqual(kind, client.Descriptor.ValueKind);
             var sample = frames.Current;
             var view = MetricPresentation.Create(new(id, row.Format), client.Descriptor, sample);
-            Assert.AreEqual("90061 s", view.ValueText);
+            Assert.AreEqual($"{expected:0} {unit}", view.ValueText);
 
             using var store = HistoryStore.OpenWriter(Path.Combine(folder.FullName, "synthetic.db"), registry);
             Assert.AreEqual(1, store.Append([sample]).Written);
             var metric = store.ReadCatalog(numericOnly: true).Single();
             Assert.AreEqual(id, metric.MetricId);
             Assert.AreEqual("Windows", metric.Source);
-            Assert.AreEqual("s", metric.Unit);
+            Assert.AreEqual(unit, metric.Unit);
             var series = store.ReadSeries(id, sample.ObservedAt.AddSeconds(-1), sample.ObservedAt.AddSeconds(1), metric.SeriesId);
-            Assert.AreEqual(90061d, series.Points.Single().Average);
+            Assert.AreEqual(expected, series.Points.Single().Average);
         }
         finally
         {

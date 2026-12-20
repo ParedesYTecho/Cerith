@@ -134,7 +134,8 @@ internal static class Program
     internal static ServiceSources CreateSources(MetricRegistry registry, MetricBus bus,
         int? processId, CancellationTokenSource stop, string? importRoot = null, string? roamingRoot = null) => new(
         () => HistoryStore.OpenWriter(HistoryStore.DefaultPath, registry),
-        () => new HardwareTelemetryProvider(registry, bus, readCpuFrequencyLimit: WindowsCpuFrequencyLimit.Read),
+        () => new HardwareTelemetryProvider(registry, bus, readCpuFrequencyLimit: WindowsCpuFrequencyLimit.Read,
+            readBattery: WindowsBattery.Read),
         () => new PresentMonTelemetryProvider(registry, bus, processId),
         () => new NamedPipeMetricServer(MetricIpcProtocol.LocalPipeName, bus, registry).RunAsync(stop.Token),
         new Dictionary<string, Func<Task>>(QuotaImport.Routes.ToDictionary(r => r.Grant, r => (Func<Task>)(() =>
