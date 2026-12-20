@@ -232,12 +232,12 @@ public sealed class HistorySessionSelectionTests
         store.Append([App("before", 10), Frame(44, 60)]);
         using var connection = new SqliteHandle(PathName, readOnly: false, busyMilliseconds: 500);
         connection.Execute("""
-            CREATE TRIGGER reject_marker BEFORE INSERT ON meta WHEN NEW.key GLOB 'session_edge/*'
+            CREATE TRIGGER reject_marker BEFORE INSERT ON meta WHEN NEW.key GLOB 'session_edge_v2/*'
             BEGIN SELECT RAISE(FAIL,'fixture'); END
             """);
         Assert.ThrowsExactly<IOException>(() => store.Append([App("after", 60)]));
         Assert.AreEqual("before", store.ReadRecentSessions(T0, T0.AddMinutes(4), 5).Single().Label);
-        Assert.AreEqual(0L, connection.ScalarInt64("SELECT count(*) FROM meta WHERE key GLOB 'session_edge/*'"));
+        Assert.AreEqual(0L, connection.ScalarInt64("SELECT count(*) FROM meta WHERE key GLOB 'session_edge_v2/*'"));
         connection.Execute("DROP TRIGGER reject_marker");
 
         var temperature = new MetricId("cpu.test.temperature");
@@ -250,12 +250,76 @@ public sealed class HistorySessionSelectionTests
         Assert.IsNotNull(unaffected);
         Assert.AreEqual(T0.AddMinutes(1), unaffected.From);
         Assert.AreEqual(47d, unaffected.Series.Points.Single().Average);
-        Assert.AreEqual(1L, connection.ScalarInt64("SELECT count(*) FROM meta WHERE key GLOB 'session_edge/*'"));
+        Assert.AreEqual(1L, connection.ScalarInt64("SELECT count(*) FROM meta WHERE key GLOB 'session_edge_v2/*'"));
         Assert.AreEqual(5L, connection.ScalarInt64("PRAGMA user_version"));
 
         store.Maintain(T0.AddDays(735), HistoryRetention.Default);
         Assert.IsEmpty(store.ReadRecentSessions(T0, T0.AddMinutes(4), 5));
-        Assert.AreEqual(0L, connection.ScalarInt64("SELECT count(*) FROM meta WHERE key GLOB 'session_edge/*'"));
+        Assert.AreEqual(0L, connection.ScalarInt64("SELECT count(*) FROM meta WHERE key GLOB 'session_edge_v2/*'"));
+    }
+
+    [TestMethod]
+    public void APreMarkerV5PruneCannotTransferTheMarkerToAReusedSession()
+    {
+        using (var first = HistoryStore.OpenWriter(PathName))
+            first.Append([App("before", 10), Frame(44, 60)]);
+
+        long oldId;
+        using (var writer = HistoryStore.OpenWriter(PathName))
+        {
+            writer.Append([App("after", 60), Frame(120, 60), Frame(90, 75), Frame(135, 130), Stop(185)]);
+            var after = writer.ReadRecentSessions(T0, T0.AddMinutes(4), 5).Single(game => game.Label == "after");
+            oldId = after.Id;
+            var original = writer.ReadSessionSeries(after, writer.ReadCatalog(numericOnly: true).Single(),
+                T0, T0.AddMinutes(3));
+            Assert.IsNotNull(original);
+            CollectionAssert.AreEqual(new[] { 90d, 135d }, original.Series.Points.Select(p => p.Average).ToArray());
+        }
+
+        // Older v5 pruning deletes rows but has no knowledge of the optional metadata keys.
+        // Leave the catalog as Maintain does, so the reused game also sees the original series id.
+        using (var old = new SqliteHandle(PathName, readOnly: false, busyMilliseconds: 500))
+        {
+            old.Execute("BEGIN IMMEDIATE");
+            old.Execute("DELETE FROM sample");
+            old.Execute("DELETE FROM rollup");
+            old.Execute("DELETE FROM session_stat");
+            old.Execute("DELETE FROM session");
+            old.Execute("COMMIT");
+        }
+
+        using var store = HistoryStore.OpenWriter(PathName);
+        store.Append([App("padding", 10), Stop(50), App("after", 60), Frame(101, 60), Frame(135, 130), Stop(185)]);
+        var reused = store.ReadRecentSessions(T0, T0.AddMinutes(4), 5).Single(game => game.Label == "after");
+        Assert.AreEqual(oldId, reused.Id);
+        Assert.AreEqual(T0.AddSeconds(60), reused.Start);
+        var report = store.ReadSessionSeries(reused, store.ReadCatalog(numericOnly: true).Single(), T0, T0.AddMinutes(3));
+        Assert.IsNotNull(report);
+        Assert.AreEqual(reused.Start, report.From);
+        CollectionAssert.AreEqual(new[] { 101d, 135d }, report.Series.Points.Select(p => p.Average).ToArray());
+    }
+
+    [TestMethod]
+    public void MarkerWrittenWithoutDatabaseLifetimeGuardIsNotTrustedByANewReader()
+    {
+        using (var writer = HistoryStore.OpenWriter(PathName))
+            writer.Append([App("unique", 60), Frame(101, 60), Stop(185)]);
+
+        using (var database = new SqliteHandle(PathName, readOnly: false, busyMilliseconds: 500))
+        {
+            database.Execute("DROP TRIGGER IF EXISTS session_edge_v2_delete");
+            var metric = database.ScalarInt64("SELECT id FROM metric WHERE name='game.fps.display'")!.Value;
+            var session = database.ScalarInt64("SELECT id FROM session")!.Value;
+            database.Execute(FormattableString.Invariant(
+                $"INSERT INTO meta VALUES('session_edge/{session}/{T0.AddSeconds(60).ToUnixTimeMilliseconds()}/{metric}',{session})"));
+        }
+
+        // A reader can inspect a v5 database before any upgraded writer opens it.
+        using var store = HistoryStore.OpenReader(PathName);
+        var game = store.ReadRecentSessions(T0, T0.AddMinutes(4), 5).Single();
+        var report = store.ReadSessionSeries(game, store.ReadCatalog(numericOnly: true).Single(), T0, T0.AddMinutes(3));
+        Assert.IsNotNull(report);
+        Assert.AreEqual(101d, report.Series.Points.Single().Average);
     }
 
     [TestMethod]

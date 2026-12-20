@@ -103,8 +103,11 @@ public sealed partial class HistoryStore
         RecordOccupiedStart(_sessionId!.Value, at, behindRollup);
     }
 
+    // Unlike the provisional prefix, these keys are covered by the database's delete trigger.
+    private const string OccupiedStartPrefix = "session_edge_v2/";
+
     private static string OccupiedStartKey(long id, long at, long series) =>
-        FormattableString.Invariant($"session_edge/{id}/{at}/{series}");
+        FormattableString.Invariant($"{OccupiedStartPrefix}{id}/{at}/{series}");
 
     // A Fresh row already stored at this millisecond wins over any later replay. Only mark
     // series for which the new game cannot own that first row, or prior retained buckets hide it.
@@ -229,10 +232,5 @@ public sealed partial class HistoryStore
         using var sessions = _db.Prepare("DELETE FROM session WHERE \"end\" < ?1");
         sessions.Bind(1, cutoff);
         sessions.StepDone();
-        // An older v5 writer may have pruned the session without knowing these optional keys.
-        _db.Execute("""
-            DELETE FROM meta WHERE key GLOB 'session_edge/*' AND NOT EXISTS (
-                SELECT 1 FROM session WHERE id=meta.value AND meta.key GLOB 'session_edge/'||id||'/'||start||'/*')
-            """);
     }
 }
