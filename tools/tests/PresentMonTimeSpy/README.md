@@ -13,6 +13,8 @@ Use 64-bit Windows, 64-bit Python 3.11+, and the standard Intel PresentMon 2.6.0
 python tools/tests/PresentMonTimeSpy/check_replay.py P01TimeSpyDemoFS2080.etl P01TimeSpyDemoFS2080_gold.csv
 ```
 
+The test checks the SHA-256 of the installed console, middleware DLL, service executable and SDK header **before launching or loading any of them**. The two shared-service components reported file/product version 2.6.0.0, the console banner reported 2.6.0, and all three binaries had valid Intel signatures when checked. A different or independently updated build is unsupported: revalidate its ABI and the fixture results before changing the pins, rather than skipping the check. No Intel binaries are bundled.
+
 The test itself does not download anything, requires no service installation or elevation, and refuses other ETLs/CSVs. It starts the installed Intel program as a separate, hidden, temporary **playback** process, with isolated IPC names and mock hardware telemetry. It never uses the installed live service's default pipe or starts live ETW capture. The process is stopped after the run. The CSV decoded from the ETL lives in a temporary directory, not the repo.
 
 ## What is compared

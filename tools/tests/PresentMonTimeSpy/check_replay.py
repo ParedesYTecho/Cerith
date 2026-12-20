@@ -17,6 +17,13 @@ PID = 19736  # Recorded PID, never passed to a live capture.
 ETL_HASH = "b1f60ddf4769a0a182ffbd3b62b2d69212a50367d9e8c4229ade007fdd84482d"
 GOLD_HASH = "1210a49a484a257b0b4783c3538cc0806eef6de2ae7569ce189ce9ee9f73854c"
 U32, U64, HANDLE = C.c_uint32, C.c_uint64, C.c_void_p
+# Exact Intel-signed binaries checked on the replay host, plus their SDK ABI header.
+PACKAGE = {
+    "PresentMon/PresentMonConsoleApplication/PresentMon-2.6.0-x64.exe": "b2a706bc6ad475749e3b7e3409263aa1e6906d45bdcf993f6dbc0f660188f1af",
+    "PresentMonSharedService/PresentMonAPI2.dll": "3164e9fb99e65b120d3c7b2a973239670f3134cf55034bdc89a56278362723da",
+    "PresentMonSharedService/PresentMonService.exe": "c3489174d543a59d345cafada6116ae1cb680f8d5bf04e70493835da444ecaa0",
+    "PresentMon/SDK/PresentMonAPI.h": "b6826ac4f56885b6be0fcfee9ff762cf7b9c3076a6b390c67fda3af29b78426f",
+}
 WINDOWS = [(1000.0, 500.0), (10000.0, 0.0)]  # upstream control; Cerith P1
 
 
@@ -25,10 +32,10 @@ class Element(C.Structure):
                 ("index", U32), ("offset", U64), ("size", U64)]
 
 
-def pinned(path, digest):
+def pinned(path, digest, what="pinned public fixture"):
     with path.open("rb") as f:
         if hashlib.file_digest(f, "sha256").hexdigest() != digest:
-            raise ValueError(f"{path.name}: not the pinned public fixture")
+            raise ValueError(f"{path.name}: does not match the {what}; no replay will be started")
     return path.resolve()
 
 
@@ -147,6 +154,8 @@ def main():
     etl, gold = pinned(args.etl, ETL_HASH), pinned(args.gold, GOLD_HASH)
     require(os.name == "nt" and C.sizeof(HANDLE) == 8, "Requires 64-bit Windows/Python")
     installed = Path(os.environ["ProgramFiles"]) / "Intel"
+    for relative, expected in PACKAGE.items():
+        pinned(installed / relative, expected, "validated Intel PresentMon 2.6.0 x64 installation")
     cli = installed / "PresentMon/PresentMonConsoleApplication/PresentMon-2.6.0-x64.exe"
     with gold.open(encoding="utf-8-sig", newline="") as src:
         published = {float(r["poll-time"]): float(r["PM_METRIC_DISPLAYED_FPS(1%)"]) for r in csv.DictReader(src)}
