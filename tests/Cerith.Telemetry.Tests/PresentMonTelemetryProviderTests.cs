@@ -29,10 +29,11 @@ public sealed class PresentMonTelemetryProviderTests
         using var bus = new MetricBus(1);
         var registry = new MetricRegistry();
         var now = DateTimeOffset.UnixEpoch.AddDays(1);
-        using var capture = new FakeCapture(new PresentMonReading(MetricState.Fresh, 144.5, 6.92,
+        using var capture = FakeCapture.InSession(new PresentMonReading(MetricState.Fresh, 144.5, 6.92,
             P1State: MetricState.Fresh, P1Fps: 35.25, IntervalObservedAt: now, MaximumIntervalMilliseconds: 48.5));
         using var provider = new PresentMonTelemetryProvider(registry, bus, Environment.ProcessId,
-            process => { Assert.AreEqual(Environment.ProcessId, process.Id); return capture; }, receiptClock: () => now);
+            process => { Assert.AreEqual(Environment.ProcessId, process.Id); return capture; }, receiptClock: () => now, qpcClock: capture.ReceiptQpc);
+        await provider.PublishNextAsync();
         Assert.IsTrue(registry.TryGet(MaximumId, out var maximumDescriptor));
         StringAssert.Contains(maximumDescriptor!.Description!, "Overlapping windows");
         using var cancellation = new CancellationTokenSource(TimeSpan.FromSeconds(5));
@@ -57,7 +58,7 @@ public sealed class PresentMonTelemetryProviderTests
         Assert.AreEqual("text", applicationDescriptor.SemanticType);
         Assert.AreEqual(MetricValueKind.String, applicationDescriptor.ValueKind);
         Assert.IsNull(applicationDescriptor.Unit);
-        Assert.AreEqual(1, capture.PollCount);
+        Assert.AreEqual(2, capture.PollCount);
 
         provider.Dispose();
         Assert.IsTrue(capture.IsDisposed);
@@ -72,10 +73,11 @@ public sealed class PresentMonTelemetryProviderTests
     {
         using var bus = new MetricBus(1);
         var now = DateTimeOffset.UnixEpoch.AddDays(1);
-        using var capture = new FakeCapture(new PresentMonReading(MetricState.Fresh, 50, 20,
+        using var capture = FakeCapture.InSession(new PresentMonReading(MetricState.Fresh, 50, 20,
             P1State: MetricState.Fresh, P1Fps: 25, IntervalObservedAt: now, MaximumIntervalMilliseconds: invalid));
         using var provider = new PresentMonTelemetryProvider(new MetricRegistry(), bus, Environment.ProcessId,
-            _ => capture, receiptClock: () => now);
+            _ => capture, receiptClock: () => now, qpcClock: capture.ReceiptQpc);
+        await provider.PublishNextAsync();
         using var cancellation = new CancellationTokenSource(TimeSpan.FromSeconds(5));
         var maximumTask = ReadNextAsync(bus, MaximumId, cancellation.Token);
 
@@ -93,8 +95,9 @@ public sealed class PresentMonTelemetryProviderTests
     public async Task P1WarmupDoesNotInvalidateFreshAverageMetrics()
     {
         using var bus = new MetricBus(1);
-        using var capture = new FakeCapture(new PresentMonReading(MetricState.Fresh, 144, 6.94));
-        using var provider = new PresentMonTelemetryProvider(new MetricRegistry(), bus, Environment.ProcessId, _ => capture);
+        using var capture = FakeCapture.InSession(new PresentMonReading(MetricState.Fresh, 144, 6.94));
+        using var provider = new PresentMonTelemetryProvider(new MetricRegistry(), bus, Environment.ProcessId, _ => capture, qpcClock: capture.ReceiptQpc);
+        await provider.PublishNextAsync();
 
         var (fps, frameTime, p1, application) = await PublishAndReadAsync(provider, bus);
 
@@ -140,14 +143,15 @@ public sealed class PresentMonTelemetryProviderTests
     {
         var start = DateTimeOffset.UnixEpoch.AddDays(1);
         var receipt = start;
+        var qpc = 2000L;
         using var bus = new MetricBus(1);
         var registry = new MetricRegistry();
         using var capture = new FakeCapture(
             new(MetricState.Fresh, 99, 10.1, P1State: MetricState.Fresh, P1Fps: 25,
-                IntervalObservedAt: start.AddMilliseconds(-250), MaximumIntervalMilliseconds: 200),
-            new(MetricState.Fresh, 60, 16.67, IntervalObservedAt: start.AddMilliseconds(250), MaximumIntervalMilliseconds: 42));
+                IntervalObservedAt: start.AddMilliseconds(-250), MaximumIntervalMilliseconds: 200, IntervalBounds: new(750, 1750)),
+            new(MetricState.Fresh, 60, 16.67, IntervalObservedAt: start.AddMilliseconds(1000), MaximumIntervalMilliseconds: 42, IntervalBounds: new(2000, 3000)));
         using var provider = new PresentMonTelemetryProvider(registry, bus, Environment.ProcessId, _ => capture,
-            _ => "ExampleGame", receiptClock: () => receipt);
+            _ => "ExampleGame", receiptClock: () => receipt, qpcClock: () => qpc);
         var directory = Directory.CreateTempSubdirectory("cerith-display-confirmation-");
         try
         {
@@ -160,13 +164,14 @@ public sealed class PresentMonTelemetryProviderTests
                 AssertValueless(mean, FrameTimeId, MetricState.Unavailable);
                 Assert.AreEqual(MetricState.Fresh, p1.State);
                 Assert.AreEqual(start, app.ObservedAt);
-                receipt = start.AddMilliseconds(500);
+                receipt = start.AddMilliseconds(1250);
+                qpc = 3250;
                 var (after, _, _, _) = await PublishAndReadAsync(provider, bus);
-                Assert.AreEqual(start.AddMilliseconds(250), after.ObservedAt);
+                Assert.AreEqual(start.AddMilliseconds(1000), after.ObservedAt);
                 recorder.Flush();
             }
             using var store = HistoryStore.OpenReader(path);
-            var end = start.AddSeconds(1);
+            var end = start.AddSeconds(2);
             var session = store.ReadRecentSessions(start, end, 2).Single();
             var totals = store.ReadSessions(start, end).Single().Stats.Single(s => s.MetricId == FpsId);
             Assert.AreEqual(1L, totals.Count);
@@ -177,21 +182,24 @@ public sealed class PresentMonTelemetryProviderTests
             var metric = store.ReadCatalog(numericOnly: true).Single(m => m.MetricId == FpsId);
             var timeline = store.ReadSessionSeries(session, metric, start, end);
             Assert.IsNotNull(timeline);
-            Assert.AreEqual(start.AddMilliseconds(250), timeline.Series.Points.Single().At);
+            Assert.AreEqual(start.AddMilliseconds(1000), timeline.Series.Points.Single().At);
         }
         finally { directory.Delete(recursive: true); }
     }
 
     [TestMethod]
-    [DataRow(1040)]
-    [DataRow(1080)]
-    public async Task SessionExcludesWholeCrossingWindowAndRecoversWhenContained(int confirmed)
+    [DataRow(1040, 0)]
+    [DataRow(1040, 40)]
+    [DataRow(1040, 1000)]
+    [DataRow(1080, -40)]
+    public async Task SessionExcludesWholeCrossingWindowAndRecoversWhenContained(int confirmed, int utcStep)
     {
         // QPC frequency 1000. One 80 ms hitch starts at 1000; confirmation is midway through it or at its end.
         // At screen 2060 the nominal left boundary is 1060, but the oldest interval is 1000..1080.
         // At screen 2080 it has expired; all 50 intervals are now in-session and exactly 20 ms.
         var epoch = DateTimeOffset.UnixEpoch.AddDays(1);
         var receipt = epoch.AddMilliseconds(confirmed);
+        var qpc = confirmed;
         var window = new PresentMonIntervalWindow(1000, 4096);
         window.BeginPoll(2060, overflow: false);
         window.Observe(1, 990, 0, 10, 20);
@@ -203,10 +211,10 @@ public sealed class PresentMonTelemetryProviderTests
         {
             var r = window.Read(completed);
             Assert.AreEqual(MetricState.Fresh, r.State);
-            var utc = epoch.AddMilliseconds(completed);
+            var utc = epoch.AddMilliseconds(completed + utcStep);
             return new(r.State, r.Rate, r.Mean, P1State: MetricState.Fresh, P1Fps: 31,
                 IntervalObservedAt: utc - r.Age, MaximumIntervalMilliseconds: r.Maximum,
-                IntervalStartedAt: utc - r.StartAge);
+                IntervalBounds: r.Bounds);
         }
 
         var crossing = Read(2065);
@@ -217,10 +225,11 @@ public sealed class PresentMonTelemetryProviderTests
         using var bus = new MetricBus(1);
         using var capture = new FakeCapture(new(MetricState.Unavailable), crossing, contained);
         using var provider = new PresentMonTelemetryProvider(new MetricRegistry(), bus, Environment.ProcessId,
-            _ => capture, _ => "ExampleGame", receiptClock: () => receipt);
+            _ => capture, _ => "ExampleGame", receiptClock: () => receipt, qpcClock: () => qpc);
         await PublishAndReadAsync(provider, bus); // Confirm this session before the two windows arrive.
         using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(5));
-        receipt = epoch.AddMilliseconds(2065);
+        qpc = 2065;
+        receipt = epoch.AddMilliseconds(qpc + utcStep);
         var maxTask = ReadNextAsync(bus, MaximumId, timeout.Token);
         var first = await PublishAndReadAsync(provider, bus);
         AssertValueless(first.Fps, FpsId, MetricState.Unavailable);
@@ -228,13 +237,43 @@ public sealed class PresentMonTelemetryProviderTests
         AssertValueless(await maxTask, MaximumId, MetricState.Unavailable);
         Assert.AreEqual(31d, first.P1.Value!.Value.AsDouble());
 
-        receipt = epoch.AddMilliseconds(2085);
+        qpc = 2085;
+        receipt = epoch.AddMilliseconds(qpc + utcStep);
         maxTask = ReadNextAsync(bus, MaximumId, timeout.Token);
         var second = await PublishAndReadAsync(provider, bus);
         Assert.AreEqual(50d, second.Fps.Value!.Value.AsDouble());
         Assert.AreEqual(20d, second.FrameTime.Value!.Value.AsDouble());
         Assert.AreEqual(20d, (await maxTask).Value!.Value.AsDouble());
-        Assert.AreEqual(epoch.AddMilliseconds(2080), second.Fps.ObservedAt);
+        Assert.AreEqual(epoch.AddMilliseconds(2080 + utcStep), second.Fps.ObservedAt);
+    }
+
+    [TestMethod]
+    [DataRow(false, 1000, 2000)] // UTC claims it is current, but QPC endpoints are missing.
+    [DataRow(true, -1, 2000)]
+    [DataRow(true, 2000, 2000)]
+    [DataRow(true, 1000, 2501)]
+    public async Task MissingOrInvalidMonotonicBoundsNeverPublishAnInterval(bool hasBounds, int start, int end)
+    {
+        var utc = DateTimeOffset.UnixEpoch.AddDays(1);
+        var qpc = 1000L;
+        using var bus = new MetricBus(1);
+        using var capture = new FakeCapture(new(MetricState.Unavailable),
+            new(MetricState.Fresh, 50, 20, P1State: MetricState.Fresh, P1Fps: 31,
+                IntervalObservedAt: utc.AddSeconds(1), MaximumIntervalMilliseconds: 20,
+                IntervalBounds: hasBounds ? new(start, end) : null));
+        using var provider = new PresentMonTelemetryProvider(new MetricRegistry(), bus, Environment.ProcessId,
+            _ => capture, _ => "ExampleGame", receiptClock: () => utc, qpcClock: () => qpc);
+        await provider.PublishNextAsync();
+        qpc = 2500;
+        utc = utc.AddSeconds(2);
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(5));
+        var maxTask = ReadNextAsync(bus, MaximumId, timeout.Token);
+        var reading = await PublishAndReadAsync(provider, bus);
+        AssertValueless(reading.Fps, FpsId, MetricState.Unavailable);
+        AssertValueless(reading.FrameTime, FrameTimeId, MetricState.Unavailable);
+        AssertValueless(await maxTask, MaximumId, MetricState.Unavailable);
+        Assert.AreEqual(PresentMonIntervalWindow.Unverified, reading.Fps.ErrorCode);
+        Assert.AreEqual(31d, reading.P1.Value!.Value.AsDouble());
     }
 
     [TestMethod]
@@ -242,24 +281,30 @@ public sealed class PresentMonTelemetryProviderTests
     {
         var start = DateTimeOffset.UnixEpoch.AddDays(1);
         var receipt = start;
+        var qpc = 1000L;
         using var bus = new MetricBus(1);
         var registry = new MetricRegistry();
         using var capture = new FakeCapture(
-            new(MetricState.Fresh, 60, 16.67, IntervalObservedAt: start, MaximumIntervalMilliseconds: 80),
+            new(MetricState.Unavailable),
+            new(MetricState.Fresh, 60, 16.67, IntervalObservedAt: start.AddMilliseconds(1000),
+                MaximumIntervalMilliseconds: 80, IntervalBounds: new(1000, 2000)),
             new(MetricState.Unavailable, ErrorCode: PresentMonIntervalWindow.Unverified),
-            new(MetricState.Fresh, 55, 18.18, IntervalObservedAt: start.AddMilliseconds(900), MaximumIntervalMilliseconds: 22));
+            new(MetricState.Fresh, 55, 18.18, IntervalObservedAt: start.AddMilliseconds(1900),
+                MaximumIntervalMilliseconds: 22, IntervalBounds: new(1900, 2900)));
         using var provider = new PresentMonTelemetryProvider(registry, bus, Environment.ProcessId, _ => capture,
-            _ => "ExampleGame", receiptClock: () => receipt);
+            _ => "ExampleGame", receiptClock: () => receipt, qpcClock: () => qpc);
         var directory = Directory.CreateTempSubdirectory("cerith-display-gap-");
         try
         {
             var path = Path.Combine(directory.FullName, "history.db");
+            await provider.PublishNextAsync(); // Confirm before recording the intentional gap.
             using (var recorder = new HistoryRecorder(bus, HistoryStore.OpenWriter(path, registry),
                 HistoryRetention.Default, TimeSpan.FromSeconds(30), 32))
             {
                 for (var poll = 0; poll < 3; poll++)
                 {
-                    receipt = start.AddMilliseconds(500 * poll);
+                    receipt = start.AddMilliseconds(1000 + 500 * poll);
+                    qpc = 2000 + 500 * poll;
                     var sample = await PublishAndReadAsync(provider, bus);
                     Assert.AreEqual(TimeSpan.FromSeconds(1), sample.Fps.WindowDuration!.Value);
                     Assert.AreEqual(TimeSpan.FromSeconds(1), sample.FrameTime.WindowDuration!.Value);
@@ -279,7 +324,7 @@ public sealed class PresentMonTelemetryProviderTests
                 Assert.AreEqual(2, series.Points.Count);
                 Assert.IsFalse(series.Points[0].BreakBefore);
                 Assert.IsTrue(series.Points[1].BreakBefore);
-                Assert.AreEqual(start.AddMilliseconds(900), series.Points[1].At);
+                Assert.AreEqual(start.AddMilliseconds(1900), series.Points[1].At);
             }
         }
         finally { directory.Delete(recursive: true); }
@@ -289,11 +334,12 @@ public sealed class PresentMonTelemetryProviderTests
     public async Task P1InvalidValuesDoNotInvalidateTheAverageMetrics()
     {
         using var bus = new MetricBus(1);
-        using var capture = new FakeCapture(
+        using var capture = FakeCapture.InSession(
             new PresentMonReading(MetricState.Fresh, 144, 6.94, P1State: MetricState.Fresh, P1Fps: double.NaN),
             new PresentMonReading(MetricState.Fresh, 144, 6.94, P1State: MetricState.Fresh, P1Fps: double.PositiveInfinity),
             new PresentMonReading(MetricState.Fresh, 144, 6.94, P1State: MetricState.Fresh, P1Fps: 0));
-        using var provider = new PresentMonTelemetryProvider(new MetricRegistry(), bus, Environment.ProcessId, _ => capture);
+        using var provider = new PresentMonTelemetryProvider(new MetricRegistry(), bus, Environment.ProcessId, _ => capture, qpcClock: capture.ReceiptQpc);
+        await provider.PublishNextAsync();
 
         for (var i = 0; i < 3; i++)
         {
@@ -310,12 +356,13 @@ public sealed class PresentMonTelemetryProviderTests
     public async Task P1QueryErrorsAreScopedToP1()
     {
         using var bus = new MetricBus(1);
-        using var capture = new FakeCapture(
+        using var capture = FakeCapture.InSession(
             new PresentMonReading(MetricState.Fresh, 144, 6.94,
                 P1State: MetricState.Error, P1ErrorCode: "presentmon_api_failure"),
             new PresentMonReading(MetricState.Fresh, 144, 6.94,
                 P1State: MetricState.Error, P1ErrorCode: "multiple_swap_chains"));
-        using var provider = new PresentMonTelemetryProvider(new MetricRegistry(), bus, Environment.ProcessId, _ => capture);
+        using var provider = new PresentMonTelemetryProvider(new MetricRegistry(), bus, Environment.ProcessId, _ => capture, qpcClock: capture.ReceiptQpc);
+        await provider.PublishNextAsync();
 
         foreach (var errorCode in new[] { "presentmon_api_failure", "multiple_swap_chains" })
         {
@@ -437,7 +484,7 @@ public sealed class PresentMonTelemetryProviderTests
     public async Task StoppedCaptureClearsAllFreshValuesAndIsNotReopened()
     {
         using var bus = new MetricBus(1);
-        using var capture = new FakeCapture(
+        using var capture = FakeCapture.InSession(
             new PresentMonReading(MetricState.Fresh, 60, 16.6, P1State: MetricState.Fresh, P1Fps: 25),
             new PresentMonReading(MetricState.Stopped, P1State: MetricState.Stopped));
         var openCount = 0;
@@ -445,7 +492,8 @@ public sealed class PresentMonTelemetryProviderTests
         {
             openCount++;
             return capture;
-        });
+        }, qpcClock: capture.ReceiptQpc);
+        await provider.PublishNextAsync();
 
         var fresh = await PublishAndReadAsync(provider, bus);
         Assert.AreEqual(MetricState.Fresh, fresh.Fps.State);
@@ -478,9 +526,9 @@ public sealed class PresentMonTelemetryProviderTests
         })
         {
             using var bus = new MetricBus(1);
-            using var capture = new FakeCapture(new PresentMonReading(MetricState.Fresh, 60, 16.6));
+            using var capture = new FakeCapture(new PresentMonReading(MetricState.Fresh, 60, 16.6, IntervalBounds: new(1000, 2000)));
             using var provider = new PresentMonTelemetryProvider(new MetricRegistry(), bus, Environment.ProcessId,
-                _ => capture, readName);
+                _ => capture, readName, qpcClock: () => 2500);
 
             var result = await PublishAndReadAsync(provider, bus);
 
@@ -496,7 +544,7 @@ public sealed class PresentMonTelemetryProviderTests
     public async Task PresentMonCaptureRetriesReuseTheSelectedProcessHandle()
     {
         using var bus = new MetricBus(1);
-        using var capture = new FakeCapture(new PresentMonReading(MetricState.Fresh, 60, 16.6));
+        using var capture = new FakeCapture(new PresentMonReading(MetricState.Fresh, 60, 16.6, IntervalBounds: new(1000, 2000)));
         Process? firstProcess = null;
         var openCount = 0;
         using var provider = new PresentMonTelemetryProvider(new MetricRegistry(), bus, Environment.ProcessId,
@@ -510,7 +558,7 @@ public sealed class PresentMonTelemetryProviderTests
                 }
                 Assert.AreSame(firstProcess, process);
                 return capture;
-            });
+            }, qpcClock: () => openCount > 1 ? 2500 : 1000);
 
         var unavailable = await PublishAndReadAsync(provider, bus);
         AssertValueless(unavailable.Fps, FpsId, MetricState.Unavailable);
@@ -707,6 +755,12 @@ public sealed class PresentMonTelemetryProviderTests
     {
         private readonly Queue<PresentMonReading> _readings = new(readings);
 
+        public static FakeCapture InSession(params PresentMonReading[] readings) => new(
+            new[] { new PresentMonReading(MetricState.Unavailable) }.Concat(readings.Select(r =>
+                r.State == MetricState.Fresh ? r with { IntervalBounds = new(1000, 2000) } : r)).ToArray());
+
+        public long ReceiptQpc() => PollCount > 1 ? 2500 : 1000;
+
         public Exception? PollError { get; init; }
         public int PollCount { get; private set; }
         public bool IsDisposed { get; private set; }
@@ -730,9 +784,10 @@ public sealed class PresentMonTelemetryProviderTests
     internal static PresentMonTelemetryProvider CreateSyntheticProvider(MetricRegistry registry, MetricBus bus)
     {
         var capture = new FakeCapture(
-            new PresentMonReading(MetricState.Fresh, 60, 16.6),
-            new PresentMonReading(MetricState.Fresh, 60, 16.6));
+            new PresentMonReading(MetricState.Fresh, 60, 16.6, IntervalBounds: new(1000, 2000)),
+            new PresentMonReading(MetricState.Fresh, 60, 16.6, IntervalBounds: new(2000, 3000)));
+        // These coexistence checks exercise metric publication, without a recorded application session.
         return new PresentMonTelemetryProvider(registry, bus, Environment.ProcessId,
-            _ => capture, static _ => "TelemetryTest");
+            _ => capture, static _ => null, qpcClock: () => 1000L * (capture.PollCount + 1));
     }
 }

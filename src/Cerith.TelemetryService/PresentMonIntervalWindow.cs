@@ -6,6 +6,8 @@ using Cerith.Core;
 
 namespace Cerith.TelemetryService;
 
+internal readonly record struct PresentMonDisplayBounds(long StartQpc, long EndQpc);
+
 internal sealed class PresentMonIntervalWindow(long frequency, int capacity)
 {
     internal const string Unverified = "display_interval_window_unverified";
@@ -102,7 +104,7 @@ internal sealed class PresentMonIntervalWindow(long frequency, int capacity)
         _added = true;
     }
 
-    internal (MetricState State, double? Rate, double? Mean, double? Maximum, string? Code, TimeSpan? Age, TimeSpan? StartAge) Read(long completedAt)
+    internal (MetricState State, double? Rate, double? Mean, double? Maximum, string? Code, TimeSpan? Age, PresentMonDisplayBounds? Bounds) Read(long completedAt)
     {
         if (_rejected is string reason) return (MetricState.Unavailable, null, null, null, reason, null, null);
         if (!_added || _intervals.Count < 2 || _last - _left < frequency ||
@@ -121,7 +123,7 @@ internal sealed class PresentMonIntervalWindow(long frequency, int capacity)
         return double.IsFinite(rate) && rate > 0
             ? (MetricState.Fresh, rate, mean, maximum, null,
                 Age(completedAt - _last),
-                Age(completedAt - _intervals.Peek().Start))
+                new PresentMonDisplayBounds(_intervals.Peek().Start, _last))
             : (MetricState.Unavailable, null, null, null, Unverified, null, null);
     }
 

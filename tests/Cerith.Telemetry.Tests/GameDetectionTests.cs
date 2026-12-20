@@ -239,11 +239,12 @@ public sealed class GameDetectionTests
                     if (changeMonitorDuringPoll) foreground = ChangedMonitor(game, handleOnly: true);
                 }
                 return true;
-            }), _ => "SomeGame",
-            readForeground: () => { reads++; return foreground; }, clock: () => Seconds(tick * 0.5));
+            }, () => new(tick * 500, tick * 500 + 1000)), _ => "SomeGame",
+            readForeground: () => { reads++; return foreground; }, clock: () => Seconds(tick * 0.5),
+            qpcClock: () => tick * 500 + 1000);
 
-        // The last tick is a switch to the desktop after confirmation: the session must continue.
-        for (; tick <= confirmation + 1; tick++)
+        // After confirmation the desktop takes focus; the session still reaches its first whole window.
+        for (; tick <= confirmation + 2; tick++)
         {
             foreground = tick > confirmation ? null : game;
             var result = await PublishAsync(provider, bus);
@@ -255,7 +256,8 @@ public sealed class GameDetectionTests
             else
             {
                 Assert.AreEqual("SomeGame", result.Application.Value!.Value.AsString());
-                Assert.AreEqual(60d, result.Fps.Value!.Value.AsDouble());
+                if (tick < confirmation + 2) Assert.IsNull(result.Fps.Value);
+                else Assert.AreEqual(60d, result.Fps.Value!.Value.AsDouble());
             }
         }
         const int firstProbationTick = 4;
@@ -343,12 +345,14 @@ public sealed class GameDetectionTests
     }
 
     [TestMethod]
-    public async Task FirstConfirmedFrameBelongsToTheSessionAndSharesItsTimestamp()
+    public async Task FirstFullyContainedWindowBelongsToTheConfirmedSession()
     {
         using var bus = new MetricBus(1);
-        var observed = DateTimeOffset.UtcNow;
+        var observed = DateTimeOffset.UnixEpoch.AddDays(1);
+        var qpc = 2000L;
         using var provider = new PresentMonTelemetryProvider(new MetricRegistry(), bus, Environment.ProcessId,
-            _ => new SteadyCapture(observedAt: observed), _ => "Chosen", receiptClock: () => observed);
+            _ => new SteadyCapture(observedAt: () => observed, bounds: () => new(qpc - 1000, qpc)),
+            _ => "Chosen", receiptClock: () => observed, qpcClock: () => qpc);
         var samples = new List<MetricSnapshot>();
         using var tap = bus.Tap(samples.Add);
 
@@ -360,24 +364,30 @@ public sealed class GameDetectionTests
                 TimeSpan.FromSeconds(30), 16))
             {
                 await provider.PublishNextAsync();
+                observed = observed.AddSeconds(1);
+                qpc += 1000;
+                await provider.PublishNextAsync();
                 recorder.Flush();
             }
             using var store = HistoryStore.OpenReader(path);
-            var game = store.ReadSessions(DateTimeOffset.UnixEpoch, DateTimeOffset.UtcNow.AddSeconds(1)).Single();
+            var game = store.ReadSessions(DateTimeOffset.UnixEpoch, observed.AddSeconds(1)).Single();
             var stat = game.Stats.Single(s => s.MetricId.Value == "game.fps.display.interval");
             Assert.AreEqual((1L, 60d), (stat.Count, stat.Average));
             var maximum = game.Stats.Single(s => s.MetricId.Value == "game.frametime.display.interval.max");
             Assert.AreEqual((1L, 24d), (maximum.Count, maximum.Max));
-            Assert.AreEqual(7, samples.Count);
-            Assert.AreEqual(1, samples.Select(s => s.ObservedAt).Distinct().Count());
+            Assert.AreEqual(14, samples.Count);
+            Assert.AreEqual(2, samples.Select(s => s.ObservedAt).Distinct().Count());
+            var fps = samples.Where(s => s.MetricId.Value == "game.fps.display.interval").ToArray();
+            Assert.AreEqual(MetricState.Unavailable, fps[0].State);
+            Assert.AreEqual(observed, fps[1].ObservedAt);
         }
         finally { dir.Delete(recursive: true); }
     }
 
-    private sealed class Capture(Func<bool> fresh) : IPresentMonCapture
+    private sealed class Capture(Func<bool> fresh, Func<PresentMonDisplayBounds>? bounds = null) : IPresentMonCapture
     {
         public PresentMonReading Poll() => fresh()
-            ? new(MetricState.Fresh, 60, 16.6, HasRecentDisplayEvidence: true) : new(MetricState.Unavailable);
+            ? new(MetricState.Fresh, 60, 16.6, HasRecentDisplayEvidence: true, IntervalBounds: bounds?.Invoke()) : new(MetricState.Unavailable);
         public void Dispose() { }
     }
 
@@ -443,10 +453,11 @@ public sealed class GameDetectionTests
     {
         using var bus = new MetricBus(1);
         var clock = TimeSpan.Zero;
+        long Qpc() => 1000 + (long)clock.TotalMilliseconds;
         using var provider = new PresentMonTelemetryProvider(new MetricRegistry(), bus, null,
-            _ => new SteadyCapture(withholdIntervals), _ => "SomeGame",
+            _ => new SteadyCapture(withholdIntervals, bounds: () => new(Qpc() - 1000, Qpc())), _ => "SomeGame",
             readForeground: () => CurrentGame(),
-            clock: () => clock);
+            clock: () => clock, qpcClock: Qpc);
 
         var idle = await PublishAsync(provider, bus);
         Assert.AreEqual(MetricState.Stopped, idle.Fps.State);
@@ -465,13 +476,14 @@ public sealed class GameDetectionTests
         await PublishAsync(provider, bus);
         clock = Seconds(5);
         var proven = await PublishAsync(provider, bus);
-        Assert.AreEqual(withholdIntervals ? MetricState.Unavailable : MetricState.Fresh, proven.Fps.State);
-        if (withholdIntervals)
-        {
-            Assert.IsNull(proven.Fps.Value);
-            Assert.AreEqual(PresentMonIntervalWindow.Unverified, proven.Fps.ErrorCode);
-        }
+        Assert.AreEqual(MetricState.Unavailable, proven.Fps.State);
+        Assert.IsNull(proven.Fps.Value);
+        Assert.AreEqual(PresentMonIntervalWindow.Unverified, proven.Fps.ErrorCode);
         Assert.AreEqual("SomeGame", proven.Application.Value!.Value.AsString());
+
+        clock = Seconds(6);
+        var next = await PublishAsync(provider, bus);
+        Assert.AreEqual(withholdIntervals ? MetricState.Unavailable : MetricState.Fresh, next.Fps.State);
     }
 
     [TestMethod]
@@ -518,13 +530,14 @@ public sealed class GameDetectionTests
         throw new AssertFailedException("Metric subscription ended before a snapshot arrived.");
     }
 
-    private sealed class SteadyCapture(bool withholdIntervals = false, DateTimeOffset? observedAt = null) : IPresentMonCapture
+    private sealed class SteadyCapture(bool withholdIntervals = false, Func<DateTimeOffset>? observedAt = null,
+        Func<PresentMonDisplayBounds>? bounds = null) : IPresentMonCapture
     {
         public PresentMonReading Poll() => withholdIntervals
             ? new(MetricState.Unavailable, ErrorCode: PresentMonIntervalWindow.Unverified,
                 HasRecentDisplayEvidence: true)
             : new(MetricState.Fresh, 60, 16.6, HasRecentDisplayEvidence: true,
-                IntervalObservedAt: observedAt, MaximumIntervalMilliseconds: 24);
+                IntervalObservedAt: observedAt?.Invoke(), MaximumIntervalMilliseconds: 24, IntervalBounds: bounds?.Invoke());
         public void Dispose() { }
     }
 }
