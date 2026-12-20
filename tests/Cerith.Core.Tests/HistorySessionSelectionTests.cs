@@ -179,6 +179,86 @@ public sealed class HistorySessionSelectionTests
     }
 
     [TestMethod]
+    [DataRow(false, false)]
+    [DataRow(false, true)]
+    [DataRow(true, false)]
+    [DataRow(true, true)]
+    public void ValueAlreadyAtNewGamesStartDoesNotFollowTheNewGame(bool restart, bool prune)
+    {
+        if (restart)
+        {
+            using var previous = HistoryStore.OpenWriter(PathName);
+            previous.Append([App("before", 10), Frame(44, 60)]);
+        }
+        using (var writer = HistoryStore.OpenWriter(PathName))
+        {
+            if (!restart) writer.Append([App("before", 10), Frame(44, 60)]);
+            writer.Append([App("after", 60), Frame(120, 60), Frame(120, 75), Frame(135, 130), Stop(185)]);
+            if (prune) writer.Maintain(T0.AddHours(15), HistoryRetention.Default);
+        }
+        using var store = HistoryStore.OpenReader(PathName);
+        var game = store.ReadRecentSessions(T0, T0.AddMinutes(4), 5).Single(g => g.Label == "after");
+        var report = store.ReadSessionSeries(game, store.ReadCatalog(numericOnly: true).Single(), T0, T0.AddMinutes(3));
+
+        Assert.IsNotNull(report);
+        Assert.AreEqual(T0.AddMinutes(1).AddMilliseconds(1), report.From);
+        CollectionAssert.AreEqual(prune ? new[] { 135d } : new[] { 120d, 135d },
+            report.Series.Points.Select(p => p.Average).ToArray());
+    }
+
+    [TestMethod]
+    [DataRow(1)]  // raw expired, minute retained
+    [DataRow(92)] // only the previous game's hour remains
+    public void PriorRollupIsStillAmbiguousWhenTheNewSessionBeginsAfterDetailExpired(int days)
+    {
+        using (var first = HistoryStore.OpenWriter(PathName))
+            first.Append([App("before", 5), Frame(44, 3600)]);
+        using var store = HistoryStore.OpenWriter(PathName);
+        store.Maintain(T0.AddDays(days), HistoryRetention.Default);
+        Assert.IsEmpty(store.ReadRaw(Fps, T0, T0.AddHours(2)));
+        store.Append([App("after", 3600), Frame(120, 7201), Stop(10801)]);
+        var game = store.ReadRecentSessions(T0, T0.AddHours(4), 5).Single(g => g.Label == "after");
+        var report = store.ReadSessionSeries(game, store.ReadCatalog(numericOnly: true).Single(), T0, T0.AddHours(3));
+
+        Assert.IsNotNull(report);
+        Assert.AreEqual(T0.AddHours(1).AddMilliseconds(1), report.From);
+        Assert.AreEqual(120d, report.Series.Points.Single().Average);
+    }
+
+    [TestMethod]
+    public void RecordingAnAmbiguousStartIsAtomicScopedAndPrunedWithItsSession()
+    {
+        using var store = HistoryStore.OpenWriter(PathName);
+        store.Append([App("before", 10), Frame(44, 60)]);
+        using var connection = new SqliteHandle(PathName, readOnly: false, busyMilliseconds: 500);
+        connection.Execute("""
+            CREATE TRIGGER reject_marker BEFORE INSERT ON meta WHEN NEW.key GLOB 'session_edge/*'
+            BEGIN SELECT RAISE(FAIL,'fixture'); END
+            """);
+        Assert.ThrowsExactly<IOException>(() => store.Append([App("after", 60)]));
+        Assert.AreEqual("before", store.ReadRecentSessions(T0, T0.AddMinutes(4), 5).Single().Label);
+        Assert.AreEqual(0L, connection.ScalarInt64("SELECT count(*) FROM meta WHERE key GLOB 'session_edge/*'"));
+        connection.Execute("DROP TRIGGER reject_marker");
+
+        var temperature = new MetricId("cpu.test.temperature");
+        store.Append([App("after", 60), Frame(90, 75), new MetricSnapshot(temperature, MetricValue.From(47d),
+            T0.AddMinutes(1), MetricState.Fresh, MetricConfidence.Measured), Stop(95)]);
+        var game = store.ReadRecentSessions(T0, T0.AddMinutes(4), 5).Single(g => g.Label == "after");
+        var catalog = store.ReadCatalog(numericOnly: true);
+        Assert.AreEqual(2, catalog.Count);
+        var unaffected = store.ReadSessionSeries(game, catalog.Single(m => m.MetricId == temperature), T0, T0.AddMinutes(2));
+        Assert.IsNotNull(unaffected);
+        Assert.AreEqual(T0.AddMinutes(1), unaffected.From);
+        Assert.AreEqual(47d, unaffected.Series.Points.Single().Average);
+        Assert.AreEqual(1L, connection.ScalarInt64("SELECT count(*) FROM meta WHERE key GLOB 'session_edge/*'"));
+        Assert.AreEqual(5L, connection.ScalarInt64("PRAGMA user_version"));
+
+        store.Maintain(T0.AddDays(735), HistoryRetention.Default);
+        Assert.IsEmpty(store.ReadRecentSessions(T0, T0.AddMinutes(4), 5));
+        Assert.AreEqual(0L, connection.ScalarInt64("SELECT count(*) FROM meta WHERE key GLOB 'session_edge/*'"));
+    }
+
+    [TestMethod]
     public void PrunedDetailUsesWholeRetainedMinutesWithinTheRequestedOffsetsOnly()
     {
         using var store = HistoryStore.OpenWriter(PathName);

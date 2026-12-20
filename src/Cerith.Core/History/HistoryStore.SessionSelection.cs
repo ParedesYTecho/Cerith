@@ -92,6 +92,8 @@ public sealed partial class HistoryStore
                     if (requestedStart > current.Start.ToUnixTimeMilliseconds()) start = requestedStart + 1;
                 }
             }
+            if (start == current.Start.ToUnixTimeMilliseconds() &&
+                Meta(OccupiedStartKey(current.Id, start, metric.SeriesId)) == current.Id) start++;
             if (end <= start) return null;
 
             using var conflict = _db.Prepare("""

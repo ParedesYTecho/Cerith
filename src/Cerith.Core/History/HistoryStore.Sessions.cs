@@ -67,7 +67,7 @@ public sealed partial class HistoryStore
         }
     }
 
-    private void TrackSession(MetricSnapshot snapshot, long metric)
+    private void TrackSession(MetricSnapshot snapshot, long metric, long? minuteUntil)
     {
         var at = snapshot.ObservedAt.ToUnixTimeMilliseconds();
         if (snapshot.MetricId == SessionMetric)
@@ -75,7 +75,7 @@ public sealed partial class HistoryStore
             var label = snapshot.State == MetricState.Fresh && snapshot.Value is { Kind: MetricValueKind.String } value ? value.AsString() : null;
             if (_sessionId is not null && label == _sessionLabel) return;
             if (_sessionId is not null) CloseSession(at);
-            if (label is not null) OpenSession(label, at);
+            if (label is not null) OpenSession(label, at, at < minuteUntil);
             return;
         }
 
@@ -91,7 +91,7 @@ public sealed partial class HistoryStore
         _dirtyStats.Add(metric);
     }
 
-    private void OpenSession(string label, long at)
+    private void OpenSession(string label, long at, bool behindRollup)
     {
         using var statement = _db.Prepare("INSERT INTO session(label, start) VALUES(?1, ?2)");
         statement.Bind(1, label);
@@ -100,6 +100,33 @@ public sealed partial class HistoryStore
         _sessionId = _db.ScalarInt64("SELECT last_insert_rowid()");
         _sessionLabel = label;
         _sessionStartMs = at;
+        RecordOccupiedStart(_sessionId!.Value, at, behindRollup);
+    }
+
+    private static string OccupiedStartKey(long id, long at, long series) =>
+        FormattableString.Invariant($"session_edge/{id}/{at}/{series}");
+
+    // A Fresh row already stored at this millisecond wins over any later replay. Only mark
+    // series for which the new game cannot own that first row, or prior retained buckets hide it.
+    private void RecordOccupiedStart(long id, long at, bool behindRollup)
+    {
+        using var rows = _db.Prepare($"""
+            SELECT m.id, EXISTS (SELECT 1 FROM sample WHERE metric=m.id AND at=?1 AND state=?2
+                AND num IS NOT NULL) AS occupied FROM metric m WHERE m.kind IN ({NumericKinds})
+                AND (occupied OR (?3 AND EXISTS (SELECT 1 FROM rollup WHERE metric=m.id AND
+                    ((bucket={MinuteMs} AND start=?4) OR (bucket={HourMs} AND start=?5)))))
+            """);
+        rows.Bind(1, at);
+        rows.Bind(2, (long)MetricState.Fresh);
+        rows.Bind(3, behindRollup ? 1L : 0L);
+        rows.Bind(4, at / MinuteMs * MinuteMs);
+        rows.Bind(5, at / HourMs * HourMs);
+        while (rows.Step())
+        {
+            var series = rows.Int64(0);
+            if (rows.Int64(1) != 0 || HasPrunedDetail(series, at))
+                SetMeta(OccupiedStartKey(id, at, series), id);
+        }
     }
 
     private void CloseSession(long at)
@@ -202,5 +229,10 @@ public sealed partial class HistoryStore
         using var sessions = _db.Prepare("DELETE FROM session WHERE \"end\" < ?1");
         sessions.Bind(1, cutoff);
         sessions.StepDone();
+        // An older v5 writer may have pruned the session without knowing these optional keys.
+        _db.Execute("""
+            DELETE FROM meta WHERE key GLOB 'session_edge/*' AND NOT EXISTS (
+                SELECT 1 FROM session WHERE id=meta.value AND meta.key GLOB 'session_edge/'||id||'/'||start||'/*')
+            """);
     }
 }
