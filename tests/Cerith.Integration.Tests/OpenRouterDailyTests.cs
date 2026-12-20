@@ -282,15 +282,29 @@ public sealed class OpenRouterDailyTests
             var fresh = await updates.Reader.ReadAsync(stop.Token);
             Assert.AreEqual(38L, fresh!.Value!.Value.AsInt64());
             var expiry = await clock.Next(stop.Token);
-            Assert.AreEqual(TimeSpan.FromSeconds(remainingSeconds), expiry.Due);
+            var expiresAfter = TimeSpan.FromSeconds(remainingSeconds);
 
             sourceClock.FailMonotonic = true;
             await Assert.ThrowsExactlyAsync<InvalidOperationException>(() => provider.RunAsync(stop.Token));
             Assert.AreEqual(MetricState.Stopped, attempted[^1].State);
             Assert.AreSame(fresh, subscription.Snapshot); // The earlier subscriber prevented STOP delivery.
             await stall.CancelAsync();
-            clock.Advance(expiry.Due);
-            expiry.Fire();
+            // The UI can recheck UTC before expiry without changing the displayed receipt.
+            // Wake each scheduled timer in order; an early withdrawal or a timer beyond the
+            // original budget must fail, even if a later reading would recover.
+            var elapsed = TimeSpan.Zero;
+            while (true)
+            {
+                Assert.IsTrue(expiry.Due > TimeSpan.Zero && elapsed + expiry.Due <= expiresAfter);
+                Assert.AreSame(fresh, subscription.Snapshot);
+                Assert.AreEqual(MetricConnectionState.Connected, subscription.ConnectionState);
+                Assert.IsFalse(updates.Reader.TryPeek(out _));
+                elapsed += expiry.Due;
+                clock.Advance(expiry.Due);
+                expiry.Fire();
+                if (elapsed == expiresAfter) break;
+                expiry = await clock.Next(stop.Token);
+            }
             Assert.IsNull(await updates.Reader.ReadAsync(stop.Token));
             Assert.AreEqual(MetricConnectionState.Waiting, subscription.ConnectionState);
             Assert.AreEqual(Id, subscription.Descriptor?.Id);
