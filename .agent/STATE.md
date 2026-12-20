@@ -1,6 +1,6 @@
 # State
 
-Updated 2026-12-19. Direction and release gates are in [ROADMAP](../docs/ROADMAP.md) and D-036. Work through [TASKS](TASKS.md) in priority order, one independently mergeable outcome at a time.
+Updated 2026-12-20. Direction and release gates are in [ROADMAP](../docs/ROADMAP.md) and D-036. Work through [TASKS](TASKS.md) in priority order, one independently mergeable outcome at a time.
 
 ## On main
 
@@ -13,6 +13,9 @@ Updated 2026-12-19. Direction and release gates are in [ROADMAP](../docs/ROADMAP
 
 ## Candidate and evidence
 
+- **20 December local cut, not main or a public release.** [Compact overview](../docs/UI_UX.md) keeps the measured-state label visible at 320 × 260 without hiding detail when text is enlarged. Hidden WinUI checks used the same content and viewport before and after; they did not test a physical second monitor. [Service startup](../docs/ARCHITECTURE.md) no longer starts a second child while the first is alive and still claiming its instance. An explicit Quit signals only that child during startup; an already adopted collector uses the scoped stop. Isolated Windows children, not the owner's collector, covered the early-stop path. A live but hung child is not forcibly terminated.
+- **Gaming session boundary.** A rolling display rate, mean or maximum is unavailable while its oldest sampled interval started before game confirmation. A session fixture excludes the previous 80 ms hitch and then recovers 50 FPS / 20 ms on valid frames. [Interval definitions and caveats](../docs/METRICS.md) keep P1 and real-game validation separate.
+- **Claude Code callback (opt-in).** A malformed raw percentage or Unix timestamp in one window now withdraws that pair without removing the independently valid window. [Fixture and pipe coverage](../docs/CLAUDE_STATUSLINE_CALLBACK.md) do not establish an active account balance. Wire-shape and future-reset limits still apply.
 - **19 December local branch**, not remote main. Escape returns from Compact or Second screen while leaving an open dialog in control. A separate [OpenRouter grant](../docs/OPENROUTER_DAILY.md) shows reported free-model requests left for the UTC day, not credits. Missing and expired readings remain absent. The OpenRouter route was checked with synthetic transport, a temporary database and real local IPC; no OpenRouter account was tested. [Quota acceptance](../docs/AUTOMATIC_QUOTA_ACCEPTANCE.md) distinguishes historical, current external and in-app checks.
 - A replay of archived frames through recording, reopening and History found the largest observed interval (108.477 ms). Two overlapping samples covered the same event; their end times are not the time of the frame. An independent local Intel 2.6.0 probe of a hidden test window made 338 Present calls but provided no displayed-frame evidence: all 31 polls correctly returned no P1 or interval. Neither check measures a personal game or the app's cost during play.
 - **Local development cut.** The unsigned portable `da3614f` was built separately from #188. It keeps an oversized overview reading readable, makes a missing optional second display a no-op, checks monitor stability during game attribution and excludes pre-session observations from new session totals. One malformed Claude Desktop percentage no longer removes the other valid window. Both executables and every extracted member were verified; these checks did not start the app in a personal profile. Do not equate this local tree with an integrated release.
