@@ -30,7 +30,15 @@ public partial class App : Application
             Environment.Exit(await VerifyFeaturedReading(Environment.GetCommandLineArgs()[1] == "--capture-feature"));
             return;
         }
-        if (Environment.GetCommandLineArgs() is not [_, "--verify"]) Environment.Exit(2);
+        if (Environment.GetCommandLineArgs() is not [_, "--verify" or "--verify-compact" or "--capture-compact"])
+            Environment.Exit(2);
+        var mode = Environment.GetCommandLineArgs()[1];
+        if (mode != "--verify" && !CompactDesktopGuard.CanRun())
+        {
+            Console.Error.WriteLine("Compact keyboard checks require a separate, inactive Windows desktop.");
+            Environment.Exit(5);
+            return;
+        }
         var evidence = Directory.CreateTempSubdirectory("Cerith-EscapeSmoke-").FullName;
         using var limit = new Timer(_ => Environment.Exit(4), null, 30000, Timeout.Infinite);
         try
@@ -40,11 +48,14 @@ public partial class App : Application
                 """{"version":1,"enabled":["gaming","codex"]}""");
             var policy = SourcePermissions.Load(evidence);
             var fixture = new MainWindow(policy);
-            int checks = fixture.VerifyPresentationEscape();
+            string? shots = mode == "--capture-compact" ? Directory.CreateTempSubdirectory("Cerith-CompactKeyboard-").FullName : null;
+            int checks = mode == "--verify" ? fixture.VerifyPresentationEscape()
+                : await fixture.VerifyCompactKeyboard(Seed, Capture, shots);
+            if (shots != null) Console.WriteLine(shots);
             Console.WriteLine($"PASS {checks} checks (hidden WinUI surface)");
             Environment.ExitCode = 0;
         }
-        catch (Exception ex) { Console.Error.WriteLine(ex.Message); Environment.ExitCode = 1; }
+        catch (Exception ex) { Console.Error.WriteLine(ex); Environment.ExitCode = 1; }
         finally
         {
             File.Delete(Path.Combine(evidence, "Cerith", "sources.json"));

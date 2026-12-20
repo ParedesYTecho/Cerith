@@ -53,3 +53,10 @@ hidden preview reports the actual visible reset value and type size, and checks
 the automation peer's accessible name and the exact tooltip. Quota balances
 must retain their usual size. Both modes use the same 360×340 and 360×480
 viewport and identical synthetic snapshots; blank states do not invent dates.
+
+## Keyboard access to Compact readings
+
+Run the built fixture with `--verify-compact` only from a deliberately isolated Windows test desktop that is not the input desktop, without switching the user's desktop. The runner must create a fresh desktop named `Cerith-CompactQA-<32 hexadecimal UUID digits>`, start the child on it, and give the child its exact name in `CERITH_COMPACT_QA_DESKTOP`. Setting the variable alone does not grant permission to use the current desktop. Do not select or activate the QA desktop. `--capture-compact` captures the same synthetic readings and prints the output path. Both modes refuse to construct a window if they cannot establish separation from the input desktop. A hidden window or `Start-Process -WindowStyle Hidden` does not provide that isolation.
+The fixture follows the WinUI focus order with two synthetic readings in Gaming and AI, at 260 × 170 and 300 × 250. It checks that focusing the scroll target, fitting the window again, and Escape do not strand focus or add a Tab stop when there is nothing to scroll. It checks the arranged scroll range via the native control, not physical keyboard delivery or Narrator speech.
+
+For a console-only negative check, run `Test-CompactDesktopGuard.ps1` in PowerShell 7 with no QA desktop configured. It tests name matching and native refusal without opening WinUI. This does not verify keyboard navigation.

@@ -502,8 +502,16 @@ public sealed partial class MainWindow : Window
         NormalActions.Visibility = NormalShell.Visibility;
         CompactActions.Visibility = CompactShell.Visibility;
         Wordmark.Visibility = NormalShell.Visibility;
-        if (!_compact)
+        if (_compact)
         {
+            CompactShell.LayoutUpdated += UpdateCompactKeyboardScroll;
+            CompactShell.LostFocus += UpdateCompactKeyboardScroll;
+        }
+        else
+        {
+            CompactShell.LayoutUpdated -= UpdateCompactKeyboardScroll;
+            CompactShell.LostFocus -= UpdateCompactKeyboardScroll;
+            CompactShell.IsTabStop = false;
             CompactPinButton.IsChecked = false;
             if (AppWindow.Presenter is OverlappedPresenter presenter)
                 presenter.IsAlwaysOnTop = false;
@@ -520,6 +528,17 @@ public sealed partial class MainWindow : Window
             CompactReturnTarget.Focus(focus);
             ScheduleOverviewPage();
         }
+    }
+
+    private void UpdateCompactKeyboardScroll(object? sender, object args)
+    {
+        if (_closing || !_compact) return;
+        // Content may start wrapping without a window resize. If it fits again while
+        // being read, keep focus there until the user leaves, never activate another target.
+        bool reachable = CompactShell.ViewportHeight > 0 && CompactShell.ScrollableHeight > 0;
+        if (!reachable && CompactShell.IsTabStop && CompactShell.XamlRoot is { } root)
+            reachable = ReferenceEquals(FocusManager.GetFocusedElement(root), CompactShell);
+        if (CompactShell.IsTabStop != reachable) CompactShell.IsTabStop = reachable;
     }
 
     private void OnTogglePin(object sender, RoutedEventArgs args)
