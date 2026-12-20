@@ -6,6 +6,7 @@ using System.IO.Pipes;
 using System.Linq;
 using System.Text;
 using System.Text.Json;
+using System.Text.Json.Nodes;
 using System.Threading;
 using System.Threading.Tasks;
 using Cerith.Core;
@@ -86,6 +87,43 @@ public sealed class ClaudeStatusLineRelayTests
         using var gateway = JsonDocument.Parse("""{"rate_limits":{"spend_limit":{"used_percentage":89}}}""");
         state.Receive(Route.Filter(gateway.RootElement), At);
         Assert.IsTrue(state.Read(At).All(r => r.Value is null && r.State == MetricState.Unavailable));
+    }
+
+    [TestMethod]
+    [DataRow("five_hour", "seven_day", """{"used_percentage":101,"resets_at":1797168600}""")]
+    [DataRow("seven_day", "five_hour", """{"used_percentage":75,"resets_at":"private"}""")]
+    [DataRow("five_hour", "seven_day", "null")]
+    [DataRow("seven_day", "five_hour", """{"used_percentage":75}""")]
+    public void OneMalformedInputWindowWithdrawsOnlyItsOwnValues(string badKey, string goodKey, string bad)
+    {
+        var clock = new MonotonicClock();
+        var state = new StatusLineRelay.Receipts(Route, clock);
+        var original = Frame(At);
+        state.Receive(original, At);
+        var before = state.Read(At);
+        var raw = JsonNode.Parse(original)!;
+        raw["rate_limits"]![badKey] = JsonNode.Parse(bad);
+        using var input = new MemoryStream(JsonSerializer.SerializeToUtf8Bytes(raw));
+
+        clock.Elapsed = TimeSpan.FromMinutes(1);
+        var filtered = Route.ReadFrame(input);
+        using var projected = JsonDocument.Parse(filtered);
+        Assert.AreEqual(1, projected.RootElement.GetProperty("rate_limits").GetPropertyCount());
+        state.Receive(filtered, At.AddMinutes(1));
+        var after = state.Read(At.AddMinutes(1));
+        foreach (var old in before)
+        {
+            var current = after.Single(row => row.MetricId == old.MetricId);
+            if (old.MetricId.Value.Contains(goodKey, StringComparison.Ordinal))
+                Assert.AreSame(old, current, "A sibling error must not refresh an unchanged receipt.");
+            else
+                Assert.IsNull(current.Value, "Neither the old percentage nor its reset may survive.");
+        }
+
+        // A redraw of the same original values cannot bring the withdrawn pair back.
+        state.Receive(original, At.AddMinutes(1));
+        Assert.IsTrue(state.Read(At.AddMinutes(1)).Where(row =>
+            row.MetricId.Value.Contains(badKey, StringComparison.Ordinal)).All(row => row.Value is null));
     }
 
     [TestMethod]
@@ -316,7 +354,8 @@ public sealed class ClaudeStatusLineRelayTests
         try
         {
             await using var frames = client.ReadSnapshotsAsync(stop.Token).GetAsyncEnumerator();
-            using var input = new MemoryStream(Frame(start));
+            // The independent weekly meter is malformed; five-hour still travels through the actual pipes.
+            using var input = new MemoryStream(Frame(start, week: 101m));
             Assert.AreEqual(0, await Route.ForwardAsync(input, endpoint));
             Assert.IsTrue(await frames.MoveNextAsync());
             var sample = frames.Current;
