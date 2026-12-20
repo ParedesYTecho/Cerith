@@ -603,6 +603,53 @@ public sealed class MetricSubscriptionTests
         } finally { stop.Cancel(); await run.WaitAsync(TimeSpan.FromSeconds(5)); }
     }
     [TestMethod]
+    public async Task CancellingDuringSecondDailyClockWaitClosesSilentPipe()
+    {
+        using var stop = new CancellationTokenSource();
+        using var watchdog = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+        var clock = new FrameClock(allowUtc: true);
+        var name = Name();
+        using var peer = Peer(name);
+        var accepted = Accept(peer, DailyDescriptor(), watchdog.Token);
+        var subscription = new MetricSubscription(OpenRouterDaily.Remaining, new(), name, clock);
+        var updates = Channel.CreateUnbounded<MetricSnapshot?>();
+        subscription.Updated += row => updates.Writer.TryWrite(row.Snapshot);
+        var run = subscription.RunAsync(stop.Token);
+        try
+        {
+            Assert.AreEqual(OpenRouterDaily.Remaining, await accepted);
+            Assert.IsNull(await updates.Reader.ReadAsync(watchdog.Token));
+            await MetricIpcProtocol.WriteSnapshotAsync(peer, DailySnapshot(clock.GetUtcNow(), 38), watchdog.Token);
+            Assert.AreEqual(38L, (await updates.Reader.ReadAsync(watchdog.Token))!.Value!.Value.AsInt64());
+
+            var first = await clock.Next(watchdog.Token);
+            clock.Advance(first.Due);
+            first.Fire();
+            var second = await clock.Next(watchdog.Token);
+            Assert.IsFalse(second.Disposed.IsCompleted);
+
+            // Neither the clock nor the server unblocks the pending read.
+            stop.Cancel();
+            await run.WaitAsync(watchdog.Token);
+            await second.Disposed.WaitAsync(watchdog.Token);
+            Assert.AreEqual(0, await peer.ReadAsync(new byte[1], watchdog.Token));
+            Assert.IsNull(subscription.Snapshot);
+            Assert.IsNull(subscription.Descriptor);
+            Assert.AreEqual(MetricConnectionState.Unavailable, subscription.ConnectionState);
+            Assert.IsFalse(subscription.IsReading(OpenRouterDaily.Remaining, name));
+            second.Fire();
+            Assert.IsFalse(updates.Reader.TryRead(out _));
+            Assert.IsFalse(clock.HasTimer);
+        }
+        finally
+        {
+            stop.Cancel();
+            peer.Dispose();
+            await run.WaitAsync(TimeSpan.FromSeconds(5));
+        }
+    }
+
+    [TestMethod]
     public async Task AGenericIdWithTheDailySourceIsUnaffected()
     {
         using var stop = new CancellationTokenSource(TimeSpan.FromSeconds(10));
