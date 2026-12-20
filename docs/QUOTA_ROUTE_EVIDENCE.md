@@ -101,8 +101,16 @@ source. In particular a rate-limit reset is not necessarily a renewal.
 | [ElevenLabs](https://elevenlabs.io/docs/api-reference/user/subscription/get) | `GET /v1/user/subscription`: character count, limit and optional Unix reset. | Docs: distinguish characters from model tokens and overage settings. Need a safe owner and field projection. |
 | [Jina AI](https://jina.ai/reader/) | API Key & Billing exposes per-key usage history and remaining tokens. | Docs: dashboard only in this review. A rate tier is not that balance. No browser key entry or harvesting. |
 | [Runway](https://docs.dev.runwayml.com/api/) | API version `2024-11-06`, `GET /v1/organization` provides credits and tier. Model/day usage is a separate, delayed report. | Docs: require the API organization and version. Do not substitute app credits or a model-specific balance. |
-| [Tavily](https://docs.tavily.com/documentation/api-reference/endpoint/usage) | `GET /usage`: key usage and limit, account plan and pay-as-you-go counters, separate tool details. | Docs: validate key and account scope. Never add nested usage to its own total. |
+| [Tavily](https://docs.tavily.com/documentation/api-reference/endpoint/usage) | `GET /usage`: key usage and limit, account plan and pay-as-you-go counters, separate tool details. | Docs only. The key meter is a viable read, not an account balance; see [scope and rollout gates](#tavily-usage). |
 | [Voyage AI](https://docs.voyageai.com/docs/rate-limits) | Organization and project throughput controls for embedding and reranking. | Docs: distinguish the binding level. Published caps alone cannot produce a current remaining metric. |
+
+### Tavily usage
+
+Checked 20 December 2026 against the [API reference](https://docs.tavily.com/documentation/api-reference/endpoint/usage). One authenticated GET can report the calling key's `key.usage` (credits used) and its optional cap. A new monitor-only key reports **its own** usage, not the combined use of other keys. The organization plan counters are separate. Do not add PAYGO or per-tool counters to either total, or describe the difference between a key's cap and use as spendable account credit.
+
+The response documents neither a workspace identifier nor a reset timestamp. [Moving the same key](https://docs.tavily.com/documentation/platform/managing-organizations) to another workspace clears its counter; an annual plan can also have monthly key budgets. A key fingerprint therefore cannot justify a continuous history across polls. An initial adapter can show a timestamped current reading without history or reset prediction. Missing caps and usage above a lowered cap must not become an unlimited balance or an error on the reported usage.
+
+**Acquisition status: documented, not implemented or live-tested.** Use a separate opt-in and dedicated credential; do not inherit an agent's key. Only the fixed usage endpoint is needed, without a project override, searches or logs. [Rate limits](https://docs.tavily.com/documentation/rate-limits) allow 10 usage reads per 10 minutes; share a poll across views, leave headroom and honor Retry-After. This is a request throttle, not the user's credit window. The [pricing docs](https://docs.tavily.com/documentation/api-credits) do not explicitly establish a zero-credit price for this GET. No real call was made to test it. [CLI status](https://docs.tavily.com/documentation/tavily-cli) reports authentication, not this meter.
 
 ## Promotion to runtime
 
