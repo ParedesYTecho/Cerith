@@ -417,9 +417,9 @@ public sealed partial class MainWindow : Window
         var guidance = _installed is { } prepared ? WorkspaceState(prepared.View(_workspace)) : WorkspaceViewState.ChooseSources;
         var hint = guidance switch
         {
-            WorkspaceViewState.ChooseSources => game
-                ? "Open Sources to choose hardware and gaming readings."
-                : "Open Sources to choose AI quota or activity readings.",
+            WorkspaceViewState.ChooseSources => "In Sources, enable " +
+                (game ? "Hardware or Gaming" : "an AI source") +
+                ". Use Cerith's Save and restart. Only reported readings appear.",
             WorkspaceViewState.CheckSources => "Open Sources to check the saved choices.",
             WorkspaceViewState.ConfirmSources => "Waiting for the local service to confirm your sources.",
             WorkspaceViewState.ConfigureMetrics when _baseline.State is CompositionLoadState.Missing or CompositionLoadState.Valid

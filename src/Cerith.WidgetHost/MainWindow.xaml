@@ -98,7 +98,8 @@
             </Grid>
             <Grid Grid.Row="1">
                 <ScrollViewer x:Name="SourceIntro" Visibility="Collapsed" VerticalContentAlignment="Center"
-                              VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+                              VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled"
+                              IsTabStop="True" AutomationProperties.Name="Workspace guidance">
                     <StackPanel Spacing="8">
                         <TextBlock x:Name="WorkspaceTitle" FontSize="20" FontWeight="SemiBold"
                                    TextWrapping="Wrap" AutomationProperties.HeadingLevel="Level1"
