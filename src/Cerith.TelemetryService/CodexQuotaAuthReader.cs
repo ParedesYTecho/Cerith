@@ -144,7 +144,10 @@ internal sealed class CodexQuotaAuthReader
 
         var configPath = Path.Combine(home, "config.toml");
         if (!File.Exists(configPath)) return false;
-        var config = new UTF8Encoding(false, true).GetString(ReadBounded(configPath));
+        var bytes = ReadBounded(configPath);
+        string config;
+        try { config = new UTF8Encoding(false, true).GetString(bytes); }
+        finally { CryptographicOperations.ZeroMemory(bytes); }
         if (config.Contains("\"\"\"", StringComparison.Ordinal) ||
             config.Contains("'''", StringComparison.Ordinal)) return true;
         var root = true;
@@ -400,17 +403,34 @@ internal sealed class CodexQuotaAuthReader
     private static byte[] ReadBounded(string path)
     {
         using var stream = new FileStream(path, FileMode.Open, FileAccess.Read,
-            FileShare.ReadWrite | FileShare.Delete, 8192, FileOptions.SequentialScan);
-        using var output = new MemoryStream(Math.Min((int)Math.Min(stream.Length, MaxFileBytes), 8192));
-        var buffer = new byte[8192];
-        while (true)
+            FileShare.ReadWrite | FileShare.Delete, bufferSize: 1, FileOptions.SequentialScan);
+        return ReadBounded(stream);
+    }
+
+    internal static byte[] ReadBounded(Stream stream)
+    {
+        var length = stream.Length;
+        if (length is < 0 or > MaxFileBytes) throw new InvalidDataException();
+
+        // These files are polled repeatedly and may be rotated by their owner.
+        // Read into the caller's wipeable array; never accept an incomplete or growing read.
+        var bytes = new byte[(int)length];
+        try
         {
-            var read = stream.Read(buffer, 0, buffer.Length);
-            if (read == 0) break;
-            if (output.Length + read > MaxFileBytes) throw new InvalidDataException();
-            output.Write(buffer, 0, read);
+            for (var offset = 0; offset < bytes.Length;)
+            {
+                var count = stream.Read(bytes, offset, bytes.Length - offset);
+                if (count == 0) throw new InvalidDataException();
+                offset += count;
+            }
+            if (stream.ReadByte() != -1) throw new InvalidDataException();
+            return bytes;
         }
-        return output.ToArray();
+        catch
+        {
+            CryptographicOperations.ZeroMemory(bytes);
+            throw;
+        }
     }
 
     private static bool TryGetBoundedString(JsonElement parent, string name, int maximumLength, out string value)
