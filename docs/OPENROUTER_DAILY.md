@@ -63,8 +63,9 @@ keeping an unlimited receipt log. If the provider withdrawal was missed, reopeni
 quota reader clears its clock anchor, or the next later observation replaces it.
 A recognized provider status (unavailable, error or stopped) withdraws the
 previous receipt and shows no count. Even on a silent
-pipe, the count expires when the dispatcher handles the timeout. A clock
-change during silence does not move that timer. The temporary preview
+pipe, the widget checks UTC at most ten seconds apart while the dispatcher
+is running. A different UTC day, a future observation or an expired receipt
+clears the count. Clock changes cannot extend its original monotonic deadline. The temporary preview
 reflects expiry on its next refresh (normally once a second).
 
 Changes to the selected credential clear the reading, cancel pending work

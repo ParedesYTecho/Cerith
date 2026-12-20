@@ -508,7 +508,7 @@ public sealed class MetricSubscriptionTests
 
             await Send(receipt);
             var first = await clock.Next(stop.Token);
-            Assert.AreEqual(TimeSpan.FromMinutes(2), first.Due);
+            Assert.AreEqual(TimeSpan.FromSeconds(10), first.Due);
             Assert.AreEqual(0L, (await updates.Reader.ReadAsync(stop.Token))!.Value!.Value.AsInt64());
             clock.Advance(TimeSpan.FromSeconds(110));
             clock.AdjustUtc(TimeSpan.FromSeconds(-1));
@@ -523,6 +523,50 @@ public sealed class MetricSubscriptionTests
             await Send(receipt);
             Assert.IsNull(await updates.Reader.ReadAsync(stop.Token));
             Assert.IsFalse(clock.HasTimer);
+        }
+        finally { stop.Cancel(); await run.WaitAsync(TimeSpan.FromSeconds(5)); }
+    }
+
+    [TestMethod]
+    [DataRow(3600)]
+    [DataRow(-3600)]
+    [DataRow(150)]
+    public async Task SilentDailyPipeWithdrawsInvalidUtcReceiptAndKeepsTheRead(int jumpSeconds)
+    {
+        using var stop = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+        var clock = new FrameClock(allowUtc: true);
+        clock.Advance(TimeSpan.FromHours(23) + TimeSpan.FromMinutes(57));
+        var name = Name();
+        using var peer = Peer(name);
+        var accepted = Accept(peer, DailyDescriptor(), stop.Token);
+        var subscription = new MetricSubscription(OpenRouterDaily.Remaining, new(), name, clock);
+        var updates = Channel.CreateUnbounded<MetricSnapshot?>();
+        subscription.Updated += row => updates.Writer.TryWrite(row.Snapshot);
+        var run = subscription.RunAsync(stop.Token);
+        var observed = clock.GetUtcNow();
+        try
+        {
+            await accepted.WaitAsync(stop.Token);
+            Assert.IsNull(await updates.Reader.ReadAsync(stop.Token));
+            await MetricIpcProtocol.WriteSnapshotAsync(peer, DailySnapshot(observed, 38L), stop.Token);
+            Assert.AreEqual(38L, (await updates.Reader.ReadAsync(stop.Token))!.Value!.Value.AsInt64());
+            var check = await clock.Next(stop.Token);
+            Assert.IsTrue(check.Due > TimeSpan.Zero && check.Due <= TimeSpan.FromSeconds(10));
+            clock.Advance(check.Due);
+            check.Fire();
+            var again = await clock.Next(stop.Token);
+            Assert.IsFalse(updates.Reader.TryRead(out _));
+            clock.AdjustUtc(TimeSpan.FromSeconds(jumpSeconds));
+            clock.Advance(again.Due);
+            again.Fire();
+            Assert.IsNull(await updates.Reader.ReadAsync(stop.Token));
+            Assert.AreEqual(MetricConnectionState.Waiting, subscription.ConnectionState);
+            clock.AdjustUtc(TimeSpan.FromSeconds(-jumpSeconds));
+            await MetricIpcProtocol.WriteSnapshotAsync(peer, DailySnapshot(observed, 38L), stop.Token);
+            Assert.IsNull(await updates.Reader.ReadAsync(stop.Token));
+            clock.Advance(TimeSpan.FromSeconds(1));
+            await MetricIpcProtocol.WriteSnapshotAsync(peer, DailySnapshot(clock.GetUtcNow(), 37L), stop.Token);
+            Assert.AreEqual(37L, (await updates.Reader.ReadAsync(stop.Token))!.Value!.Value.AsInt64());
         }
         finally { stop.Cancel(); await run.WaitAsync(TimeSpan.FromSeconds(5)); }
     }
@@ -585,7 +629,7 @@ public sealed class MetricSubscriptionTests
             await MetricIpcProtocol.WriteSnapshotAsync(peer, previous, stop.Token);
             Assert.AreEqual(38L, (await updates.Reader.ReadAsync(stop.Token))!.Value!.Value.AsInt64());
             var first = await clock.Next(stop.Token);
-            Assert.AreEqual(TimeSpan.FromMinutes(2), first.Due);
+            Assert.AreEqual(TimeSpan.FromSeconds(10), first.Due);
 
             clock.Advance(TimeSpan.FromSeconds(110));
             clock.AdjustUtc(TimeSpan.FromSeconds(-3));

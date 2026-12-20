@@ -17,6 +17,7 @@ internal enum MetricConnectionState { Connecting, Waiting, Connected, Unavailabl
 internal sealed class MetricSubscription(MetricId metricId, MetricConnectionAttempt connectionAttempt, string pipeName,
     TimeProvider? frameClock = null)
 {
+    private static readonly TimeSpan DailyClockCheck = TimeSpan.FromSeconds(10);
     private static readonly TimeSpan FrameSilence = TimeSpan.FromSeconds(2);
     private readonly TimeProvider _clock = frameClock ?? TimeProvider.System;
     private int _running;
@@ -69,14 +70,20 @@ internal sealed class MetricSubscription(MetricId metricId, MetricConnectionAtte
                     {
                         var next = frames.MoveNextAsync();
                         bool received = deadline is { } active && active.Budget > TimeSpan.Zero
-                            ? await WaitForUpdateAsync(next.AsTask(), active.Start, active.Budget, cancellationToken)
+                            ? await WaitForUpdateAsync(next.AsTask(), active, cancellationToken)
                             : await next;
                         if (!received) break;
                         cancellationToken.ThrowIfCancellationRequested();
                         Descriptor = daily && !OpenRouterDaily.MatchesDescriptor(client.Descriptor) ? null : client.Descriptor;
                         var candidate = frames.Current;
                         var accepted = true;
-                        if (daily) accepted = AcceptDaily(candidate, ref dailyReceipt, out deadline);
+                        if (daily)
+                        {
+                            // Expiry on a silent pipe retires this receipt even if UTC is corrected again.
+                            if (Snapshot is null && deadline is { DailyReceipt: not null } expired)
+                                dailyReceipt = dailyReceipt with { Last = expired with { Budget = TimeSpan.Zero } };
+                            accepted = AcceptDaily(candidate, ref dailyReceipt, out deadline);
+                        }
                         else deadline = FrameDeadlineFor(candidate);
                         if (!accepted || deadline is { } current && current.Budget <= TimeSpan.Zero)
                         {
@@ -242,18 +249,30 @@ internal sealed class MetricSubscription(MetricId metricId, MetricConnectionAtte
     }
 
     private async ValueTask<bool> WaitForUpdateAsync(
-        Task<bool> next, long arrival, TimeSpan remainingAtArrival, CancellationToken stop)
+        Task<bool> next, DisplayDeadline deadline, CancellationToken stop)
     {
-        var elapsed = _clock.GetElapsedTime(arrival);
-        if (elapsed >= TimeSpan.Zero && elapsed < remainingAtArrival)
+        // Keep the original monotonic budget and the single outstanding MoveNext.
+        // UTC only shortens the budget for a daily counter, never for frame metrics.
+        while (!stop.IsCancellationRequested)
         {
+            var elapsed = _clock.GetElapsedTime(deadline.Start);
+            if (elapsed < TimeSpan.Zero || elapsed >= deadline.Budget) break;
+            var wait = deadline.Budget - elapsed;
+            if (deadline.DailyReceipt is not null && wait > DailyClockCheck) wait = DailyClockCheck;
             try
             {
-                var received = await next.WaitAsync(remainingAtArrival - elapsed, _clock);
+                var received = await next.WaitAsync(wait, _clock);
                 // After a pause the pipe can win the race with a delayed timer callback.
-                if (!received || _clock.GetElapsedTime(arrival) < remainingAtArrival) return received;
+                if (!received || _clock.GetElapsedTime(deadline.Start) < deadline.Budget) return received;
+                break;
             }
-            catch (TimeoutException) { }
+            catch (TimeoutException) when (!next.IsFaulted)
+            {
+                if (deadline.DailyReceipt is not { } observed) break;
+                var now = _clock.GetUtcNow();
+                if (now < observed || now.UtcDateTime.Date != observed.UtcDateTime.Date ||
+                    now - observed >= OpenRouterDaily.MaxReceiptAge) break;
+            }
         }
         // Expire only the display. Keep the descriptor, the pipe and the pending read.
         // A subsequent frame can recover without a new subscription or a fabricated sample.
