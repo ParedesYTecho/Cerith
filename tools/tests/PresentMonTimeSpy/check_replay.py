@@ -44,13 +44,51 @@ def require(condition, message):
         raise RuntimeError(message)
 
 
+def read_gold(source):
+    published = {}
+    for row in csv.DictReader(source):
+        t = float(row["poll-time"])
+        fps = float(row["PM_METRIC_DISPLAYED_FPS(1%)"])
+        require(math.isfinite(t) and t >= 0 and math.isfinite(fps) and fps > 0,
+                "Invalid gold poll time or P1")
+        published[t] = fps
+    return published
+
+
+def read_frames(source):
+    csv_rows = list(csv.DictReader(source))
+    require(len(csv_rows) == 2038 and len({r["SwapChainAddress"] for r in csv_rows}) == 1 and
+            all(r["Dropped"] == "0" and int(r["ProcessID"]) == PID for r in csv_rows),
+            "Unexpected offline frame population")
+    rows = [(float(r["TimeInSeconds"]), float(r["msBetweenDisplayChange"])) for r in csv_rows]
+    # Check before window selection: a NaN timestamp otherwise silently drops its row.
+    require(all(math.isfinite(t) and t >= 0 and math.isfinite(ms) and ms >= 0 for t, ms in rows),
+            "Invalid decoded present time or display interval")
+    return rows
+
+
 def oracle(rows, t):
     intervals = sorted(ms for present_time, ms in rows if t - 10 < present_time <= t)
+    require(intervals, "No decoded intervals in a P1 window")
     # Intel v2.6.0 selects by present-start QPC, interpolates P99 of intervals,
     # then takes its reciprocal. This fixture has no dropped frames.
     rank = (len(intervals) - 1) * 0.99
     lo, hi = math.floor(rank), math.ceil(rank)
-    return 1000 / (intervals[lo] + (rank - lo) * (intervals[hi] - intervals[lo]))
+    interval = intervals[lo] + (rank - lo) * (intervals[hi] - intervals[lo])
+    require(math.isfinite(interval) and interval > 0, "Invalid decoded P99 interval")
+    return 1000 / interval
+
+
+def compare(requested, readings, published, rows):
+    pairs = list(zip(requested, readings, strict=True))
+    short = [abs(v[0] - published[t]) for t, v in pairs]
+    long = [abs(v[1] - oracle(rows, t)) for t, v in pairs if t >= 11]
+    require(len(short) == 32 and len(long) == 23, "Wrong number of comparisons")
+    # max() does not reliably propagate a NaN later in the list.
+    require(all(math.isfinite(error) for error in short + long), "Nonfinite P1 difference")
+    short_max, long_max = max(short), max(long)
+    require(short_max < .001 and long_max < .001, "P1 outside 0.001 FPS tolerance")
+    return len(short), short_max, len(long), long_max
 
 
 def native_read(service_dir, etl, temp, requested):
@@ -158,7 +196,7 @@ def main():
         pinned(installed / relative, expected, "validated Intel PresentMon 2.6.0 x64 installation")
     cli = installed / "PresentMon/PresentMonConsoleApplication/PresentMon-2.6.0-x64.exe"
     with gold.open(encoding="utf-8-sig", newline="") as src:
-        published = {float(r["poll-time"]): float(r["PM_METRIC_DISPLAYED_FPS(1%)"]) for r in csv.DictReader(src)}
+        published = read_gold(src)
     times = sorted(published)
     requested = []
     for second in range(2, 34):
@@ -170,18 +208,11 @@ def main():
                         "--v1_metrics", "--output_file", out], check=True, timeout=30, cwd=temp,
                        stdout=subprocess.DEVNULL, creationflags=subprocess.CREATE_NO_WINDOW)
         with out.open(encoding="utf-8-sig", newline="") as src:
-            csv_rows = list(csv.DictReader(src))
-        require(len(csv_rows) == 2038 and len({r["SwapChainAddress"] for r in csv_rows}) == 1 and
-                all(r["Dropped"] == "0" and int(r["ProcessID"]) == PID for r in csv_rows),
-                "Unexpected offline frame population")
-        rows = [(float(r["TimeInSeconds"]), float(r["msBetweenDisplayChange"])) for r in csv_rows]
+            rows = read_frames(src)
         readings = native_read(installed / "PresentMonSharedService", etl, temp, requested)
-    short = [abs(v[0] - published[t]) for t, v in zip(requested, readings, strict=True)]
-    long = [abs(v[1] - oracle(rows, t)) for t, v in zip(requested, readings, strict=True) if t >= 11]
-    require(len(short) == 32 and len(long) == 23, "Wrong number of comparisons")
-    print(f"Gold 1 s / 500 ms: {len(short)} comparisons; max error {max(short):.9g} FPS")
-    print(f"Cerith query contract 10 s / 0 ms: {len(long)} comparisons; max error {max(long):.9g} FPS")
-    require(max(short) < .001 and max(long) < .001, "P1 outside 0.001 FPS tolerance")
+    short_count, short_max, long_count, long_max = compare(requested, readings, published, rows)
+    print(f"Gold 1 s / 500 ms: {short_count} comparisons; max error {short_max:.9g} FPS")
+    print(f"Cerith query contract 10 s / 0 ms: {long_count} comparisons; max error {long_max:.9g} FPS")
 
 
 if __name__ == "__main__":

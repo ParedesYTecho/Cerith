@@ -26,6 +26,12 @@ The trace has a single recorded swap chain and 2,038 present rows, no dropped fr
 | 1 s window, 500 ms offset | Intel's published dynamic gold at the same timestamps ([upstream test](https://github.com/GameTechDev/PresentMon/blob/v2.6.0/IntelPresentMon/PresentMonAPI2Tests/PacedPollingTests.cpp)) | 32 | 0.000010 FPS |
 | **10 s window, zero offset** (Cerith's registration) | A separate decode of that ETL with the installed command-line program. For the trailing ten seconds of present-start times, interpolate the 99th percentile of display intervals, then take 1,000 divided by that interval. | 23, after warm-up | less than 0.000001 FPS |
 
-The test fails if the population changes, a sample is absent, any value is nonfinite, the playback clock stalls, or the maximum absolute difference in either series reaches 0.001 FPS. Published gold for a **one-second** window is **not** reused as a ten-second reference. The long-window reference uses the same vendor's decoder, not a second hardware sensor.
+The test fails if the population changes, a sample is absent, a gold or decoded value, a native P1 or a per-point comparison is nonfinite, the playback clock stalls, or the maximum absolute difference in either series reaches 0.001 FPS. Published gold for a **one-second** window is **not** reused as a ten-second reference. The long-window reference uses the same vendor's decoder, not a second hardware sensor.
+
+The finite-value checks have a separate offline regression suite. It uses synthetic CSV and mock numeric answers, without Intel binaries or the recordings:
+
+```powershell
+python -B -m unittest discover -s tools/tests/PresentMonTimeSpy -p 'test_*.py'
+```
 
 **What remains untested here:** the first comparison controls replay timing. The second isolates the vendor layer of Cerith's P1 contract. It does **not** run the Cerith executable or its real PID selection, foreground detection, gates, metric bus, history or widget. It is not a test of frame generation, dropped frames, multiple chains, overlay cost, or physical gameplay on a user's machine. Do not label it as such.
