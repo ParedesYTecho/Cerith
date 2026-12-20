@@ -110,6 +110,60 @@ public sealed class MetricPresentationTests
     }
 
     [TestMethod]
+    [DataRow("cache_expired", "Cached reading expired")]
+    [DataRow("reset_elapsed", "Reported reset time passed")]
+    public void ValidCodexWithdrawalExplainsWhyButNeverDisplaysAValue(string code, string expected)
+    {
+        foreach (var idValue in new[]
+        {
+            "ai.codex.quota.primary.remaining", "ai.codex.quota.secondary.remaining",
+            "ai.codex.quota.primary.reset", "ai.codex.quota.secondary.reset"
+        })
+        {
+            var id = new MetricId(idValue);
+            var view = MetricPresentation.Create(new(id, "0.0"), null,
+                new(id, null, DateTimeOffset.UnixEpoch, MetricState.Unavailable, MetricConfidence.Unknown,
+                    "Codex.Usage.ReadOnly.v1", code));
+
+            Assert.AreEqual(expected, view.StateText, idValue);
+            Assert.AreEqual("—", view.ValueText);
+            Assert.AreEqual(MetricState.Unavailable, view.State);
+            Assert.AreEqual("Unknown", view.ConfidenceText);
+        }
+    }
+
+    [TestMethod]
+    [DataRow("ai.codex.quota.primary.remaining", "Codex.Usage.ReadOnly.v1", null, MetricState.Unavailable, "Unavailable")]
+    [DataRow("ai.codex.quota.primary.remaining", "Codex.Usage.ReadOnly.v1", "reset_elapsed_extra", MetricState.Unavailable, "Unavailable")]
+    [DataRow("ai.codex.quota.primary.remaining", "Codex.Usage.Other.v1", "reset_elapsed", MetricState.Unavailable, "Unavailable")]
+    [DataRow("ai.codex.quota.primary.remaining.other", "Codex.Usage.ReadOnly.v1", "cache_expired", MetricState.Unavailable, "Unavailable")]
+    [DataRow("ai.codex.quota.ordinary_usage_allowed", "Codex.Usage.ReadOnly.v1", "reset_elapsed", MetricState.Unavailable, "Unavailable")]
+    [DataRow("ai.codex.quota.banked_resets.available", "Codex.Usage.ReadOnly.v1", "cache_expired", MetricState.Unavailable, "Unavailable")]
+    [DataRow("ai.codex.quota.primary.remaining", "Codex.Usage.ReadOnly.v1", "reset_elapsed", MetricState.Error, "Error · reset_elapsed")]
+    [DataRow("ai.codex.quota.secondary.reset", "Codex.Usage.ReadOnly.v1", "source_disagreement", MetricState.Fresh, "Fresh")]
+    [DataRow("ai.codex.quota.primary.remaining", "Codex.Usage.ReadOnly.v1", "offline", MetricState.Stale, "Stale")]
+    public void UnrelatedCodexStatusesKeepTheirOwnMeaning(string idValue, string source, string? code,
+        MetricState state, string expected)
+    {
+        var id = new MetricId(idValue);
+        MetricValue? value = state switch
+        {
+            MetricState.Fresh => MetricValue.From(DateTimeOffset.UnixEpoch.AddDays(1)),
+            MetricState.Stale => MetricValue.From(0d),
+            _ => null
+        };
+        var view = MetricPresentation.Create(new(id, "0.0"), null,
+            new(id, value, DateTimeOffset.UnixEpoch, state,
+                value.HasValue ? MetricConfidence.Measured : MetricConfidence.Unknown, source, code));
+
+        Assert.AreEqual(expected, view.StateText);
+        Assert.AreEqual(state, view.State);
+        if (!value.HasValue) Assert.AreEqual("—", view.ValueText);
+        if (state == MetricState.Stale) Assert.AreEqual("0.0", view.ValueText);
+        if (state == MetricState.Fresh) Assert.AreNotEqual("—", view.ValueText);
+    }
+
+    [TestMethod]
     public void ResetShowsLocalInstantWithOffsetAndRetainsExactWindowOnStaleReading()
     {
         var reset = new DateTimeOffset(2026, 10, 25, 1, 15, 23, TimeSpan.Zero);

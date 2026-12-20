@@ -82,6 +82,20 @@ internal static class MetricPresentation
                 _ => stateText
             };
         }
+        else if (snapshot is
+            {
+                Source: "Codex.Usage.ReadOnly.v1", State: MetricState.Unavailable, Value: null,
+                MetricId.Value: "ai.codex.quota.primary.remaining" or "ai.codex.quota.secondary.remaining"
+                    or "ai.codex.quota.primary.reset" or "ai.codex.quota.secondary.reset"
+            })
+        {
+            stateText = snapshot.ErrorCode switch
+            {
+                "cache_expired" => "Cached reading expired",
+                "reset_elapsed" => "Reported reset time passed",
+                _ => stateText
+            };
+        }
         else if (ManualQuota.IsCallback(snapshot.MetricId, snapshot.Source))
         {
             stateText = snapshot.State == MetricState.Stale
