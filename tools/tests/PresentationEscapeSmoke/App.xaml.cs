@@ -73,6 +73,19 @@ public sealed partial class MainWindow
 
     internal int VerifyPresentationEscape()
     {
+        Root.Measure(new Windows.Foundation.Size(344, 331));
+        Root.Arrange(new Windows.Foundation.Rect(0, 0, 344, 331));
+        var row = _overview[0];
+        row.MinHeight = 600;
+        ShowOverviewPage();
+        if (OverviewNavigation.Visibility != Visibility.Visible || !OverviewScroll.IsTabStop ||
+            PreviousButton.Visibility != Visibility.Collapsed || NextButton.Visibility != Visibility.Collapsed ||
+            !PageText.Text.Contains("Scroll for details", StringComparison.Ordinal))
+            throw new InvalidOperationException("Single overflowing metric lacks scroll guidance.");
+        row.MinHeight = 0;
+        ShowOverviewPage();
+        if (OverviewNavigation.Visibility != Visibility.Collapsed || OverviewScroll.IsTabStop)
+            throw new InvalidOperationException("Scroll guidance stayed visible after the metric fit.");
         int checks = 0;
         void Require(bool pass, [CallerArgumentExpression(nameof(pass))] string? assertion = null)
         {

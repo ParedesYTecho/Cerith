@@ -298,7 +298,10 @@ public sealed partial class MainWindow : Window
         string page = $"Page {_page + 1}/{_pages.Length} · Metrics {start + 1}–{start + count}/{_overview.Count}";
         if (!fits) page = $"Page {_page + 1}/{_pages.Length} · Scroll for details";
         if (PageText.Text != page) PageText.Text = page;
-        OverviewNavigation.Visibility = _pages.Length > 1 ? Visibility.Visible : Visibility.Collapsed;
+        // A single oversized metric still needs a visible keyboard scrolling cue.
+        var multiple = _pages.Length > 1;
+        OverviewNavigation.Visibility = multiple || !fits ? Visibility.Visible : Visibility.Collapsed;
+        PreviousButton.Visibility = NextButton.Visibility = multiple ? Visibility.Visible : Visibility.Collapsed;
         PreviousButton.IsEnabled = _page > 0;
         NextButton.IsEnabled = _page + 1 < _pages.Length;
     }
