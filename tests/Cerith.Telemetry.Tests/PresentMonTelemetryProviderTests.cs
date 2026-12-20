@@ -183,6 +183,61 @@ public sealed class PresentMonTelemetryProviderTests
     }
 
     [TestMethod]
+    [DataRow(1040)]
+    [DataRow(1080)]
+    public async Task SessionExcludesWholeCrossingWindowAndRecoversWhenContained(int confirmed)
+    {
+        // QPC frequency 1000. One 80 ms hitch starts at 1000; confirmation is midway through it or at its end.
+        // At screen 2060 the nominal left boundary is 1060, but the oldest interval is 1000..1080.
+        // At screen 2080 it has expired; all 50 intervals are now in-session and exactly 20 ms.
+        var epoch = DateTimeOffset.UnixEpoch.AddDays(1);
+        var receipt = epoch.AddMilliseconds(confirmed);
+        var window = new PresentMonIntervalWindow(1000, 4096);
+        window.BeginPoll(2060, overflow: false);
+        window.Observe(1, 990, 0, 10, 20);
+        window.Observe(1, 1070, 0, 10, 80);
+        for (var screen = 1100; screen <= 2060; screen += 20)
+            window.Observe(1, (ulong)(screen - 10), 0, 10, 20);
+
+        PresentMonReading Read(int completed)
+        {
+            var r = window.Read(completed);
+            Assert.AreEqual(MetricState.Fresh, r.State);
+            var utc = epoch.AddMilliseconds(completed);
+            return new(r.State, r.Rate, r.Mean, P1State: MetricState.Fresh, P1Fps: 31,
+                IntervalObservedAt: utc - r.Age, MaximumIntervalMilliseconds: r.Maximum,
+                IntervalStartedAt: utc - r.StartAge);
+        }
+
+        var crossing = Read(2065);
+        Assert.AreEqual(80d, crossing.MaximumIntervalMilliseconds);
+        window.BeginPoll(2080, overflow: false);
+        window.Observe(1, 2070, 0, 10, 20);
+        var contained = Read(2085);
+        using var bus = new MetricBus(1);
+        using var capture = new FakeCapture(new(MetricState.Unavailable), crossing, contained);
+        using var provider = new PresentMonTelemetryProvider(new MetricRegistry(), bus, Environment.ProcessId,
+            _ => capture, _ => "ExampleGame", receiptClock: () => receipt);
+        await PublishAndReadAsync(provider, bus); // Confirm this session before the two windows arrive.
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(5));
+        receipt = epoch.AddMilliseconds(2065);
+        var maxTask = ReadNextAsync(bus, MaximumId, timeout.Token);
+        var first = await PublishAndReadAsync(provider, bus);
+        AssertValueless(first.Fps, FpsId, MetricState.Unavailable);
+        AssertValueless(first.FrameTime, FrameTimeId, MetricState.Unavailable);
+        AssertValueless(await maxTask, MaximumId, MetricState.Unavailable);
+        Assert.AreEqual(31d, first.P1.Value!.Value.AsDouble());
+
+        receipt = epoch.AddMilliseconds(2085);
+        maxTask = ReadNextAsync(bus, MaximumId, timeout.Token);
+        var second = await PublishAndReadAsync(provider, bus);
+        Assert.AreEqual(50d, second.Fps.Value!.Value.AsDouble());
+        Assert.AreEqual(20d, second.FrameTime.Value!.Value.AsDouble());
+        Assert.AreEqual(20d, (await maxTask).Value!.Value.AsDouble());
+        Assert.AreEqual(epoch.AddMilliseconds(2080), second.Fps.ObservedAt);
+    }
+
+    [TestMethod]
     public async Task UnavailableIntervalLeavesAnExplicitBreakInTheSameHistorySeries()
     {
         var start = DateTimeOffset.UnixEpoch.AddDays(1);

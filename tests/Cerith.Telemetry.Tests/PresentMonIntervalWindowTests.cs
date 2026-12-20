@@ -43,10 +43,13 @@ public sealed class PresentMonIntervalWindowTests
         window.BeginPoll(2060, overflow: false);
         for (var screen = 2020; screen <= 2060; screen += 20) Observe(window, screen);
         AssertFresh(window, 2060, 1000d / 21.2, 21.2, maximum: 80);
+        // The entire 1000..1080 crossing interval is included; the nominal left edge is 1060.
+        Assert.AreEqual(TimeSpan.FromMilliseconds(1067), window.Read(2067).StartAge!.Value);
 
         window.BeginPoll(2080, overflow: false);
         Observe(window, 2080);
         AssertFresh(window, 2080, 50, 20);
+        Assert.AreEqual(TimeSpan.FromMilliseconds(1007), window.Read(2087).StartAge!.Value);
     }
 
     [TestMethod]
@@ -231,6 +234,7 @@ public sealed class PresentMonIntervalWindowTests
         Assert.IsNull(result.Mean);
         Assert.IsNull(result.Maximum);
         Assert.IsNull(result.Age);
+        Assert.IsNull(result.StartAge);
         Assert.AreEqual(code, result.Code);
     }
 }

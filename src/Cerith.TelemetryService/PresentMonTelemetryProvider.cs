@@ -115,12 +115,13 @@ internal sealed class PresentMonTelemetryProvider : IDisposable
         var observedAt = _receiptClock();
         await PublishApplicationAsync(observedAt, cancellationToken).ConfigureAwait(false);
         var reading = _probation && !_targetStopped ? new PresentMonReading(MetricState.Unavailable) : _lastReading;
-        if (reading.IntervalObservedAt is DateTimeOffset sampleAt &&
-            _confirmedSessionAt is DateTimeOffset sessionAt && sampleAt < sessionAt)
+        // A window can end inside the session yet contain an entire pre-session hitch.
+        if ((reading.IntervalStartedAt ?? reading.IntervalObservedAt) is DateTimeOffset oldestAt &&
+            _confirmedSessionAt is DateTimeOffset sessionAt && oldestAt < sessionAt)
             reading = reading with
             {
                 State = MetricState.Unavailable, Fps = null, FrameTimeMilliseconds = null, MaximumIntervalMilliseconds = null,
-                ErrorCode = PresentMonIntervalWindow.Unverified, IntervalObservedAt = null
+                ErrorCode = PresentMonIntervalWindow.Unverified, IntervalObservedAt = null, IntervalStartedAt = null
             };
         var intervalObservedAt = reading.IntervalObservedAt ?? observedAt;
         await PublishAsync(_fps, reading.State, reading.Fps, reading.ErrorCode, intervalObservedAt, cancellationToken, IntervalWindow)
@@ -365,7 +366,8 @@ internal sealed class PresentMonTelemetryProvider : IDisposable
             averages.State == MetricState.Fresh ? reading.FrameTimeMilliseconds : null,
             averages.ErrorCode, p1.State, p1.Value, p1.ErrorCode, reading.HasRecentDisplayEvidence,
             averages.State == MetricState.Fresh ? reading.IntervalObservedAt : null,
-            averages.State == MetricState.Fresh ? reading.MaximumIntervalMilliseconds : null);
+            averages.State == MetricState.Fresh ? reading.MaximumIntervalMilliseconds : null,
+            averages.State == MetricState.Fresh ? reading.IntervalStartedAt : null);
     }
 
     private static bool IsFinitePositive(double? value) =>
