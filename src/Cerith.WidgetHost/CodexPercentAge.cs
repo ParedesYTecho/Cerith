@@ -21,8 +21,10 @@ internal sealed class CodexPercentAge(TimeProvider clock)
         if (frame.Source != CodexReceiptLifetime.Source) return frame;
         if (frame.State is not (MetricState.Fresh or MetricState.Stale))
         {
-            // Keep only a time fence. A replacement must postdate the invalidated observation
-            // and the collector's withdrawal; a backwards UTC step cannot revive either.
+            // Always clear the value. Advance the per-pipe fence only for a withdrawal that
+            // is not in the future at receipt; queued data can cross a backwards UTC step.
+            // A replacement must postdate the last accepted observation and any withdrawal
+            // that advanced the fence.
             if (frame.ObservedAt <= clock.GetUtcNow() &&
                 (_observed is not { } last || frame.ObservedAt > last))
                 _observed = frame.ObservedAt;

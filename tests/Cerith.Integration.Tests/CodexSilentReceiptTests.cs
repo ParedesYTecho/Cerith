@@ -169,6 +169,39 @@ public sealed class CodexSilentReceiptTests
         finally { await session.Stop(); }
     }
 
+    [TestMethod]
+    public async Task QueuedWithdrawalAfterClockRollbackClearsWithoutFencingOffNewReading()
+    {
+        using var session = new ReceiptPipe("primary");
+        try
+        {
+            await session.Open();
+            session.Clock.Advance(TimeSpan.FromHours(1));
+            var observed = session.Clock.GetUtcNow();
+            Assert.AreEqual(72d, (await session.Send(observed, 72))!.Value!.Value.AsDouble());
+            var activeTimer = await session.Timer();
+
+            session.Clock.Advance(TimeSpan.FromMinutes(1));
+            var queuedAt = session.Clock.GetUtcNow();
+            // Deliver the queued withdrawal after UTC rolls back, before the original value goes stale.
+            session.Clock.AdjustUtc(TimeSpan.FromSeconds(-90));
+            var withdrawn = await session.Send(queuedAt, null, MetricState.Unavailable, "reset_elapsed");
+            Assert.AreEqual(MetricState.Unavailable, withdrawn!.State);
+            Assert.IsNull(withdrawn.Value);
+            await activeTimer.Disposed.WaitAsync(session.Token);
+
+            session.Clock.Advance(TimeSpan.FromMinutes(1));
+            var reacquiredAt = session.Clock.GetUtcNow();
+            Assert.IsTrue(observed < reacquiredAt && reacquiredAt < queuedAt);
+            Assert.IsNull(await session.Send(observed, 72)); // No longer future-dated, but still retired.
+            var fresh = await session.Send(reacquiredAt, 19);
+            Assert.AreEqual(MetricState.Fresh, fresh!.State);
+            Assert.AreEqual(reacquiredAt, fresh.ObservedAt);
+            Assert.AreEqual(19d, fresh.Value!.Value.AsDouble());
+        }
+        finally { await session.Stop(); }
+    }
+
     private sealed class ReceiptPipe(string slot) : IDisposable
     {
         private readonly CancellationTokenSource _stop = new();
