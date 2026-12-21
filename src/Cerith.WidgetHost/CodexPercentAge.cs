@@ -21,7 +21,12 @@ internal sealed class CodexPercentAge(TimeProvider clock)
         if (frame.Source != CodexReceiptLifetime.Source) return frame;
         if (frame.State is not (MetricState.Fresh or MetricState.Stale))
         {
-            _observed = null; // A provider withdrawal can mark a clock or owner change.
+            // Keep only a time fence. A replacement must postdate the invalidated observation
+            // and the collector's withdrawal; a backwards UTC step cannot revive either.
+            if (frame.ObservedAt <= clock.GetUtcNow() &&
+                (_observed is not { } last || frame.ObservedAt > last))
+                _observed = frame.ObservedAt;
+            _initialAge = CodexReceiptLifetime.MaximumAge;
             _stale = false;
             return frame;
         }

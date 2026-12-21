@@ -158,18 +158,15 @@ public sealed class CodexSilentReceiptTests
             session.Clock.Advance(TimeSpan.FromMinutes(2) + TimeSpan.FromSeconds(1));
             Assert.IsNull(await session.Send(observed, 20));
             Assert.AreEqual(19d, (await session.Send(session.Clock.GetUtcNow(), 19))!.Value!.Value.AsDouble());
+
+            // The same subscriber can reconnect and accept the first current receipt despite a lower UTC.
+            session.Clock.AdjustUtc(TimeSpan.FromMinutes(-3));
+            await session.Reconnect();
+            var fresh = await session.Send(session.Clock.GetUtcNow(), 51);
+            Assert.AreEqual(MetricState.Fresh, fresh!.State);
+            Assert.AreEqual(51d, fresh.Value!.Value.AsDouble());
         }
         finally { await session.Stop(); }
-
-        // A new connection does not inherit the previous pipe's watermark.
-        using var reconnected = new ReceiptPipe("secondary");
-        try
-        {
-            await reconnected.Open();
-            Assert.AreEqual(MetricState.Fresh,
-                (await reconnected.Send(reconnected.Clock.GetUtcNow(), 51))!.State);
-        }
-        finally { await reconnected.Stop(); }
     }
 
     private sealed class ReceiptPipe(string slot) : IDisposable
@@ -184,14 +181,28 @@ public sealed class CodexSilentReceiptTests
         public Channel<MetricSnapshot?> Updates { get; } = Channel.CreateUnbounded<MetricSnapshot?>();
         public MetricSubscription Reading { get; private set; } = null!;
         public CancellationToken Token => _watch.Token;
+        private NamedPipeServerStream Peer() => new(_name, PipeDirection.InOut, 1, PipeTransmissionMode.Byte,
+            PipeOptions.Asynchronous | PipeOptions.CurrentUserOnly);
+
         public async Task Open()
         {
-            _server = new(_name, PipeDirection.InOut, 1, PipeTransmissionMode.Byte,
-                PipeOptions.Asynchronous | PipeOptions.CurrentUserOnly);
+            _server = Peer();
             Reading = new(_id, new(), _name, Clock);
             Reading.Updated += row => Updates.Writer.TryWrite(row.Snapshot);
             _loop = Reading.RunAsync(_stop.Token);
-            await _server.WaitForConnectionAsync(Token);
+            await Accept();
+        }
+        public async Task Reconnect()
+        {
+            _server!.Dispose();
+            Assert.IsNull(await Updates.Reader.ReadAsync(Token));
+            Assert.AreEqual(MetricConnectionState.Unavailable, Reading.ConnectionState);
+            _server = Peer();
+            await Accept();
+        }
+        private async Task Accept()
+        {
+            await _server!.WaitForConnectionAsync(Token);
             Assert.AreEqual(_id, await MetricIpcProtocol.ReadSubscribeAsync(_server, Token));
             await MetricIpcProtocol.WriteAcceptedAsync(_server,
                 new(_id, "Ordinary remaining", "quota_remaining", MetricValueKind.Double, unit: "%"), Token);
