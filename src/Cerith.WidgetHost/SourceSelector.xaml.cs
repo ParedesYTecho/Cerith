@@ -168,8 +168,8 @@ public sealed partial class SourceSelector : UserControl
     private static (string Name, string Detail) Describe(string id) => id switch
     {
         "hardware" => ("Hardware", "Read sensors, memory, disks, network counters, system battery charge and Windows uptime.\n" +
-            $"For a Gaming readout, open Configure metrics and add a {MetricComposition.UptimeExample.Kind} row. " +
-            $"Exact MetricId: system.battery.charge or {MetricComposition.UptimeExample.Id}; numeric format {MetricComposition.UptimeExample.Format}."),
+            "For battery charge, use Configure metrics > Gaming layouts > Add battery charge. " +
+            $"For uptime, add a {MetricComposition.UptimeExample.Kind} row with MetricId {MetricComposition.UptimeExample.Id} and format {MetricComposition.UptimeExample.Format}."),
         "gaming" => ("Gaming", "PresentMon can identify non-game foreground apps."),
         "opencode-activity" => ("OpenCode activity", "Read local model, provider, time and token counts."),
         "history" => ("Record local history", "Open or upgrade the database. Save eligible readings. Turning this off keeps past data."),

@@ -218,8 +218,9 @@ Storage read/write throughput is deferred pending validation and source review. 
 For CER-M8-002, a failed LHM inventory refresh after startup reports `Error` / `hardware_rediscovery_failed` without values for the registered GPU, storage and network metrics. CPU, RAM and uptime sampling continues. Network rates require two successful samples after the gap. This is covered by synthetic tests, not physical hotplug or standard-account validation.
 
 `system.battery.charge` is the charge remaining reported by Windows for the system,
-not a particular pack. Enable Hardware, then add a Text row for this ID (format
-`0`); the default layout does not change. An optional history recorder stores
+not a particular pack. With Hardware enabled, use **Configure metrics → Gaming
+layouts → Add battery charge** and **Save and apply**, or add a Text row for this
+ID (format `0`). The default layout does not change. An optional history recorder stores
 this percentage with source `Windows` and no device identifier. No runtime is
 calculated. [GetSystemPowerStatus](https://learn.microsoft.com/windows/win32/api/winbase/ns-winbase-system_power_status)
 reports whole percentages, including 0 and 100. No battery, unknown battery
