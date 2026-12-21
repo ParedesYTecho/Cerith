@@ -19,7 +19,7 @@ using Microsoft.VisualStudio.TestTools.UnitTesting;
 namespace Cerith.Integration.Tests;
 
 [TestClass]
-public sealed class MetricCompositionTests
+public sealed class MetricCompositionTests(TestContext testContext)
 {
     [TestMethod]
     public void QuotaPreviewShowsOnlyNewAutomaticGrantsInStableOrder()
@@ -233,7 +233,9 @@ public sealed class MetricCompositionTests
     [TestMethod]
     public async Task QuotaPageStopsOnRevocationOrCancellationAndNeverWritesToTheLayout()
     {
-        var fixture = Directory.CreateTempSubdirectory("cerith-quota-preview-");
+        var runDirectory = testContext.TestRunResultsDirectory;
+        Assert.IsNotNull(runDirectory);
+        var fixture = Directory.CreateDirectory(Path.Combine(runDirectory, $"cerith-quota-preview-{Guid.NewGuid():N}"));
         var store = new MetricCompositionStore(Path.Combine(fixture.FullName, "layout.db"));
         var full = new MetricComposition(Enumerable.Range(0, 16)
             .Select(i => new CompositionRow(CompositionKind.Text, $"test.{i}", "0.0")));
