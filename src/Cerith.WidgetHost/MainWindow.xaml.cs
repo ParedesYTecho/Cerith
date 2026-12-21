@@ -214,8 +214,9 @@ public sealed partial class MainWindow : Window
     private bool InCurrentWorkspace(MetricSubscription subscription) =>
         WidgetWorkspaceProjection.ForMetric(subscription.MetricId.Value) == _workspace;
 
-    private bool CanShowWorkspace => _installed?.View(_workspace).Details.IsEmpty == false &&
-        _workspacePolicy?.Enabled.Any(SourceSelector.CountsAsSource) == true;
+    private bool CanShowWorkspace => _installed?.View(_workspace) is { Details.IsEmpty: false } view &&
+        _workspacePolicy?.Enabled.Any(SourceSelector.CountsAsSource) == true &&
+        WorkspaceState(view) != WorkspaceViewState.ConfigureMetrics;
 
     private void ChangeWorkspace(WidgetWorkspace workspace)
     {
@@ -430,6 +431,8 @@ public sealed partial class MainWindow : Window
         var quotas = QuotaPages();
         if (!quotas.IsEmpty && guidance == WorkspaceViewState.ConfigureMetrics)
             hint = "Select Quotas to inspect an enabled source. " + hint;
+        if (guidance == WorkspaceViewState.ConfigureMetrics && _installed?.View(_workspace).Details.IsEmpty == false)
+            hint = "Your layout only contains readings from disabled sources. " + hint;
         WorkspacePicker.SetQuotas(quotas);
         WorkspacePicker.Visibility = OnScreen ? Visibility.Collapsed : Visibility.Visible;
         WorkspacePicker.IsEnabled = !_closing && !_busy;

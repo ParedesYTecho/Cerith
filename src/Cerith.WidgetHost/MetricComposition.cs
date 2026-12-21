@@ -111,6 +111,14 @@ internal sealed record QuotaPreset(string Grant, string Label, MetricComposition
             "ai.zcode.coding_plan.weekly.remaining_percent", "ai.zcode.coding_plan.tools.remaining_percent")
     ];
 
+    private static readonly ILookup<string, string> GrantsByRow = Presets
+        .SelectMany(page => page.Composition.Rows.Select(row => (row.Id, page.Grant)))
+        .ToLookup(entry => entry.Id, entry => entry.Grant, StringComparer.Ordinal);
+
+    // Unknown rows may belong to a custom source. Never hide them based on an ID prefix.
+    internal static bool MayMatchSource(string id, IReadOnlySet<string> enabled) =>
+        !GrantsByRow.Contains(id) || GrantsByRow[id].Any(enabled.Contains);
+
     private static QuotaPreset Page(string grant, string label, params string[] ids)
     {
         var dates = ReportedResets.Where(r => r.Grant == grant).Select(r => r.Id);

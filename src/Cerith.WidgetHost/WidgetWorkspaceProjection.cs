@@ -53,7 +53,10 @@ internal sealed record WidgetWorkspaceProjection(
             return WorkspaceViewState.ChooseSources;
         if (!runningConfirmsPolicy) return WorkspaceViewState.ConfirmSources;
         // Configured does not imply Fresh or even available. Keep the readout's own state.
-        return Details.IsEmpty ? WorkspaceViewState.ConfigureMetrics : WorkspaceViewState.Configured;
+        if (Details.IsEmpty || Workspace == WidgetWorkspace.Ai &&
+            !Overview.Any(row => QuotaPreset.MayMatchSource(row.Id, enabled)))
+            return WorkspaceViewState.ConfigureMetrics;
+        return WorkspaceViewState.Configured;
     }
 
     internal static WidgetWorkspace? CompactStartup(
