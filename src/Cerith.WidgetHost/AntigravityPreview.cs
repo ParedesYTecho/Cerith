@@ -1,5 +1,6 @@
 #nullable enable
 using System;
+using System.Collections.Generic;
 using System.Collections.Immutable;
 using System.Linq;
 using Cerith.Core;
@@ -15,22 +16,43 @@ internal readonly record struct AntigravityPreview(ImmutableArray<int> Rows, str
     internal static AntigravityPreview From(QuotaPreset page, Func<int, MetricDescriptor?> descriptor,
         Func<int, MetricSnapshot?> snapshot)
     {
-        bool expired = false, invalid = false, disabled = false;
-        bool Reported(int i)
+        var expiredAt = new Dictionary<string, DateTimeOffset>(StringComparer.Ordinal);
+        var candidates = new MetricSnapshot?[page.Composition.Rows.Length];
+        bool invalid = false, disabled = false;
+        for (int i = 0; i < candidates.Length; i++)
         {
             var d = descriptor(i);
             var s = snapshot(i);
             if (s is null || d is null || !page.CanDisplay(i, d) || d.Id != s.MetricId ||
-                !ManualQuota.IsCallback(d.Id, s.Source)) return false;
-            expired |= s.ErrorCode == "callback_expired";
+                !ManualQuota.IsCallback(d.Id, s.Source)) continue;
+
+            if (s is { State: MetricState.Unavailable, ErrorCode: "callback_expired" })
+            {
+                var group = Group(s.MetricId.Value);
+                if (!expiredAt.TryGetValue(group, out var previous) || previous < s.ObservedAt)
+                    expiredAt[group] = s.ObservedAt;
+            }
             invalid |= s.ErrorCode == "callback_invalid";
             disabled |= s.ErrorCode == "callback_revoked";
-            return s.State == MetricState.Stale && s.Value is { } v && v.Kind == d.ValueKind;
+            if (s.State == MetricState.Stale && s.Value is { } v && v.Kind == d.ValueKind)
+                candidates[i] = s;
         }
 
-        // Inspect every field once: count-only and reset-only windows are both legitimate.
-        var reported = Enumerable.Range(0, page.Composition.Rows.Length).Select(Reported).ToArray();
-        var rows = page.VisibleRows(i => reported[i]).Where(i => reported[i]).ToImmutableArray();
+        // Separate pipes can disagree for a tick. The relay stamps expiry at withdrawal,
+        // so an older or equal observation cannot prove recovery, even when it reports zero.
+        var recovered = new HashSet<string>(StringComparer.Ordinal);
+        for (int i = 0; i < candidates.Length; i++)
+        {
+            if (candidates[i] is not { } sample) continue;
+            var group = Group(sample.MetricId.Value);
+            if (!expiredAt.TryGetValue(group, out var retired)) continue;
+            if (sample.ObservedAt <= retired) candidates[i] = null;
+            else recovered.Add(group);
+        }
+
+        // Count-only and reset-only windows are both legitimate.
+        var rows = page.VisibleRows(i => candidates[i] is not null).Where(i => candidates[i] is not null).ToImmutableArray();
+        var expired = expiredAt.Keys.Any(group => !recovered.Contains(group));
         string? notice = disabled ? "Status line disabled. No quota reading is available."
             : invalid ? "The CLI sent an invalid quota update."
             : expired ? "An earlier CLI quota reading expired."
@@ -39,4 +61,6 @@ internal readonly record struct AntigravityPreview(ImmutableArray<int> Rows, str
         // arrive a render tick apart; never mix the notice with an older balance.
         return new(disabled || invalid ? [] : rows, notice);
     }
+
+    private static string Group(string id) => id[..id.LastIndexOf('.')];
 }
