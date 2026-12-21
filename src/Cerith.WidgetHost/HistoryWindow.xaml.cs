@@ -72,6 +72,7 @@ public sealed partial class HistoryWindow : Window
         };
         Metric.SelectionChanged += OnSelection;
         ActivityModel.SelectionChanged += OnSelection;
+        ActivityProvider.SelectionChanged += OnSelection;
         Span.SelectionChanged += OnSelection;
         Session.SelectionChanged += OnSelection;
         PointIndex.ValueChanged += (_, _) => ShowPoint();
@@ -111,7 +112,7 @@ public sealed partial class HistoryWindow : Window
         var action = _showActivity ? "Charts" : "AI activity";
         Activity.Content = action;
         AutomationProperties.SetName(Activity, action);
-        ActivityModel.Visibility = ActivityTitle.Visibility = _showActivity ? Visibility.Visible : Visibility.Collapsed;
+        ActivityProvider.Visibility = ActivityModel.Visibility = ActivityTitle.Visibility = _showActivity ? Visibility.Visible : Visibility.Collapsed;
         Metric.Visibility = Session.Visibility = _showActivity ? Visibility.Collapsed : Visibility.Visible;
         Reload();
         // A CSV preview may have scrolled to the bottom. Keep the same button and show the new view from its filters.
@@ -206,7 +207,8 @@ public sealed partial class HistoryWindow : Window
             if (_showActivity)
             {
                 var model = ActivityModel.SelectedItem as string;
-                var activity = await Task.Run(() => ActivityHistory.Read(_historyPath, _from, to, model));
+                var provider = ActivityProvider.SelectedItem as string;
+                var activity = await Task.Run(() => ActivityHistory.Read(_historyPath, _from, to, model, provider));
                 if (!_closed && !_pending) ShowActivity(activity, to);
                 return;
             }
@@ -332,6 +334,9 @@ public sealed partial class HistoryWindow : Window
             if (ActivityModel.ItemsSource is not string[] models || !models.SequenceEqual(activity.Models))
                 ActivityModel.ItemsSource = activity.Models;
             ActivityModel.SelectedItem = activity.Selected;
+            if (ActivityProvider.ItemsSource is not string[] providers || !providers.SequenceEqual(activity.Providers))
+                ActivityProvider.ItemsSource = activity.Providers;
+            ActivityProvider.SelectedItem = activity.SelectedProvider;
         }
         finally { _updating = false; }
 

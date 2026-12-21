@@ -50,8 +50,8 @@ public sealed class ActivityHistoryTests
         ];
     }
 
-    private ActivityHistory View(string? selected = null) =>
-        ActivityHistory.Read(FileName, Start, Start.AddMinutes(15), selected);
+    private ActivityHistory View(string? selected = null, string? provider = null) =>
+        ActivityHistory.Read(FileName, Start, Start.AddMinutes(15), selected, provider);
 
     [TestMethod]
     public void ShowsDistinctCompleteObservationsByCompletionTimeNotPollOrQuota()
@@ -157,6 +157,9 @@ public sealed class ActivityHistoryTests
 
         var view = View();
         CollectionAssert.AreEqual(new[] { ActivityHistory.AllModels, Model }, view.Models);
+        CollectionAssert.AreEqual(new[] { ActivityHistory.AllProviders, "openai" }, view.Providers);
+        Assert.ThrowsExactly<ArgumentException>(() => View(provider: "team-canary"));
+        Assert.ThrowsExactly<ArgumentException>(() => View(provider: "[redacted]"));
         Assert.AreEqual(4, view.Rows.Length);
         Assert.AreEqual(3, view.Rows.Count(row => row.Heading.Contains("Model hidden", StringComparison.Ordinal)));
         Assert.AreEqual(3, view.Rows.Count(row => row.Heading.Contains("Provider hidden", StringComparison.Ordinal)));
@@ -167,13 +170,40 @@ public sealed class ActivityHistoryTests
     }
 
     [TestMethod]
+    public void ReportedProviderAndModelIntersectWithoutLosingChoicesWhenRangeChanges()
+    {
+        using (var db = new SqliteHandle(FileName, false, 500))
+        {
+            Insert(db, 0, Model, "opencode");
+            Insert(db, 1, Other, "opencode");
+            Insert(db, 2, Model, "openai");
+            Insert(db, 3, Other, "openai");
+        }
+
+        Assert.AreEqual(4, View().Rows.Length);
+        Assert.AreEqual(2, View(provider: "opencode").Rows.Length);
+        var both = View(Model, "opencode");
+        Assert.AreEqual(1, both.Rows.Length);
+        StringAssert.Contains(both.Rows[0].Heading, Model);
+        StringAssert.EndsWith(both.Rows[0].Heading, "opencode");
+        CollectionAssert.AreEqual(new[] { ActivityHistory.AllProviders, "openai", "opencode" }, both.Providers);
+        CollectionAssert.Contains(both.Models, Other);
+
+        var narrow = ActivityHistory.Read(FileName, Start.AddMilliseconds(2), Start.AddSeconds(1), Model, "opencode");
+        Assert.AreEqual(0, narrow.Rows.Length);
+        Assert.AreEqual("opencode", narrow.SelectedProvider);
+        CollectionAssert.Contains(narrow.Providers, narrow.SelectedProvider);
+        StringAssert.Contains(narrow.Summary, "No observations matched");
+    }
+
+    [TestMethod]
     public void ModelFilterSearchesBeyondEightButNotPastTheNewest128()
     {
         using (var db = new SqliteHandle(FileName, false, 500))
         {
             db.Execute("BEGIN");
-            Insert(db, 0, "gemini-3.5-flash");
-            Insert(db, 1, Other);
+            Insert(db, 0, "gemini-3.5-flash", "anthropic");
+            Insert(db, 1, Other, "opencode");
             for (var i = 2; i < 129; i++) Insert(db, i, Model);
             db.Execute("COMMIT");
         }
@@ -182,6 +212,9 @@ public sealed class ActivityHistoryTests
         Assert.AreEqual(8, view.Rows.Length);
         StringAssert.Contains(view.Summary, "128");
         CollectionAssert.DoesNotContain(view.Models, "gemini-3.5-flash");
+        CollectionAssert.DoesNotContain(view.Providers, "anthropic");
+        Assert.AreEqual(0, View(provider: "anthropic").Rows.Length);
+        Assert.AreEqual(1, View(provider: "opencode").Rows.Length);
         Assert.AreEqual(1, View(Other).Rows.Length);
         Assert.AreEqual(0, View("gemini-3.5-flash").Rows.Length);
         var bounded = ActivityHistory.Read(FileName, Start, Start.AddMilliseconds(128), null);
