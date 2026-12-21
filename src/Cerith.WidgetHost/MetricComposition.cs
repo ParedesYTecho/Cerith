@@ -138,6 +138,8 @@ internal sealed record QuotaPreset(string Grant, string Label, MetricComposition
         return Presets.Where(p => added.Contains(p.Grant)).ToImmutableArray();
     }
 
+    internal bool IsResetRow(int index) => ResetOwner(Composition.Rows[index].Id) == Grant;
+
     internal bool CanDisplay(int index, MetricDescriptor? descriptor)
     {
         if (descriptor is null || descriptor.Id.Value != Composition.Rows[index].Id) return false;

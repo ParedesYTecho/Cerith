@@ -33,6 +33,8 @@ public sealed partial class MetricReadout : UserControl
         _offerPreview = offerPreview;
         InitializeComponent();
         if (!separator) Separator.Visibility = Visibility.Collapsed;
+        if (spec.Style == MetricPresentationStyle.QuotaReset)
+            ValueText.FontSize = 16; // Keep reported reset times secondary to quota values.
         if (overview)
         {
             _trend = new(new MetricRangeSpec(spec, 0, 100), overview: true);
@@ -97,6 +99,8 @@ public sealed partial class MetricReadout : UserControl
         StateText.Text = _trend is not null && showConfidence
             ? $"{presentation.StateText} · {presentation.ConfidenceText}" : presentation.StateText;
         ToolTipService.SetToolTip(StateText, subscription.Snapshot?.ErrorCode);
+        if (_spec.Style == MetricPresentationStyle.QuotaReset)
+            ToolTipService.SetToolTip(ValueText, presentation.ValueDetails);
         if (_trend is null) ConfidenceText.Text = presentation.ConfidenceText;
         VisualStateManager.GoToState(this, presentation.State switch
         {
@@ -106,7 +110,7 @@ public sealed partial class MetricReadout : UserControl
             _ => "Off"
         }, false);
         AutomationProperties.SetName(this,
-            $"{label}, {presentation.ValueText}, {presentation.StateText}, {presentation.ConfidenceText}");
+            $"{label}, {presentation.ValueDetails ?? presentation.ValueText}, {presentation.StateText}, {presentation.ConfidenceText}");
         PresentationChanged?.Invoke();
     }
 

@@ -3,6 +3,7 @@
 using System;
 using System.Buffers.Binary;
 using System.IO;
+using System.Linq;
 using System.Text;
 using System.Threading;
 using System.Threading.Tasks;
@@ -173,6 +174,68 @@ public sealed class MetricPresentationTests
             { WindowDuration = TimeSpan.FromMinutes(90) });
         Assert.AreEqual(reset.ToLocalTime().ToString("d MMM yyyy HH:mm:ss zzz"), result.ValueText);
         Assert.AreEqual("Stale · 90 min window", result.StateText);
+        Assert.IsNull(result.ValueDetails, "Generic timestamps retain the default presentation.");
+    }
+
+    [TestMethod]
+    public void ReportedResetUsesLocalDayAndKeepsExactTimeSeparateFromReceiptAge()
+    {
+        var zone = TimeZoneInfo.FindSystemTimeZoneById("Romance Standard Time");
+        var spanish = System.Globalization.CultureInfo.GetCultureInfo("es-ES");
+        var observed = new DateTimeOffset(2026, 12, 31, 22, 59, 0, TimeSpan.Zero);
+        var reset = new DateTimeOffset(2026, 12, 31, 23, 10, 23, TimeSpan.Zero).AddTicks(123);
+        var id = new MetricId("ai.codex.quota.primary.reset");
+        var descriptor = new MetricDescriptor(id, "Codex reset", "timestamp", MetricValueKind.DateTimeOffset);
+        var spec = new MetricPresentationSpec(id, "0.00", MetricPresentationStyle.QuotaReset);
+        var sample = new MetricSnapshot(id, MetricValue.From(reset), observed, MetricState.Stale, MetricConfidence.Measured)
+            { WindowDuration = TimeSpan.FromHours(5) };
+
+        var view = MetricPresentation.Create(spec, descriptor, sample, zone, spanish);
+        var month = spanish.DateTimeFormat.MonthGenitiveNames[0];
+        var shortMonth = spanish.DateTimeFormat.AbbreviatedMonthGenitiveNames[0];
+        Assert.AreEqual($"1 {shortMonth} 2027, 00:10:23", view.ValueText);
+        Assert.AreEqual($"1 {month} 2027 00:10:23.0000123 UTC+01:00", view.ValueDetails);
+        Assert.AreEqual("Stale · 5 h window", view.StateText);
+
+        var next = new MetricSnapshot(id, MetricValue.From(reset.AddTicks(1)), observed, MetricState.Stale, MetricConfidence.Measured)
+            { WindowDuration = TimeSpan.FromHours(5) };
+        var changed = MetricPresentation.Create(spec, descriptor, next, zone, spanish);
+        Assert.AreEqual(view.ValueText, changed.ValueText);
+        Assert.AreNotEqual(view, changed, "The accessible exact time must not be skipped when the short text is unchanged.");
+
+        var withdrawn = MetricPresentation.Create(spec, descriptor,
+            new(id, null, observed, MetricState.Unavailable, MetricConfidence.Unknown), zone, spanish);
+        Assert.AreEqual("—", withdrawn.ValueText);
+        Assert.IsNull(withdrawn.ValueDetails);
+    }
+
+    [TestMethod]
+    [DataRow(0, "+02:00", "ai.claude-callback.quota.five_hour.reset")]
+    [DataRow(1, "+01:00", "ai.antigravity-callback.quota.gemini-weekly.reset")]
+    public void ReportedResetDisambiguatesRepeatedLocalHour(int utcHour, string offset, string metricId)
+    {
+        var zone = TimeZoneInfo.FindSystemTimeZoneById("Romance Standard Time");
+        var english = System.Globalization.CultureInfo.GetCultureInfo("en-US");
+        var reset = new DateTimeOffset(2026, 10, 25, utcHour, 15, 0, TimeSpan.Zero);
+        var id = new MetricId(metricId);
+        var descriptor = new MetricDescriptor(id, "Reset", "timestamp", MetricValueKind.DateTimeOffset);
+        var snapshot = new MetricSnapshot(id, MetricValue.From(reset), reset.AddHours(-1),
+            MetricState.Fresh, MetricConfidence.Measured);
+        var view = MetricPresentation.Create(new(id, "0.00", MetricPresentationStyle.QuotaReset),
+            descriptor, snapshot, zone, english);
+        Assert.AreEqual($"25 Oct, 02:15 {offset}", view.ValueText);
+        Assert.AreEqual($"25 October 2026 02:15:00 UTC{offset}", view.ValueDetails);
+    }
+
+    [TestMethod]
+    public void OnlyDeclaredQuotaResetRowsOptIntoCompactFormatting()
+    {
+        var codex = QuotaPreset.Added([], ["codex"]).Single();
+        var cursor = QuotaPreset.Added([], ["cursor"]).Single();
+        var qoder = QuotaPreset.Added([], ["qoder-cn"]).Single();
+        Assert.AreEqual(2, Enumerable.Range(0, codex.Composition.Rows.Length).Count(codex.IsResetRow));
+        Assert.AreEqual(1, Enumerable.Range(0, cursor.Composition.Rows.Length).Count(cursor.IsResetRow));
+        Assert.IsFalse(Enumerable.Range(0, qoder.Composition.Rows.Length).Any(qoder.IsResetRow));
     }
 
     [TestMethod]

@@ -42,8 +42,10 @@ public sealed partial class QuotaPreviewPane : UserControl
                     : "Temporary preview. Your widget layout stays unchanged.";
                 Waiting.Text = antigravity ? AntigravityPreview.Waiting : "Waiting for readings.";
                 Waiting.Visibility = Visibility.Visible;
-                var rows = preset.Composition.Rows.Select(r =>
-                    new MetricReadout(new(new MetricId(r.Id), r.Format)) { Visibility = Visibility.Collapsed }).ToArray();
+                var rows = preset.Composition.Rows.Select((r, i) =>
+                    new MetricReadout(new(new MetricId(r.Id), r.Format,
+                        preset.IsResetRow(i) ? MetricPresentationStyle.QuotaReset : MetricPresentationStyle.Default))
+                    { Visibility = Visibility.Collapsed }).ToArray();
                 foreach (var row in rows) Readings.Children.Add(row);
                 try
                 {

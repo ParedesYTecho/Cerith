@@ -7,16 +7,21 @@ using Cerith.Core;
 
 namespace Cerith.WidgetHost;
 
+internal enum MetricPresentationStyle { Default, QuotaReset }
+
 internal sealed record MetricPresentationSpec
 {
     public MetricId MetricId { get; }
     public string NumberFormat { get; }
+    public MetricPresentationStyle Style { get; }
 
-    public MetricPresentationSpec(MetricId metricId, string numberFormat)
+    public MetricPresentationSpec(MetricId metricId, string numberFormat,
+        MetricPresentationStyle style = MetricPresentationStyle.Default)
     {
         MetricId = metricId ?? throw new ArgumentNullException(nameof(metricId));
         ArgumentException.ThrowIfNullOrWhiteSpace(numberFormat);
         NumberFormat = numberFormat;
+        Style = style;
     }
 }
 
@@ -24,7 +29,8 @@ internal readonly record struct MetricPresentationResult(
     string ValueText,
     string StateText,
     string ConfidenceText,
-    MetricState State);
+    MetricState State,
+    string? ValueDetails = null);
 
 internal static class MetricPresentation
 {
@@ -34,7 +40,7 @@ internal static class MetricPresentation
             : new("—", subscription.ConnectionState.ToString(), "No snapshot", MetricState.Unavailable);
 
     public static MetricPresentationResult Create(MetricPresentationSpec spec, MetricDescriptor? descriptor,
-        MetricSnapshot snapshot)
+        MetricSnapshot snapshot, TimeZoneInfo? timeZone = null, CultureInfo? culture = null)
     {
         ArgumentNullException.ThrowIfNull(spec);
         ArgumentNullException.ThrowIfNull(snapshot);
@@ -48,12 +54,30 @@ internal static class MetricPresentation
         var imported = ManualQuota.Matches(snapshot.MetricId, snapshot.Source);
         var desktop = snapshot.Source == ClaudeDesktopUsage.Source && ClaudeDesktopUsage.Matches(snapshot.MetricId);
         var daily = snapshot.Source == OpenRouterDaily.Source && snapshot.MetricId == OpenRouterDaily.Remaining;
-        var valueText = snapshot.State switch
+        string valueText;
+        string? valueDetails = null;
+        if (spec.Style == MetricPresentationStyle.QuotaReset && descriptor?.ValueKind == MetricValueKind.DateTimeOffset &&
+            snapshot.Value is { Kind: MetricValueKind.DateTimeOffset } reset)
         {
-            MetricState.Fresh or MetricState.Stale => FormatValue(snapshot.Value!.Value, spec, descriptor, imported || desktop, daily),
-            MetricState.Unlimited => "Unlimited",
-            _ => "—"
-        };
+            timeZone ??= TimeZoneInfo.Local;
+            culture ??= CultureInfo.CurrentCulture;
+            var local = TimeZoneInfo.ConvertTime(reset.AsDateTimeOffset(), timeZone);
+            var observed = TimeZoneInfo.ConvertTime(snapshot.ObservedAt, timeZone);
+            var date = local.Year == observed.Year ? "d MMM" : "d MMM yyyy";
+            var time = local.Second == 0 ? "HH:mm" : "HH:mm:ss";
+            var offset = timeZone.IsAmbiguousTime(local.DateTime) ? " zzz" : "";
+            valueText = local.ToString($"{date}, {time}{offset}", culture);
+            valueDetails = local.ToString("d MMMM yyyy HH:mm:ss.FFFFFFF 'UTC'zzz", culture);
+        }
+        else
+        {
+            valueText = snapshot.State switch
+            {
+                MetricState.Fresh or MetricState.Stale => FormatValue(snapshot.Value!.Value, spec, descriptor, imported || desktop, daily),
+                MetricState.Unlimited => "Unlimited",
+                _ => "—"
+            };
+        }
         var stateText = snapshot.State == MetricState.Error && snapshot.ErrorCode is not null
             ? snapshot.ErrorCode switch
             {
@@ -142,7 +166,7 @@ internal static class MetricPresentation
 
         var confidence = snapshot.State == MetricState.Stale && (imported || desktop)
             ? "Unverified" : snapshot.Confidence.ToString();
-        return new MetricPresentationResult(valueText, stateText, confidence, snapshot.State);
+        return new MetricPresentationResult(valueText, stateText, confidence, snapshot.State, valueDetails);
     }
 
     private static string FormatWindow(TimeSpan window)
