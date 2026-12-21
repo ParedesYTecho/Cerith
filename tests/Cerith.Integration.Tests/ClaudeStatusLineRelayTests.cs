@@ -76,7 +76,7 @@ public sealed class ClaudeStatusLineRelayTests
              "model_scoped":[{"display_name":"Fable","utilization":95,"resets_at":"2026-12-14T11:00:00Z"}],
              "five_hour":{"used_percentage":23.5,"resets_at":1797168600,"tag":"private-extra"}}}
             """);
-        var wire = Route.Filter(doc.RootElement);
+        var wire = Route.Filter(doc.RootElement, At);
         Assert.AreEqual("""{"rate_limits":{"five_hour":{"used_percentage":23.5,"resets_at":1797168600}}}""",
             Encoding.UTF8.GetString(wire));
         var state = new StatusLineRelay.Receipts(Route);
@@ -85,7 +85,7 @@ public sealed class ClaudeStatusLineRelayTests
         Assert.IsTrue(state.Read(At).Where(r => r.MetricId.Value.Contains("seven_day", StringComparison.Ordinal))
             .All(r => r.State == MetricState.Unavailable && r.Value is null));
         using var gateway = JsonDocument.Parse("""{"rate_limits":{"spend_limit":{"used_percentage":89}}}""");
-        state.Receive(Route.Filter(gateway.RootElement), At);
+        state.Receive(Route.Filter(gateway.RootElement, At), At);
         Assert.IsTrue(state.Read(At).All(r => r.Value is null && r.State == MetricState.Unavailable));
     }
 
@@ -106,7 +106,7 @@ public sealed class ClaudeStatusLineRelayTests
         using var input = new MemoryStream(JsonSerializer.SerializeToUtf8Bytes(raw));
 
         clock.Elapsed = TimeSpan.FromMinutes(1);
-        var filtered = Route.ReadFrame(input);
+        var filtered = Route.ReadFrame(input, At.AddMinutes(1));
         using var projected = JsonDocument.Parse(filtered);
         Assert.AreEqual(1, projected.RootElement.GetProperty("rate_limits").GetPropertyCount());
         state.Receive(filtered, At.AddMinutes(1));
@@ -124,6 +124,67 @@ public sealed class ClaudeStatusLineRelayTests
         state.Receive(original, At.AddMinutes(1));
         Assert.IsTrue(state.Read(At.AddMinutes(1)).Where(row =>
             row.MetricId.Value.Contains(badKey, StringComparison.Ordinal)).All(row => row.Value is null));
+    }
+
+    [TestMethod]
+    [DataRow("five_hour", 18000, "seven_day")]
+    [DataRow("seven_day", 604800, "five_hour")]
+    public void FutureResetIsIsolatedBeforeItReachesTheWire(string badKey, int seconds, string goodKey)
+    {
+        var clock = new MonotonicClock();
+        var state = new StatusLineRelay.Receipts(Route, clock);
+        var original = Frame(At);
+        state.Receive(original, At);
+        var before = state.Read(At);
+        var received = At.AddMinutes(1);
+        clock.Elapsed = TimeSpan.FromMinutes(1);
+        var raw = JsonNode.Parse(original)!;
+        var bad = raw["rate_limits"]![badKey]!;
+        bad["resets_at"] = received.AddSeconds(seconds).ToUnixTimeSeconds();
+        var good = raw["rate_limits"]![goodKey]!;
+        var goodBytes = good.ToJsonString();
+        using var onBoundary = new MemoryStream(JsonSerializer.SerializeToUtf8Bytes(raw));
+        CollectionAssert.AreEquivalent(new[] { "five_hour", "seven_day" }, WindowKeys(Route.ReadFrame(onBoundary, received)));
+
+        bad["resets_at"] = received.AddSeconds(seconds + 1).ToUnixTimeSeconds();
+        var unfiltered = JsonSerializer.SerializeToUtf8Bytes(raw);
+        raw["session_id"] = "do-not-forward";
+        using var input = new MemoryStream(JsonSerializer.SerializeToUtf8Bytes(raw));
+        var wire = Route.ReadFrame(input, received);
+        Assert.AreEqual("{\"rate_limits\":{\"" + goodKey + "\":" + goodBytes + "}}", Encoding.UTF8.GetString(wire));
+        state.Receive(wire, received);
+        var after = state.Read(received);
+        foreach (var old in before)
+        {
+            var current = after.Single(row => row.MetricId == old.MetricId);
+            if (old.MetricId.Value.Contains(goodKey, StringComparison.Ordinal))
+                Assert.AreSame(old, current, "A sibling error must not refresh the original receipt.");
+            else
+                Assert.IsTrue(current.Value is null && current.State == MetricState.Unavailable);
+        }
+        state.Receive(original, received);
+        Assert.IsTrue(state.Read(received).Where(row => row.MetricId.Value.Contains(badKey, StringComparison.Ordinal))
+            .All(row => row.Value is null), "Replaying an identical withdrawn receipt cannot restore it.");
+
+        // Someone who skips the raw-input filter still cannot introduce an invalid timestamp.
+        state.Receive(unfiltered, received);
+        Assert.IsTrue(state.Read(received).All(row => row.Value is null && row.ErrorCode == "callback_invalid"));
+
+        static string[] WindowKeys(byte[] frame)
+        {
+            using var doc = JsonDocument.Parse(frame);
+            return doc.RootElement.GetProperty("rate_limits").EnumerateObject().Select(p => p.Name).ToArray();
+        }
+    }
+
+    [TestMethod]
+    public void BothFutureResetsRejectTheWholeRawEvent()
+    {
+        var raw = JsonNode.Parse(Frame(At))!;
+        raw["rate_limits"]!["five_hour"]!["resets_at"] = At.AddHours(5).AddSeconds(1).ToUnixTimeSeconds();
+        raw["rate_limits"]!["seven_day"]!["resets_at"] = At.AddDays(7).AddSeconds(1).ToUnixTimeSeconds();
+        using var input = new MemoryStream(JsonSerializer.SerializeToUtf8Bytes(raw));
+        Assert.ThrowsExactly<JsonException>(() => Route.ReadFrame(input, At));
     }
 
     [TestMethod]

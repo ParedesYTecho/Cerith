@@ -22,7 +22,7 @@ internal static class ClaudeStatusLineRelay
     ]);
 
     // stdin can contain paths, transcript names, prompt IDs and account metadata. Never forward a subtree.
-    internal static byte[] Filter(JsonElement raw)
+    internal static byte[] Filter(JsonElement raw, DateTimeOffset observedAt)
     {
         if (raw.ValueKind != JsonValueKind.Object) throw new JsonException();
         using var buffer = new MemoryStream();
@@ -41,7 +41,9 @@ internal static class ClaudeStatusLineRelay
                         !window.TryGetProperty("used_percentage", out var percent) ||
                         !ClaudeProjectionFields.TryPercentage(percent, out var used) ||
                         !window.TryGetProperty("resets_at", out var reset) || reset.ValueKind != JsonValueKind.Number ||
-                        !reset.TryGetInt64(out long seconds) || seconds is < 0 or > 253402300799)
+                        !reset.TryGetInt64(out long seconds) || seconds is < 0 or > 253402300799 ||
+                        DateTimeOffset.FromUnixTimeSeconds(seconds) - observedAt >
+                            (key == "five_hour" ? TimeSpan.FromHours(5) : TimeSpan.FromDays(7)))
                     {
                         malformed = true;
                         continue;
