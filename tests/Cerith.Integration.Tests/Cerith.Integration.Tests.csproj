@@ -17,6 +17,7 @@
     <Compile Include="..\..\src\Cerith.WidgetHost\MetricPresentation.cs" Link="MetricPresentation.cs" />
     <Compile Include="..\..\src\Cerith.WidgetHost\CodexReceiptAge.cs" Link="CodexReceiptAge.cs" />
     <Compile Include="..\..\src\Cerith.WidgetHost\MetricSubscription.cs" Link="MetricSubscription.cs" />
+    <Compile Include="..\..\src\Cerith.WidgetHost\AntigravityPreview.cs" Link="AntigravityPreview.cs" />
     <Compile Include="..\..\src\Cerith.WidgetHost\MetricComposition.cs" Link="MetricComposition.cs" />
     <Compile Include="..\..\src\Cerith.WidgetHost\WidgetWorkspaceProjection.cs" Link="WidgetWorkspaceProjection.cs" />
     <Compile Include="..\..\src\Cerith.WidgetHost\CompositionTemplates.cs" Link="CompositionTemplates.cs" />

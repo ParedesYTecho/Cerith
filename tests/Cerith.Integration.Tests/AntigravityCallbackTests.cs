@@ -26,6 +26,51 @@ public sealed class AntigravityCallbackTests
          "quota":{"3p-5h":{"remaining_amount":9007199254740993},"gemini-weekly":{"remaining_fraction":0.25}}}
         """;
 
+    [TestMethod]
+    public void PreviewWaitsForActualGroupsAndWithdrawsThemWithoutInventingPercentages()
+    {
+        var page = QuotaPreset.Added([], [Route.Grant]).Single();
+        var descriptors = Route.Descriptors.ToDictionary(d => d.Id.Value);
+        var clock = new Clock();
+        var receipts = new StatusLineRelay.Receipts(Route, clock);
+        var readings = receipts.Read(At).ToDictionary(s => s.MetricId.Value);
+        MetricDescriptor Descriptor(int i) => descriptors[page.Composition.Rows[i].Id];
+        MetricSnapshot Snapshot(int i) => readings[page.Composition.Rows[i].Id];
+        AntigravityPreview Show() => AntigravityPreview.From(page, Descriptor, Snapshot);
+        var pending = AntigravityPreview.From(page, Descriptor, _ => null);
+        Assert.IsEmpty(pending.Rows);
+        Assert.AreEqual(AntigravityPreview.Waiting, pending.Notice);
+        Assert.IsEmpty(Show().Rows); // callback_waiting with all descriptors present
+
+        receipts.Receive("""{"3p-5h":{"remaining_amount":0},"gemini-weekly":{"remaining_fraction":0.25,"reset_time":"2026-12-17T00:00:00Z"}}"""u8.ToArray(), At);
+        readings = receipts.Read(At).ToDictionary(s => s.MetricId.Value);
+        var shown = Show();
+        CollectionAssert.AreEquivalent(new[] { Weekly.Value, Count.Value, "ai.antigravity-callback.quota.gemini-weekly.reset" },
+            shown.Rows.Select(i => page.Composition.Rows[i].Id).ToArray());
+        Assert.IsNull(shown.Notice);
+        Assert.AreEqual(0L, readings[Count.Value].Value!.Value.AsInt64());
+        Assert.AreEqual(MetricState.Stale, readings[Weekly.Value].State);
+
+        var withdrawn = new MetricSnapshot(Weekly, null, At, MetricState.Unavailable, MetricConfidence.Unknown,
+            Route.Source, "callback_revoked");
+        var transition = AntigravityPreview.From(page, Descriptor, i =>
+            page.Composition.Rows[i].Id == Weekly.Value ? withdrawn : Snapshot(i));
+        Assert.IsEmpty(transition.Rows); // count and reset pipes have not caught up yet
+        StringAssert.Contains(transition.Notice!, "disabled");
+
+        clock.Elapsed = TimeSpan.FromMinutes(15);
+        readings = receipts.Read(At.AddMinutes(15)).ToDictionary(s => s.MetricId.Value);
+        Assert.IsEmpty(Show().Rows);
+        StringAssert.Contains(Show().Notice!, "expired");
+        receipts.Receive("not JSON"u8.ToArray(), At.AddMinutes(16));
+        readings = receipts.Read(At.AddMinutes(16)).ToDictionary(s => s.MetricId.Value);
+        Assert.IsEmpty(Show().Rows);
+        StringAssert.Contains(Show().Notice!, "invalid");
+        readings = receipts.Revoke(At.AddMinutes(17)).ToDictionary(s => s.MetricId.Value);
+        Assert.IsEmpty(Show().Rows);
+        StringAssert.Contains(Show().Notice!, "disabled");
+    }
+
     private string _local = "";
 
     [TestInitialize]
