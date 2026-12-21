@@ -282,6 +282,9 @@ public sealed class SourcePermissionTests
         await stop.CancelAsync();
         await running.WaitAsync(TimeSpan.FromSeconds(5));
         Assert.AreEqual(!stopBeforeLaunch && !stopDuringHistory, serverStarted, "Only shutdown can prevent IPC startup.");
+        Assert.AreEqual(serverStarted && !stopDuringIpc && opened.Contains("history"),
+            registry.TryGet(new MetricId("cerith.history.dropped"), out _),
+            "A failed history open reports recording health; an absent grant does not.");
         return opened.ToArray();
     }
 }

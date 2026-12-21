@@ -59,7 +59,7 @@ internal static class MetricPresentation
             {
                 "route_unsupported" => "Error · Unsupported connection",
                 "rate_limited" => "Error · Rate limit reached",
-                "history_disabled" => "Error · History is disabled",
+                "history_disabled" => "Error · Could not open history",
                 _ => $"Error · {snapshot.ErrorCode}"
             }
             : snapshot.State.ToString();

@@ -99,7 +99,7 @@ public sealed class MetricPresentationTests
 
     [TestMethod]
     [DataRow("route_unsupported", "Error · Unsupported connection")]
-    [DataRow("history_disabled", "Error · History is disabled")]
+    [DataRow("history_disabled", "Error · Could not open history")]
     [DataRow("rate_limited", "Error · Rate limit reached")]
     public void ExplainCommonFailuresWithoutInventingValues(string code, string expected)
     {
