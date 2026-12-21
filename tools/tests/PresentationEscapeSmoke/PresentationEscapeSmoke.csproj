@@ -13,6 +13,7 @@
     <PackageReference Include="Microsoft.WindowsAppSDK.WinUI" Version="2.7.2" />
     <PackageReference Include="Microsoft.WindowsAppSDK.Runtime" Version="2.7.2" />
     <ProjectReference Include="..\..\..\src\Cerith.Core\Cerith.Core.csproj" />
+    <Compile Include="..\..\..\src\Cerith.TelemetryService\NamedPipeMetricServer.cs" Link="FixturePipeServer.cs" />
     <ApplicationDefinition Include="$(Widget)\App.xaml" Link="App.xaml" />
     <Page Include="$(Widget)\*.xaml" Exclude="$(Widget)\App.xaml" Link="%(Filename)%(Extension)" />
     <Compile Include="$(Widget)\*.cs" Exclude="$(Widget)\App.xaml.cs" Link="%(Filename)%(Extension)" />

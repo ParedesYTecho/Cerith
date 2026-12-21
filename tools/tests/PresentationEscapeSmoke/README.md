@@ -15,3 +15,41 @@ It checks the order of the sample overlay, Compact and Second screen; held Escap
 Run `dotnet run --project tools/tests/PresentationEscapeSmoke -c Release -- --verify-feature` for the hidden WinUI selection scenario.
 Use `--capture-feature` instead to save synthetic PNGs and a check log under a new temporary directory (its path is printed).
 The fixture measures 1 or 4 readings at 1080 × 620 and 320 × 260 in Light and Dark. It invokes a native button automation peer and checks the resulting value, focus-target name, scroll position, and handling of changing values and names. It does not activate a window, access the profile, or make a connection. A hidden focus-target check is not a test of spoken Narrator output or physical keyboard focus.
+
+## Synthetic quota previews
+
+Run the built smoke EXE with `--verify-quotas` (assertions only) or `--capture-quotas`
+(the same assertions plus PNGs in a new temporary directory). **Do not launch
+WidgetHost for this check.** The smoke process hosts only the production quota
+control in a hidden XAML window. Four production presets (Codex, Claude Code,
+Claude Desktop and Antigravity statusLine) consume invented samples through a
+new, local-only, current-user pipe whose server PID is checked before use.
+The window is never shown or activated; a foreground-event hook limited to the
+smoke PID, an explicit visibility check and a bounded lifetime guard the run.
+Only the control's own XAML tree is rendered. The fixture does not inspect
+other windows, profiles or accounts, enable sources, install anything, or start
+the service. Evidence is not a screenshot of the full application or a live
+reading from a provider. Compare the same synthetic screen, size and theme
+between revisions; do not identify screenshot percentages as real balances.
+
+A fixed synthetic 12:00 UTC observation on 21 Dec 2026 uses a 14:00 UTC 5h
+reset. Reader clocks share that instant. Narrow snapshots include 360×340 and
+360×480, with a matching wide 720×600 comparison; these sizes describe the
+control viewport, not outer-window chrome. The Antigravity fixture captures
+both registration without observations and arrival of partial quota values.
+For the minimum viewport it also captures the user-reachable bottom when the
+control is scrollable. The observations file records visible row names,
+notice text and scroll coordinates. A gate pass proves test data was correctly
+rendered without unexpected values, not that every baseline row deserves to appear.
+
+The 360×480 dark Antigravity run also captures withdrawal of the 5h reset
+while its older percentage is still in flight, a bad callback, revocation and
+a later valid observation. The unrelated weekly count must survive group
+expiry. These are deterministic IPC frames, not a real CLI session.
+
+For the reset typography comparison run `--capture-reset-format baseline` or
+`--capture-reset-format compact` only with the matching product revision. The
+hidden preview reports the actual visible reset value and type size, and checks
+the automation peer's accessible name and the exact tooltip. Quota balances
+must retain their usual size. Both modes use the same 360×340 and 360×480
+viewport and identical synthetic snapshots; blank states do not invent dates.

@@ -15,6 +15,16 @@ public partial class App : Application
 
     protected override async void OnLaunched(LaunchActivatedEventArgs args)
     {
+        if (Environment.GetCommandLineArgs() is [_, "--capture-reset-format", "baseline" or "compact"])
+        {
+            Environment.Exit(await VerifyQuotaPresentation(true, Environment.GetCommandLineArgs()[2]));
+            return;
+        }
+        if (Environment.GetCommandLineArgs() is [_, "--verify-quotas" or "--capture-quotas"])
+        {
+            Environment.Exit(await VerifyQuotaPresentation(Environment.GetCommandLineArgs()[1] == "--capture-quotas"));
+            return;
+        }
         if (Environment.GetCommandLineArgs() is [_, "--verify-feature" or "--capture-feature"])
         {
             Environment.Exit(await VerifyFeaturedReading(Environment.GetCommandLineArgs()[1] == "--capture-feature"));
