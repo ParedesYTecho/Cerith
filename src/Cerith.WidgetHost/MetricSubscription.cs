@@ -66,8 +66,12 @@ internal sealed class MetricSubscription(MetricId metricId, MetricConnectionAtte
                     await using var frames = client.ReadSnapshotsAsync(cancellationToken).GetAsyncEnumerator();
                     DisplayDeadline? deadline = null;
                     DailyReceiptState dailyReceipt = default;
-                    CodexPercentAge? codex = MetricId.Value is "ai.codex.quota.primary.remaining" or
-                        "ai.codex.quota.secondary.remaining" ? new(_clock) : null;
+                    CodexReceiptAge? codex = MetricId.Value switch
+                    {
+                        "ai.codex.quota.primary.remaining" or "ai.codex.quota.secondary.remaining" => new(_clock),
+                        "ai.codex.quota.primary.reset" or "ai.codex.quota.secondary.reset" => new(_clock, reset: true),
+                        _ => null
+                    };
                     while (true)
                     {
                         var next = frames.MoveNextAsync();
@@ -255,7 +259,7 @@ internal sealed class MetricSubscription(MetricId metricId, MetricConnectionAtte
 
     // Keep the pending read alive through both transitions; a genuine later observation can recover
     // without reconnecting, re-reading an account or changing the collector/history snapshot.
-    private async ValueTask<bool> WaitForCodexAsync(Task<bool> next, CodexPercentAge age, CancellationToken stop)
+    private async ValueTask<bool> WaitForCodexAsync(Task<bool> next, CodexReceiptAge age, CancellationToken stop)
     {
         while (age.HasReading && !stop.IsCancellationRequested)
         {

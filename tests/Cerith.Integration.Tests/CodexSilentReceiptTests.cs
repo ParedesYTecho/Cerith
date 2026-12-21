@@ -212,12 +212,98 @@ public sealed class CodexSilentReceiptTests
         finally { await session.Stop(); }
     }
 
-    private sealed class ReceiptPipe(string slot) : IDisposable
+    [TestMethod]
+    [DataRow("primary", 5)]
+    [DataRow("secondary", 168)]
+    public async Task SilentResetExpiresAtReportedBoundaryWithoutRefillAndRecovers(string slot, int windowHours)
+    {
+        using var session = new ReceiptPipe(slot, reset: true);
+        try
+        {
+            await session.Open();
+            var observed = session.Clock.GetUtcNow();
+            var boundary = observed.AddSeconds(3);
+            var fresh = await session.SendReset(observed, boundary, windowHours);
+            Assert.AreEqual(boundary, fresh!.Value!.Value.AsDateTimeOffset());
+            Assert.AreEqual(TimeSpan.FromHours(windowHours), fresh.WindowDuration);
+            var timer = await session.Timer();
+            Assert.AreEqual(TimeSpan.FromSeconds(3), timer.Due);
+            session.Clock.Advance(timer.Due);
+            session.Clock.AdjustUtc(TimeSpan.FromSeconds(-1));
+            timer.Fire();
+            Assert.IsNull(await session.ReadSnapshot());
+            Assert.IsNull(await session.SendReset(observed, boundary, windowHours));
+            var later = session.Clock.GetUtcNow();
+            var newBoundary = later.AddHours(windowHours);
+            Assert.AreEqual(newBoundary, (await session.SendReset(later, newBoundary, windowHours))!.Value!.Value.AsDateTimeOffset());
+        }
+        finally { await session.Stop(); }
+    }
+
+    [TestMethod]
+    public async Task OneWindowReachingItsBoundaryDoesNotClearTheOtherOrRenewItsReceipt()
+    {
+        using var primary = new ReceiptPipe("primary", reset: true);
+        using var secondary = new ReceiptPipe("secondary", reset: true);
+        try
+        {
+            await primary.Open();
+            await secondary.Open();
+            var first = primary.Clock.GetUtcNow();
+            var second = secondary.Clock.GetUtcNow();
+            var weekly = second.AddDays(7);
+            await primary.SendReset(first, first.AddSeconds(3), 5);
+            await secondary.SendReset(second, weekly, 168);
+            var early = await primary.Timer();
+            var later = await secondary.Timer();
+            primary.Clock.Advance(early.Due);
+            secondary.Clock.Advance(early.Due);
+            early.Fire();
+            Assert.IsNull(await primary.ReadSnapshot());
+            Assert.AreEqual(weekly, secondary.Reading.Snapshot!.Value!.Value.AsDateTimeOffset());
+            Assert.AreEqual(MetricState.Fresh, secondary.Reading.Snapshot.State);
+            Assert.AreEqual(TimeSpan.FromMinutes(2), later.Due);
+            secondary.Clock.Advance(later.Due - early.Due);
+            later.Fire();
+            var stale = await secondary.ReadSnapshot();
+            Assert.AreEqual(MetricState.Stale, stale!.State);
+            Assert.AreEqual(second, stale.ObservedAt);
+            var expires = await secondary.Timer();
+            Assert.AreEqual(TimeSpan.FromMinutes(13), expires.Due);
+            secondary.Clock.Advance(expires.Due);
+            expires.Fire();
+            Assert.IsNull(await secondary.ReadSnapshot());
+            Assert.IsNull(await secondary.SendReset(second, weekly, 168));
+        }
+        finally { await primary.Stop(); await secondary.Stop(); }
+    }
+
+    [TestMethod]
+    public async Task AlreadyPastOrWithdrawnResetCannotBecomeFreshOnDuplicate()
+    {
+        using var session = new ReceiptPipe("primary", reset: true);
+        try
+        {
+            await session.Open();
+            var now = session.Clock.GetUtcNow();
+            Assert.IsNull(await session.SendReset(now.AddSeconds(-5), now, 5));
+            session.Clock.Advance(TimeSpan.FromSeconds(1));
+            var updated = session.Clock.GetUtcNow();
+            var future = updated.AddHours(5);
+            Assert.AreEqual(future, (await session.SendReset(updated, future, 5))!.Value!.Value.AsDateTimeOffset());
+            var withdrawn = await session.SendReset(updated, null, 5);
+            Assert.AreEqual(MetricState.Unavailable, withdrawn!.State);
+            Assert.IsNull(await session.SendReset(updated, future, 5));
+        }
+        finally { await session.Stop(); }
+    }
+
+    private sealed class ReceiptPipe(string slot, bool reset = false) : IDisposable
     {
         private readonly CancellationTokenSource _stop = new();
         private readonly CancellationTokenSource _watch = new(TimeSpan.FromSeconds(6));
         private readonly string _name = "Cerith.Codex.Test." + Guid.NewGuid().ToString("N");
-        private readonly MetricId _id = new($"ai.codex.quota.{slot}.remaining");
+        private readonly MetricId _id = new($"ai.codex.quota.{slot}.{(reset ? "reset" : "remaining")}");
         private NamedPipeServerStream? _server;
         private Task? _loop;
         public MetricSubscriptionTests.FrameClock Clock { get; } = new(allowUtc: true);
@@ -255,6 +341,7 @@ public sealed class CodexSilentReceiptTests
             await _server!.WaitForConnectionAsync(Token);
             Assert.AreEqual(_id, await MetricIpcProtocol.ReadSubscribeAsync(_server, Token));
             await MetricIpcProtocol.WriteAcceptedAsync(_server,
+                reset ? new(_id, "Ordinary reset", "timestamp", MetricValueKind.DateTimeOffset) :
                 new(_id, "Ordinary remaining", "quota_remaining", MetricValueKind.Double, unit: "%"), Token);
             var update = await Updates.Reader.ReadAsync(Token);
             Assert.AreEqual(MetricConnectionState.Waiting, update.State);
@@ -268,6 +355,15 @@ public sealed class CodexSilentReceiptTests
                 observed, state, value.HasValue ? MetricConfidence.Measured : MetricConfidence.Unknown,
                 "Codex.Usage.ReadOnly.v1", errorCode)
                 { WindowDuration = TimeSpan.FromHours(5) }, Token);
+            return await ReadSnapshot();
+        }
+        public async Task<MetricSnapshot?> SendReset(DateTimeOffset observed, DateTimeOffset? boundary, int windowHours)
+        {
+            await MetricIpcProtocol.WriteSnapshotAsync(_server!, new MetricSnapshot(_id,
+                boundary is { } time ? MetricValue.From(time) : null, observed,
+                boundary.HasValue ? MetricState.Fresh : MetricState.Unavailable,
+                boundary.HasValue ? MetricConfidence.Measured : MetricConfidence.Unknown, CodexReceiptLifetime.Source)
+                { WindowDuration = TimeSpan.FromHours(windowHours) }, Token);
             return await ReadSnapshot();
         }
         public async Task<MetricSnapshot?> ReadSnapshot()

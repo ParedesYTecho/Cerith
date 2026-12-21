@@ -4,14 +4,20 @@ using Cerith.Core;
 
 namespace Cerith.WidgetHost;
 
-// Per ordinary percentage subscription, local to one pipe connection. No account data or polling.
-internal sealed class CodexPercentAge(TimeProvider clock)
+// One ordinary Codex value on one pipe. Reset timestamps are observations, not proof of a refill.
+internal sealed class CodexReceiptAge(TimeProvider clock, bool reset = false)
 {
     private MetricSnapshot? _reading;
     private DateTimeOffset? _observed;
     private long _start;
     private TimeSpan _initialAge;
     private bool _stale;
+    private DateTimeOffset? _resetAt;
+
+    // Age is measured from the source observation, not the time the UI subscribes.
+    private TimeSpan MaximumAge =>
+        _resetAt is { } boundary && _observed is { } observed && boundary - observed < CodexReceiptLifetime.MaximumAge
+            ? boundary - observed : CodexReceiptLifetime.MaximumAge;
 
     public bool HasReading => _reading is not null;
 
@@ -32,14 +38,24 @@ internal sealed class CodexPercentAge(TimeProvider clock)
             _stale = false;
             return frame;
         }
-        if (frame.Confidence != MetricConfidence.Measured || frame.Value?.Kind != MetricValueKind.Double)
+        if (frame.Confidence != MetricConfidence.Measured || frame.Value?.Kind !=
+            (reset ? MetricValueKind.DateTimeOffset : MetricValueKind.Double))
             return null;
 
         var now = clock.GetUtcNow();
         if (frame.ObservedAt > now) return null;
         if (_observed is { } previous && frame.ObservedAt < previous) return null;
-        var percentage = frame.Value.Value.AsDouble();
-        if (!double.IsFinite(percentage) || percentage is < 0 or > 100) return null;
+        DateTimeOffset? boundary = null;
+        if (reset)
+        {
+            boundary = frame.Value.Value.AsDateTimeOffset();
+            if (_observed == frame.ObservedAt && _resetAt != boundary) return null;
+        }
+        else
+        {
+            var percentage = frame.Value.Value.AsDouble();
+            if (!double.IsFinite(percentage) || percentage is < 0 or > 100) return null;
+        }
         var age = now - frame.ObservedAt;
         if (_observed == frame.ObservedAt)
         {
@@ -52,6 +68,7 @@ internal sealed class CodexPercentAge(TimeProvider clock)
             _observed = frame.ObservedAt;
         }
 
+        _resetAt = boundary;
         _initialAge = age;
         _start = clock.GetTimestamp();
         _reading = frame;
@@ -71,14 +88,18 @@ internal sealed class CodexPercentAge(TimeProvider clock)
         return utcAge > monoAge ? utcAge : monoAge;
     }
 
-    public TimeSpan UntilTransition() =>
-        (_stale ? CodexReceiptLifetime.MaximumAge : CodexReceiptLifetime.StaleAfter) - Age();
+    public TimeSpan UntilTransition()
+    {
+        var limit = MaximumAge;
+        if (!_stale && CodexReceiptLifetime.StaleAfter < limit) limit = CodexReceiptLifetime.StaleAfter;
+        return limit - Age();
+    }
 
     public MetricSnapshot? Project()
     {
         if (_reading is not { } sample) return null;
         var age = Age();
-        if (age >= CodexReceiptLifetime.MaximumAge)
+        if (age >= MaximumAge)
         {
             _reading = null;
             _initialAge = CodexReceiptLifetime.MaximumAge;
