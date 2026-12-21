@@ -29,7 +29,7 @@ public sealed class CodexSilentReceiptTests
             Assert.AreEqual(TimeSpan.FromMinutes(2), first.Due);
             session.Clock.Advance(first.Due);
             first.Fire();
-            var stale = await session.Updates.Reader.ReadAsync(session.Token);
+            var stale = await session.ReadSnapshot();
             Assert.AreEqual(MetricState.Stale, stale!.State);
             Assert.AreEqual(observed, stale.ObservedAt);
             Assert.AreEqual(0d, stale.Value!.Value.AsDouble());
@@ -39,7 +39,7 @@ public sealed class CodexSilentReceiptTests
             Assert.AreEqual(TimeSpan.FromMinutes(13), last.Due);
             session.Clock.Advance(last.Due);
             last.Fire();
-            Assert.IsNull(await session.Updates.Reader.ReadAsync(session.Token));
+            Assert.IsNull(await session.ReadSnapshot());
             Assert.IsNull(await session.Send(observed, 0));
             Assert.AreEqual(MetricState.Fresh, (await session.Send(session.Clock.GetUtcNow(), 62))!.State);
         }
@@ -151,6 +151,7 @@ public sealed class CodexSilentReceiptTests
             session.Clock.Advance(TimeSpan.FromMinutes(6));
             var observed = session.Clock.GetUtcNow();
             Assert.AreEqual(20d, (await session.Send(observed, 20))!.Value!.Value.AsDouble());
+            _ = await session.Timer(); // Complete the timer setup before changing UTC.
             session.Clock.AdjustUtc(TimeSpan.FromMinutes(-2));
             Assert.AreEqual(MetricState.Unavailable,
                 (await session.Send(session.Clock.GetUtcNow(), null, MetricState.Unavailable))!.State);
@@ -159,8 +160,17 @@ public sealed class CodexSilentReceiptTests
             Assert.IsNull(await session.Send(observed, 20));
             Assert.AreEqual(19d, (await session.Send(session.Clock.GetUtcNow(), 19))!.Value!.Value.AsDouble());
 
+            // Leave a genuine display-clear notification queued while the first pipe is still open.
+            var activeTimer = await session.Timer();
+            session.Clock.AdjustUtc(-activeTimer.Due - TimeSpan.FromMinutes(1));
+            session.Clock.Advance(activeTimer.Due);
+            activeTimer.Fire();
+            Assert.IsTrue(await session.Updates.Reader.WaitToReadAsync(session.Token));
+            Assert.IsTrue(session.Updates.Reader.TryPeek(out var waiting));
+            Assert.AreEqual(MetricConnectionState.Waiting, waiting.State);
+            Assert.IsNull(waiting.Snapshot);
+
             // The same subscriber can reconnect and accept the first current receipt despite a lower UTC.
-            session.Clock.AdjustUtc(TimeSpan.FromMinutes(-3));
             await session.Reconnect();
             var fresh = await session.Send(session.Clock.GetUtcNow(), 51);
             Assert.AreEqual(MetricState.Fresh, fresh!.State);
@@ -211,7 +221,8 @@ public sealed class CodexSilentReceiptTests
         private NamedPipeServerStream? _server;
         private Task? _loop;
         public MetricSubscriptionTests.FrameClock Clock { get; } = new(allowUtc: true);
-        public Channel<MetricSnapshot?> Updates { get; } = Channel.CreateUnbounded<MetricSnapshot?>();
+        public Channel<(MetricConnectionState State, MetricSnapshot? Snapshot)> Updates { get; } =
+            Channel.CreateUnbounded<(MetricConnectionState, MetricSnapshot?)>();
         public MetricSubscription Reading { get; private set; } = null!;
         public CancellationToken Token => _watch.Token;
         private NamedPipeServerStream Peer() => new(_name, PipeDirection.InOut, 1, PipeTransmissionMode.Byte,
@@ -221,15 +232,21 @@ public sealed class CodexSilentReceiptTests
         {
             _server = Peer();
             Reading = new(_id, new(), _name, Clock);
-            Reading.Updated += row => Updates.Writer.TryWrite(row.Snapshot);
+            Reading.Updated += row => Updates.Writer.TryWrite((row.ConnectionState, row.Snapshot));
             _loop = Reading.RunAsync(_stop.Token);
             await Accept();
         }
         public async Task Reconnect()
         {
             _server!.Dispose();
-            Assert.IsNull(await Updates.Reader.ReadAsync(Token));
-            Assert.AreEqual(MetricConnectionState.Unavailable, Reading.ConnectionState);
+            // A valueless Waiting notification can belong to the still-connected pipe.
+            while (true)
+            {
+                var update = await Updates.Reader.ReadAsync(Token);
+                Assert.IsNull(update.Snapshot);
+                if (update.State == MetricConnectionState.Unavailable) break;
+                Assert.AreEqual(MetricConnectionState.Waiting, update.State);
+            }
             _server = Peer();
             await Accept();
         }
@@ -239,7 +256,9 @@ public sealed class CodexSilentReceiptTests
             Assert.AreEqual(_id, await MetricIpcProtocol.ReadSubscribeAsync(_server, Token));
             await MetricIpcProtocol.WriteAcceptedAsync(_server,
                 new(_id, "Ordinary remaining", "quota_remaining", MetricValueKind.Double, unit: "%"), Token);
-            Assert.IsNull(await Updates.Reader.ReadAsync(Token));
+            var update = await Updates.Reader.ReadAsync(Token);
+            Assert.AreEqual(MetricConnectionState.Waiting, update.State);
+            Assert.IsNull(update.Snapshot);
         }
         public async Task<MetricSnapshot?> Send(DateTimeOffset observed, double? value,
             MetricState state = MetricState.Fresh, string? errorCode = null)
@@ -249,7 +268,14 @@ public sealed class CodexSilentReceiptTests
                 observed, state, value.HasValue ? MetricConfidence.Measured : MetricConfidence.Unknown,
                 "Codex.Usage.ReadOnly.v1", errorCode)
                 { WindowDuration = TimeSpan.FromHours(5) }, Token);
-            return await Updates.Reader.ReadAsync(Token);
+            return await ReadSnapshot();
+        }
+        public async Task<MetricSnapshot?> ReadSnapshot()
+        {
+            var update = await Updates.Reader.ReadAsync(Token);
+            Assert.AreEqual(update.Snapshot is null ? MetricConnectionState.Waiting : MetricConnectionState.Connected,
+                update.State);
+            return update.Snapshot;
         }
         public async Task<MetricSubscriptionTests.FrameClock.Deadline> Timer() => await Clock.Next(Token);
         public async Task Stop()
