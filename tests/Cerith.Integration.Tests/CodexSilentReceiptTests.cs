@@ -93,6 +93,24 @@ public sealed class CodexSilentReceiptTests
         finally { await session.Stop(); }
     }
 
+    [TestMethod]
+    public async Task EarlierOrInvalidPercentageCannotReplaceTheLatestObservation()
+    {
+        using var session = new ReceiptPipe("primary");
+        try
+        {
+            await session.Open();
+            var now = session.Clock.GetUtcNow();
+            Assert.AreEqual(72d, (await session.Send(now, 72))!.Value!.Value.AsDouble());
+            Assert.IsNull(await session.Send(now.AddSeconds(-1), 93));
+            Assert.IsNull(await session.Send(now, 101));
+            Assert.IsNull(await session.Send(now, -1));
+            session.Clock.Advance(TimeSpan.FromSeconds(1));
+            Assert.AreEqual(0d, (await session.Send(session.Clock.GetUtcNow(), 0))!.Value!.Value.AsDouble());
+        }
+        finally { await session.Stop(); }
+    }
+
     private sealed class ReceiptPipe(string slot) : IDisposable
     {
         private readonly CancellationTokenSource _stop = new();

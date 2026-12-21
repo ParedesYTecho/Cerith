@@ -66,16 +66,20 @@ internal sealed class MetricSubscription(MetricId metricId, MetricConnectionAtte
                     await using var frames = client.ReadSnapshotsAsync(cancellationToken).GetAsyncEnumerator();
                     DisplayDeadline? deadline = null;
                     DailyReceiptState dailyReceipt = default;
+                    CodexPercentAge? codex = MetricId.Value is "ai.codex.quota.primary.remaining" or
+                        "ai.codex.quota.secondary.remaining" ? new(_clock) : null;
                     while (true)
                     {
                         var next = frames.MoveNextAsync();
-                        bool received = deadline is { } active && active.Budget > TimeSpan.Zero
+                        bool received = codex is { HasReading: true }
+                            ? await WaitForCodexAsync(next.AsTask(), codex, cancellationToken)
+                            : deadline is { } active && active.Budget > TimeSpan.Zero
                             ? await WaitForUpdateAsync(next.AsTask(), active, cancellationToken)
                             : await next;
                         if (!received) break;
                         cancellationToken.ThrowIfCancellationRequested();
                         Descriptor = daily && !OpenRouterDaily.MatchesDescriptor(client.Descriptor) ? null : client.Descriptor;
-                        var candidate = frames.Current;
+                        MetricSnapshot? candidate = frames.Current;
                         var accepted = true;
                         if (daily)
                         {
@@ -84,8 +88,9 @@ internal sealed class MetricSubscription(MetricId metricId, MetricConnectionAtte
                                 dailyReceipt = dailyReceipt with { Last = expired with { Budget = TimeSpan.Zero } };
                             accepted = AcceptDaily(candidate, ref dailyReceipt, out deadline);
                         }
+                        else if (codex is not null) candidate = codex.Receive(candidate);
                         else deadline = FrameDeadlineFor(candidate);
-                        if (!accepted || deadline is { } current && current.Budget <= TimeSpan.Zero)
+                        if (!accepted || candidate is null || deadline is { } current && current.Budget <= TimeSpan.Zero)
                         {
                             Snapshot = null;
                             ConnectionState = MetricConnectionState.Waiting;
@@ -246,6 +251,26 @@ internal sealed class MetricSubscription(MetricId metricId, MetricConnectionAtte
             else if (prior.Budget - elapsed < budget) return prior;
         }
         return new(start, budget, observed, count);
+    }
+
+    // Keep the pending read alive through both transitions; a genuine later observation can recover
+    // without reconnecting, re-reading an account or changing the collector/history snapshot.
+    private async ValueTask<bool> WaitForCodexAsync(Task<bool> next, CodexPercentAge age, CancellationToken stop)
+    {
+        while (age.HasReading && !stop.IsCancellationRequested)
+        {
+            var wait = age.UntilTransition();
+            if (wait > TimeSpan.Zero)
+            {
+                try { return await next.WaitAsync(wait, _clock, stop); }
+                catch (TimeoutException) when (!next.IsFaulted) { }
+            }
+            if (stop.IsCancellationRequested) break;
+            Snapshot = age.Project();
+            ConnectionState = Snapshot is null ? MetricConnectionState.Waiting : MetricConnectionState.Connected;
+            Notify();
+        }
+        return await next;
     }
 
     private async ValueTask<bool> WaitForUpdateAsync(

@@ -269,6 +269,8 @@ The [raw summary](https://github.com/openai/codex/blob/50c90d2e9294930c2a5ee77eb
 
 ### Refresh, state and cache policy
 
+On a connected but silent pipe, the widget enforces the same observation-age bounds for the ordinary primary and secondary remaining percentages. At two minutes it labels the last observation stale; at fifteen minutes it no longer shows a value. A repeated receipt does not renew either deadline. This is display-side protection, not polling or a new quota reading. A standalone percentage frame carries no reset timestamp; earlier reset or owner invalidation still requires the collector notification. The local pipe and a virtual clock were tested without an account.
+
 These are Cerith design defaults, **not upstream polling guarantees**. One request feeds all metrics. Poll once per 60 seconds while enabled; deadline 10 seconds; no immediate retry loop. Record successful acquisition time once for the response. Freshness TTL 120 seconds; hard expiry 15 minutes or known reset, whichever comes first. Both are measured from original acquisition. Use monotonic elapsed time for cadence/TTL/deadline; retain UTC observed_at/reset_at for source instants and age display. Test wall-clock jumps and conservatively invalidate if a clock correction makes reset/age uncertain. Cache key includes provider, private identity, source version, ordinary bucket, slot and reported duration. Only normalized in-memory values are cached; no raw payload, token or private identity is persisted.
 
 | Outcome | Publication and recovery |
