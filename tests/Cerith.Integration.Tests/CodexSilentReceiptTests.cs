@@ -111,6 +111,67 @@ public sealed class CodexSilentReceiptTests
         finally { await session.Stop(); }
     }
 
+    [TestMethod]
+    [DataRow(MetricState.Unavailable, "reset_elapsed")]
+    [DataRow(MetricState.Error, "response_invalid")]
+    [DataRow(MetricState.Stopped, null)]
+    public async Task WithdrawnReceiptCannotReappearInTheSamePipe(MetricState state, string? code)
+    {
+        using var session = new ReceiptPipe("primary");
+        try
+        {
+            await session.Open();
+            var observed = session.Clock.GetUtcNow();
+            Assert.AreEqual(34d, (await session.Send(observed, 34))!.Value!.Value.AsDouble());
+            var activeTimer = await session.Timer();
+            session.Clock.Advance(TimeSpan.FromMinutes(1));
+            var withdrawnAt = session.Clock.GetUtcNow();
+            var withdrawn = await session.Send(withdrawnAt, null, state, code);
+            Assert.AreEqual(state, withdrawn!.State);
+            Assert.IsNull(withdrawn.Value);
+            await activeTimer.Disposed.WaitAsync(session.Token);
+            Assert.IsNull(await session.Send(observed, 34));
+            Assert.IsNull(await session.Send(observed.AddSeconds(1), 92));
+            Assert.IsNull(await session.Send(withdrawnAt, 87));
+            session.Clock.Advance(TimeSpan.FromSeconds(1));
+            var fresh = await session.Send(session.Clock.GetUtcNow(), 0);
+            Assert.AreEqual(MetricState.Fresh, fresh!.State);
+            Assert.AreEqual(0d, fresh.Value!.Value.AsDouble());
+        }
+        finally { await session.Stop(); }
+    }
+
+    [TestMethod]
+    public async Task WithdrawalAfterClockRollbackCannotRenewAnOlderTimestamp()
+    {
+        using var session = new ReceiptPipe("secondary");
+        try
+        {
+            await session.Open();
+            session.Clock.Advance(TimeSpan.FromMinutes(6));
+            var observed = session.Clock.GetUtcNow();
+            Assert.AreEqual(20d, (await session.Send(observed, 20))!.Value!.Value.AsDouble());
+            session.Clock.AdjustUtc(TimeSpan.FromMinutes(-2));
+            Assert.AreEqual(MetricState.Unavailable,
+                (await session.Send(session.Clock.GetUtcNow(), null, MetricState.Unavailable))!.State);
+            Assert.IsNull(await session.Send(session.Clock.GetUtcNow(), 34));
+            session.Clock.Advance(TimeSpan.FromMinutes(2) + TimeSpan.FromSeconds(1));
+            Assert.IsNull(await session.Send(observed, 20));
+            Assert.AreEqual(19d, (await session.Send(session.Clock.GetUtcNow(), 19))!.Value!.Value.AsDouble());
+        }
+        finally { await session.Stop(); }
+
+        // A new connection does not inherit the previous pipe's watermark.
+        using var reconnected = new ReceiptPipe("secondary");
+        try
+        {
+            await reconnected.Open();
+            Assert.AreEqual(MetricState.Fresh,
+                (await reconnected.Send(reconnected.Clock.GetUtcNow(), 51))!.State);
+        }
+        finally { await reconnected.Stop(); }
+    }
+
     private sealed class ReceiptPipe(string slot) : IDisposable
     {
         private readonly CancellationTokenSource _stop = new();
@@ -136,10 +197,13 @@ public sealed class CodexSilentReceiptTests
                 new(_id, "Ordinary remaining", "quota_remaining", MetricValueKind.Double, unit: "%"), Token);
             Assert.IsNull(await Updates.Reader.ReadAsync(Token));
         }
-        public async Task<MetricSnapshot?> Send(DateTimeOffset observed, double value, MetricState state = MetricState.Fresh)
+        public async Task<MetricSnapshot?> Send(DateTimeOffset observed, double? value,
+            MetricState state = MetricState.Fresh, string? errorCode = null)
         {
-            await MetricIpcProtocol.WriteSnapshotAsync(_server!, new MetricSnapshot(_id, MetricValue.From(value),
-                observed, state, MetricConfidence.Measured, "Codex.Usage.ReadOnly.v1")
+            await MetricIpcProtocol.WriteSnapshotAsync(_server!, new MetricSnapshot(_id,
+                value is double percentage ? MetricValue.From(percentage) : null,
+                observed, state, value.HasValue ? MetricConfidence.Measured : MetricConfidence.Unknown,
+                "Codex.Usage.ReadOnly.v1", errorCode)
                 { WindowDuration = TimeSpan.FromHours(5) }, Token);
             return await Updates.Reader.ReadAsync(Token);
         }
