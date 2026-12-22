@@ -51,7 +51,8 @@ Both must pass with zero warnings and zero failures before any push. Check the e
 - Before squash, verify CI at the reviewed head, base freshness and resolved threads. Match the head commit on merge. Confirm integration before removing only your own task branch and worktree.
 - `main` is protected by the **Protect Main** ruleset: changes arrive only by pull request, squash only, linear history, branch up to date with `main`, review threads resolved, and the `build` and `hygiene` checks green. Do not add other protection or try to bypass it.
 - Never force-push or rewrite shared history.
-- Choose the smallest high-priority outcome supported by evidence and continue after integration. Ask the owner only for destructive or irreversible actions, spending, secrets, or a product decision that needs their judgement.
+- Choose the smallest high-priority outcome supported by evidence and continue after integration. Work you notice outside the task goes into `.agent/TASKS.md`, not into the current PR. Ask the owner only for destructive or irreversible actions, spending, secrets, or a product decision that needs their judgement.
+- Think independently. Weigh another agent's or reviewer's objection on its evidence; do not stop or ask permission just because another agent objects.
 
 ## Definition of done
 
@@ -59,9 +60,11 @@ Verification is proportional to risk. It is not a ceremony.
 
 - **Always:** Release build clean, all tests pass, you re-read the final diff, CI green on the PR head.
 - **Logic change:** a test that fails without the change.
-- **UI change:** run the app, look at it (light and dark, default and minimum size), attach a screenshot to the PR. Avoid stealing focus from the user; prefer a secondary monitor when one exists.
+- **UI change:** run the app, look at it (light and dark, default and minimum size), attach a screenshot to the PR. Run and drive it only on a secondary monitor when one exists: screenshots and mouse or keyboard automation are allowed there without asking, but never steal focus or touch the owner's other windows.
 - **High-risk change** (concurrency, IPC, persistence, security, provider semantics): one independent read-only review in a separate context. Reproduce relevant findings and recheck fixes. The reviewer can use any capable model.
 - **Performance claim:** measure it and record the number in `docs/PERFORMANCE.md`.
+
+Budget the checking. Run the tests for what you changed once, then the full suite once before pushing. Do not benchmark, compare old and new, or re-run passing tests unless the task asks for it. Hard-to-reproduce bugs and high-risk changes get as much checking as they need.
 
 If a check cannot be run (for example, hardware not present), state the limit in the PR and in the relevant doc and move on. An unverifiable gate must not keep finished work unmerged.
 
