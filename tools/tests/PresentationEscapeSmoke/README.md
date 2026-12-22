@@ -16,6 +16,11 @@ Run `dotnet run --project tools/tests/PresentationEscapeSmoke -c Release -- --ve
 Use `--capture-feature` instead to save synthetic PNGs and a check log under a new temporary directory (its path is printed).
 The fixture measures 1 or 4 readings at 1080 × 620 and 320 × 260 in Light and Dark. It invokes a native button automation peer and checks the resulting value, focus-target name, scroll position, and handling of changing values and names. It does not activate a window, access the profile, or make a connection. A hidden focus-target check is not a test of spoken Narrator output or physical keyboard focus.
 
+## AI overview cards
+
+Run the built EXE with `--verify-glance`, or `--capture-glance` to also save PNGs in a new temporary directory (its path is printed).
+The production window stays hidden with a temporary policy and invented readings for four sources, in Dark and Light at three sizes. It checks one card per enabled source, accessible countdowns, keyboard scrolling only when needed and the return to Gaming. It opens no readers, so it does not test pipes, permission changes or the live refresh.
+
 ## Synthetic quota previews
 
 Run the built smoke EXE with `--verify-quotas` (assertions only) or `--capture-quotas`

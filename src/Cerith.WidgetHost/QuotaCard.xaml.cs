@@ -11,6 +11,8 @@ public sealed partial class QuotaCard : UserControl
 
     public QuotaCard() => InitializeComponent();
 
+    internal bool HasReadings => _shown is { Meters.IsEmpty: false };
+
     internal static string VisualStateFor(MetricState state) => state switch
     {
         MetricState.Fresh or MetricState.Unlimited => "Live",

@@ -41,7 +41,7 @@ internal sealed record GlanceCard(string Title, MetricState State, string? Statu
         var shared = meters.All(m => m.State == first.State && m.Status == first.Status);
         // Several empty meters with one explanation say no more than the explanation itself.
         var empty = shared && meters.All(m => m.State is not (MetricState.Fresh or MetricState.Stale or MetricState.Unlimited));
-        return new(page.Label, first.State, callback?.Notice ?? (shared ? first.Status : null),
+        return new(page.Label, first.State, shared ? first.Status : null,
             empty ? [] : meters.ToImmutable());
 
         // Only the date the source reports for this same allowance; never another window's.
@@ -55,17 +55,18 @@ internal sealed record GlanceCard(string Title, MetricState State, string? Statu
             return null;
         }
 
-        (string Text, string Exact)? Reset(MetricDescriptor? meter, MetricSnapshot reported)
+        (string Text, string Exact, bool Stale)? Reset(MetricDescriptor? meter, MetricSnapshot reported)
         {
             if (reported is not { State: MetricState.Fresh or MetricState.Stale, Value: { Kind: MetricValueKind.DateTimeOffset } value })
                 return null;
             var exact = MetricPresentation.Create(new(reported.MetricId, "0", MetricPresentationStyle.QuotaReset),
                 meter, reported, timeZone, culture).ValueDetails!;
             var left = value.AsDateTimeOffset() - now;
-            return (left > TimeSpan.Zero ? $"resets in {Duration(left)}" : "reset time passed", exact);
+            return (left > TimeSpan.Zero ? $"resets in {Duration(left)}" : "reset time passed", exact,
+                reported.State == MetricState.Stale);
         }
 
-        GlanceMeter Meter(MetricDescriptor meter, MetricSnapshot reading, (string Text, string Exact)? reset)
+        GlanceMeter Meter(MetricDescriptor meter, MetricSnapshot reading, (string Text, string Exact, bool Stale)? reset)
         {
             var spec = new MetricPresentationSpec(meter.Id, meter.Unit == "%" ? "0" : "0.##", MetricPresentationStyle.Glance);
             var shown = MetricPresentation.Create(spec, meter, reading, timeZone, culture);
@@ -80,8 +81,10 @@ internal sealed record GlanceCard(string Title, MetricState State, string? Statu
                     (number, unit) = (number[..^(suffix.Length + 1)], " " + suffix);
                 if (MetricLabels.Balance(meter.Id) is { } balance) unit += " " + balance;
             }
+            // An older date must not borrow the freshness of the amount above it.
+            if (reset is { } old && old.Stale && reading.State == MetricState.Fresh) reset = old with { Text = old.Text + " · stale" };
             var name = $"{page.Label}, {meter.DisplayName}, {number}{unit}, " +
-                (reset is { } date ? $"{date.Text}, {date.Exact}, " : "") + $"{shown.StateText}, {shown.ConfidenceText}";
+                (reset is { } date ? $"{date.Text}, {date.Exact}, " : "") + $"{status}, {shown.ConfidenceText}";
             return new(MetricLabels.Meter(meter.Id, meter.DisplayName, reading.WindowDuration), number, unit,
                 MetricPresentation.ReportedPercent(meter, reading), reset?.Text, reset?.Exact, reading.State, status, name);
         }

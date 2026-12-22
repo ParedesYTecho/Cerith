@@ -4,7 +4,10 @@ using System;
 using System.Collections.Generic;
 using System.Globalization;
 using System.Linq;
+using System.Threading;
+using System.Threading.Tasks;
 using Cerith.Core;
+using Cerith.TelemetryService;
 using Cerith.WidgetHost;
 using Microsoft.VisualStudio.TestTools.UnitTesting;
 
@@ -15,6 +18,8 @@ public sealed class QuotaGlanceTests
 {
     private static readonly DateTimeOffset Now = new(2026, 12, 22, 12, 0, 0, TimeSpan.Zero);
     private readonly Dictionary<string, (MetricDescriptor Descriptor, MetricSnapshot Snapshot)> _readings = [];
+
+    public TestContext TestContext { get; set; } = null!;
 
     private static QuotaPreset Page(string grant) => QuotaPreset.Added([], [grant]).Single();
 
@@ -99,6 +104,57 @@ public sealed class QuotaGlanceTests
         var card = Card("codex");
         Assert.AreEqual((MetricState.Error, "Error · Rate limit reached", 0), (card.State, card.Status, card.Meters.Length));
         Assert.AreEqual(AntigravityPreview.Waiting, Card("antigravity-callback").Status);
+    }
+
+    [TestMethod]
+    public void AnExpiredGroupDoesNotRelabelTheReadingsThatRemain()
+    {
+        const string agy = "Antigravity.StatusLine.Callback.v1", quota = "ai.antigravity-callback.quota.";
+        Percent(quota + "gemini-weekly.remaining", 93, MetricState.Stale, minutesOld: 4, source: agy);
+        Percent(quota + "gemini-5h.remaining", null, MetricState.Unavailable, source: agy, code: "callback_expired");
+        var card = Card("antigravity-callback");
+        Assert.AreEqual("93", card.Meters.Single().Value);
+        Assert.AreEqual("Stale · 4\u00a0min ago", card.Status);
+    }
+
+    [TestMethod]
+    public void AStaleResetBesideAFreshAmountSaysSo()
+    {
+        Percent("ai.codex.quota.primary.remaining", 77);
+        Reset("ai.codex.quota.primary.reset", TimeSpan.FromHours(2), MetricState.Stale);
+        Assert.AreEqual("resets in 2\u00a0h · stale", Card("codex").Meters[0].Reset);
+    }
+
+    [TestMethod]
+    [Timeout(20_000, CooperativeCancellation = true)]
+    public async Task SeveralSourcesShareOneWatchThatEndsWhenPermissionIsWithdrawn()
+    {
+        var pipe = $"Cerith-Glance-{Guid.NewGuid():N}";
+        using var life = CancellationTokenSource.CreateLinkedTokenSource(TestContext.CancellationToken);
+        using var bus = new MetricBus(4);
+        var server = new NamedPipeMetricServer(pipe, bus, new MetricRegistry()).RunAsync(life.Token);
+        var pages = QuotaPreset.Added([], ["codex", "claude-callback"]);
+        var borrowed = new MetricSubscription(new(pages[0].Composition.Rows[0].Id), new MetricConnectionAttempt(), pipe);
+        var borrowedRun = borrowed.RunAsync(life.Token);
+        MetricSubscription[] seen = [];
+        int renders = 0;
+        bool allowed = true;
+
+        var ended = await QuotaPreset.WatchAsync(pages, pipe, () => allowed, readings =>
+        {
+            seen = readings;
+            renders++;
+            allowed = false;
+        }, life.Token, [borrowed]);
+
+        Assert.IsFalse(ended, "A withdrawn permission ends the watch.");
+        Assert.AreEqual(1, renders, "Nothing is painted after permission is withdrawn.");
+        CollectionAssert.AreEquivalent(pages.SelectMany(p => p.Composition.Rows).Select(r => r.Id).ToArray(),
+            seen.Select(r => r.MetricId.Value).ToArray());
+        Assert.IsTrue(seen.Contains(borrowed) && borrowed.IsReading(borrowed.MetricId, pipe), "The layout's reader keeps running.");
+        Assert.IsFalse(seen.Any(r => r != borrowed && r.IsReading(r.MetricId, pipe)), "Every reader opened for the cards is closed.");
+        await life.CancelAsync();
+        await Task.WhenAll(borrowedRun, server);
     }
 
     [TestMethod]

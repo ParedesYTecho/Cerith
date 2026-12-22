@@ -66,6 +66,7 @@ public sealed partial class MainWindow
             Require(!AppWindow.IsVisible && _glanceStop is null, "hidden, no readers");
             Require(OverviewPanel.Children.OfType<QuotaCard>().Count() == 4 && OverviewPanel.Children.Count == 4,
                 "one card per enabled source; the layout's Codex row is not repeated");
+            Require(!((QuotaCard)OverviewPanel.Children[^1]).HasReadings, "a source without readings goes last");
             var codex = (Grid)((QuotaCard)OverviewPanel.Children.Single(c => ((TextBlock)((QuotaCard)c).FindName("Title")).Text == "Codex"))
                 .FindName("Meters");
             Require(codex.Children.Count == 2 && AutomationProperties.GetName(codex.Children[0]).Contains("resets in 2", StringComparison.Ordinal),
@@ -95,6 +96,18 @@ public sealed partial class MainWindow
         ChangeWorkspace(WidgetWorkspace.Game);
         ShowOverviewPage();
         Require(!OverviewPanel.Children.OfType<QuotaCard>().Any() && OverviewPanel.Children.Count > 0, "Gaming keeps its readouts");
+        // A watch can end through the window's lifetime while the window still holds its token source.
+        ChangeWorkspace(WidgetWorkspace.Ai);
+        using (var lifetime = new CancellationTokenSource())
+        {
+            _glanceStop = CancellationTokenSource.CreateLinkedTokenSource(lifetime.Token);
+            _glance = WatchGlanceAsync(Task.CompletedTask, _workspacePolicy!, [], _subscriptions, _glanceStop);
+            lifetime.Cancel();
+            await _glance;
+            SyncGlance();
+        }
+        Require(_glanceStop is null, "an ended watch leaves nothing to cancel");
+        Require(_glanceCards.All(c => !c.Card.HasReadings), "cards without a reader show no amounts");
         _compositionStop?.Dispose();
         return checks;
     }

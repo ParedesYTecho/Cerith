@@ -300,19 +300,22 @@ public sealed partial class MainWindow : Window
         }
         // Layout rows the cards do not cover, such as activity or an import, keep their own readout below.
         var covered = pages.SelectMany(p => p.Composition.Rows).Select(r => r.Id).ToHashSet(StringComparer.Ordinal);
-        var content = _glanceCards.Select(c => (UIElement)c.Card)
+        // Sources with a reading first; the order changes only when one gains or loses all its readings.
+        var content = _glanceCards.OrderBy(c => c.Card.HasReadings ? 0 : 1).Select(c => (UIElement)c.Card)
             .Concat(CanShowWorkspace ? _overview.Where(r => !covered.Contains(r.MetricId.Value)) : []).ToArray();
         if (!OverviewPanel.Children.SequenceEqual(content))
         {
+            if (!OverviewPanel.Children.OfType<QuotaCard>().Any()) OverviewScroll.ChangeView(null, 0, null, true);
             OverviewPanel.Children.Clear();
             foreach (var element in content) OverviewPanel.Children.Add(element);
-            OverviewScroll.ChangeView(null, 0, null, true);
         }
         _pages = [];
         OverviewNavigation.Visibility = Visibility.Collapsed;
         OverviewScroll.VerticalScrollBarVisibility = ScrollBarVisibility.Auto;
         OverviewScroll.UpdateLayout();
-        OverviewScroll.IsTabStop = OverviewScroll.ScrollableHeight > 0;
+        // Cards shrink while readings are withdrawn; keep the focus of someone already reading them.
+        OverviewScroll.IsTabStop = OverviewScroll.ScrollableHeight > 0 || OverviewScroll.XamlRoot is { } root &&
+            ReferenceEquals(FocusManager.GetFocusedElement(root), OverviewScroll);
     }
 
     private void ClearGlance(string status)
@@ -324,9 +327,11 @@ public sealed partial class MainWindow : Window
     {
         var byId = readings.ToDictionary(r => r.MetricId.Value, StringComparer.Ordinal);
         var now = DateTimeOffset.UtcNow;
+        var before = _glanceCards.Select(c => c.Card.HasReadings).ToArray();
         foreach (var (page, card) in _glanceCards)
             card.Apply(GlanceCard.Create(page, i => byId.GetValueOrDefault(page.Composition.Rows[i].Id)?.Descriptor,
                 i => byId.GetValueOrDefault(page.Composition.Rows[i].Id)?.Snapshot, now));
+        if (!before.SequenceEqual(_glanceCards.Select(c => c.Card.HasReadings))) ScheduleOverviewPage();
     }
 
     // The cards read only while they are on screen. Anything that hides them closes the readers they opened.
@@ -338,9 +343,10 @@ public sealed partial class MainWindow : Window
         _glanceStop?.Cancel();
         _glanceStop = null;
         _glanceFor = null;
+        // Without a reader behind them the old amounts must not stay on the cards.
+        ClearGlance("Waiting for readings");
         if (!wanted) return;
         ShowGlance();
-        ClearGlance("Waiting for readings");
         _glanceFor = (_workspacePolicy!, _subscriptions);
         _glanceStop = CancellationTokenSource.CreateLinkedTokenSource(_lifetime.Token);
         _glance = WatchGlanceAsync(_glance, _workspacePolicy!, QuotaPages(), _subscriptions, _glanceStop);
@@ -349,7 +355,6 @@ public sealed partial class MainWindow : Window
     private async Task WatchGlanceAsync(Task previous, SourcePermissions saved, ImmutableArray<QuotaPreset> pages,
         MetricSubscription[] layout, CancellationTokenSource stop)
     {
-        using var _ = stop;
         await previous;
         bool Confirmed() => ReadSources() is { State: SourcePolicyState.Valid } current &&
             current.Enabled.SetEquals(saved.Enabled) && IsConfirmed(saved);
@@ -358,7 +363,10 @@ public sealed partial class MainWindow : Window
             // The service can restart. Withdraw every reading, then wait until it confirms the same choices.
             while (!await QuotaPreset.WatchAsync(pages, MetricIpcProtocol.LocalPipeName, Confirmed, RenderGlance, stop.Token, layout))
             {
-                ClearGlance("Waiting for the service to confirm your sources");
+                stop.Token.ThrowIfCancellationRequested();
+                bool changed = await Task.Run(() => !ReadSources().Enabled.SetEquals(saved.Enabled), stop.Token);
+                ClearGlance(changed ? "Your sources changed. Open Sources to reconnect"
+                    : "Waiting for the service to confirm your sources");
                 await Task.Delay(TimeSpan.FromSeconds(1), stop.Token);
             }
         }
@@ -367,6 +375,13 @@ public sealed partial class MainWindow : Window
         {
             Debug.WriteLine(error);
             if (!stop.IsCancellationRequested) ClearGlance("Readings could not be displayed");
+        }
+        finally
+        {
+            // Closing cancels through the lifetime, so this can end while SyncGlance still holds the source.
+            // _glanceFor stays: a failed render must not restart in a loop.
+            if (ReferenceEquals(_glanceStop, stop)) _glanceStop = null;
+            stop.Dispose();
         }
     }
 
