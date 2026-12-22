@@ -150,10 +150,14 @@ internal sealed record QuotaImport(string Grant, string Source, IReadOnlyList<Me
                     _fingerprint = fingerprint;
                 }
                 var byId = route.Project(payload, observed, now, _scope).ToDictionary(sample => sample.MetricId);
-                return route.Descriptors.Select(descriptor => byId.TryGetValue(descriptor.Id, out var point)
-                    ? new MetricSnapshot(descriptor.Id, point.Value, observed, MetricState.Stale, MetricConfidence.Unknown,
-                        route.Source) { Scope = _scope, WindowDuration = point.WindowDuration }
-                    : Missing(descriptor, "import_missing_meter")).ToArray();
+                return route.Descriptors.Select(descriptor =>
+                {
+                    if (!byId.TryGetValue(descriptor.Id, out var point)) return Missing(descriptor, "import_missing_meter");
+                    if (route.Grant is "antigravity-cli" or "antigravity-statusline" &&
+                        AntigravityProjectionFields.HasPrecisionGap(point)) return point;
+                    return new MetricSnapshot(descriptor.Id, point.Value, observed, MetricState.Stale, MetricConfidence.Unknown,
+                        route.Source) { Scope = _scope, WindowDuration = point.WindowDuration };
+                }).ToArray();
             }
             catch (FileNotFoundException) { return Absent("import_missing"); }
             catch (Exception ex) when (BadInput(ex)) { return Absent("import_invalid", MetricState.Error); }
