@@ -10,6 +10,7 @@ Pick one independently verifiable outcome. [Roadmap](../docs/ROADMAP.md) defines
 - **CER-M3-007 · Source permission.** #110 and #111 integrated sanitized provider metadata and individually controlled opt-in. Confirm consent behavior on a fresh and upgraded disposable profile. Recheck all provider ToString, error, alias and event metadata paths with secret canaries. Keep custom or managed Codex routes unsupported until an independently validated acquisition path exists. Never silently send credentials to an override.
 - **CER-M1-005 · Trust sensor timestamps.** LHM may keep a value after a native read fails. Compare failure and recovery with a verified API. #108 corrected freshness behavior in software; confirm multiple packages and groups without guessing. For NIC rates test one-direction counter resets, reconnects and actual monotonic timer frequency.
 - **CER-M6-004 · Real day.** Run the published pair on a standard account with a real game and eligible AI activity. Follow [performance](../docs/PERFORMANCE.md). Check false positives from video, app switches, rejected PID reuse, launcher handoff, sleep and service restart. Compare sessions with independent start/stop evidence. Keep protected and windowed game limitations explicit.
+- **CER-M3-009 · Mistral personal windows.** #200 added parsing and four metrics for the personal five-hour and weekly Vibe windows, but no production path enables them. Add a separate disclosed grant, or remove the inactive code.
 
 ## CER14 candidate journeys
 
