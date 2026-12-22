@@ -302,7 +302,7 @@ public sealed partial class MainWindow : Window
         var covered = pages.SelectMany(p => p.Composition.Rows).Select(r => r.Id).ToHashSet(StringComparer.Ordinal);
         // Sources with a reading first; the order changes only when one gains or loses all its readings.
         var content = _glanceCards.OrderBy(c => c.Card.HasReadings ? 0 : 1).Select(c => (UIElement)c.Card)
-            .Concat(CanShowWorkspace ? _overview.Where(r => !covered.Contains(r.MetricId.Value)) : []).ToArray();
+            .Concat(CanShowWorkspace ? _overview.Where(r => !covered.Contains(r.MetricId.Value)) : Array.Empty<MetricReadout>()).ToArray();
         if (!OverviewPanel.Children.SequenceEqual(content))
         {
             if (!OverviewPanel.Children.OfType<QuotaCard>().Any()) OverviewScroll.ChangeView(null, 0, null, true);

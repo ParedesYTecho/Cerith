@@ -174,7 +174,7 @@ internal sealed record QuotaPreset(string Grant, string Label, MetricComposition
     // No metric is painted until both the saved and running grants have been checked.
     internal Task<bool> WatchAsync(string pipe, Func<bool> confirmed, Action<MetricSubscription[]> render,
         CancellationToken stop, IReadOnlyList<MetricSubscription>? layout = null) =>
-        WatchAsync([this], pipe, confirmed, render, stop, layout);
+        WatchAsync(new[] { this }, pipe, confirmed, render, stop, layout);
 
     internal static async Task<bool> WatchAsync(IEnumerable<QuotaPreset> pages, string pipe, Func<bool> confirmed,
         Action<MetricSubscription[]> render, CancellationToken stop, IReadOnlyList<MetricSubscription>? layout = null)
