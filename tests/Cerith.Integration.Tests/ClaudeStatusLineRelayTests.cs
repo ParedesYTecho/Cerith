@@ -257,6 +257,39 @@ public sealed class ClaudeStatusLineRelayTests
     }
 
     [TestMethod]
+    public void FirstCallbackAlreadyAtResetReportsExpiredInsteadOfWaiting()
+    {
+        var received = At.AddMinutes(10);
+        var state = new StatusLineRelay.Receipts(Route, new MonotonicClock());
+        Assert.IsTrue(state.Read(received).All(row => row.ErrorCode == "callback_waiting"));
+        var original = Frame(At);
+        using var input = new MemoryStream(original);
+        state.Receive(Route.ReadFrame(input, received), received);
+
+        var rows = state.Read(received);
+        Assert.IsTrue(rows.Where(row => row.MetricId.Value.Contains("five_hour", StringComparison.Ordinal))
+            .All(row => row.Value is null && row.State == MetricState.Unavailable && row.ErrorCode == "callback_expired"));
+        Assert.AreEqual(25d, rows.Single(row => row.MetricId == Week).Value!.Value.AsDouble());
+    }
+
+    [TestMethod]
+    public void FirstCallbackAlreadyAtResetCannotBeReplayedAfterClockCorrection()
+    {
+        var received = At.AddMinutes(10);
+        var earlier = received.AddSeconds(-1);
+        var state = new StatusLineRelay.Receipts(Route, new MonotonicClock());
+        var original = Frame(At);
+        using (var input = new MemoryStream(original))
+            state.Receive(Route.ReadFrame(input, received), received);
+        using (var redraw = new MemoryStream(original))
+            state.Receive(Route.ReadFrame(redraw, earlier), earlier);
+
+        Assert.IsNull(state.Read(earlier).Single(row => row.MetricId == Five).Value);
+        state.Receive(Frame(earlier, five: 100m), earlier);
+        Assert.AreEqual(0d, state.Read(earlier).Single(row => row.MetricId == Five).Value!.Value.AsDouble());
+    }
+
+    [TestMethod]
     public void MissingOrInvalidFrameIsNotPermissionToRetimestampOldMeters()
     {
         var state = new StatusLineRelay.Receipts(Route);
