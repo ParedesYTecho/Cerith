@@ -272,8 +272,20 @@ public sealed class ClaudeDesktopUsageTests
         Assert.IsNotNull(reader.Poll()[0].Value);
 
         clock.Now = At.AddHours(1);
-        clock.Elapsed += TimeSpan.FromMinutes(1);
-        Absent(reader.Poll(), "desktop_expired");
+        clock.Elapsed += TimeSpan.FromSeconds(1);
+        // The cached observation must expire before the next provider read. The writer
+        // deliberately excludes a concurrent read; a disk error is not proof of expiry.
+        using (var pendingWrite = File.Open(Classic, FileMode.Open, FileAccess.Write, FileShare.None))
+        {
+            var expired = reader.Poll();
+            foreach (var row in expired) Assert.AreEqual("desktop_expired", row.ErrorCode,
+                $"Synthetic clock: UTC {clock.Now:O}, elapsed {clock.Elapsed}, state {row.State}.");
+            Absent(expired, "desktop_expired");
+
+            // Once a read is due, report the actual I/O failure without exposing the old value.
+            clock.Elapsed += TimeSpan.FromSeconds(30);
+            Absent(reader.Poll(), "desktop_unreadable");
+        }
 
         clock.Now = At.AddMinutes(2);
         clock.Elapsed += TimeSpan.FromMinutes(1);
