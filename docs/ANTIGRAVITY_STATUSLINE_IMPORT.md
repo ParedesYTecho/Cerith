@@ -82,7 +82,10 @@ to 256 KiB and depth 16, rejects duplicate properties and clears its input
 buffer. For active frames declaring CLI 1.5.29+, the
 [filter](../src/Cerith.TelemetryService/Providers/AI/AntigravityStatusLine/AntigravityStatusLineRelay.cs)
 keeps only the four known quota buckets and explicit fractions or integer
-counts and reset times. It drops relative countdowns, account, session,
+counts and reset times. Other bucket IDs are ignored by the callback without
+forwarding their names or contents. If none are supported, existing callback
+readings are withdrawn; a missing group never becomes a zero balance.
+Duplicate keys still invalidate a frame. The filter drops countdowns, account, session,
 version and model data. State changes unrelated to a bucket must not advance
 its timestamp. Capture time means local receipt, not a backend observation.
 Values stay **Stale / Unknown**. No AI Credits or proof of account ownership.
@@ -94,7 +97,11 @@ integer-zero countdown. No known reset date is inferred. This is an
 [observed convention](https://github.com/google-antigravity/antigravity-cli/issues/2140#issuecomment-7500225669),
 also represented in a [CodexBar statusLine fixture](https://github.com/steipete/CodexBar/blob/22b1303e53d924f72eeddfa9b2beb0185ab8565a/Tests/CodexBarTests/AntigravityStatusLineTests.swift#L63-L75),
 not a provider guarantee. An elapsed timestamp on a partial balance or
-count still suppresses the bucket. Manual snapshots are unchanged.
+count still suppresses the bucket. The marker rule does not apply to manual snapshots.
+
+The callback and both CLI snapshot projections omit a bucket if its reported
+reset cannot be represented exactly at 100 ns precision. They keep other
+buckets, and accept extra fractional zeros that do not change the instant.
 
 Only the reconstructed map (up to 2 KiB) enters a dedicated local,
 current-user/session pipe. The source `Antigravity.StatusLine.Callback.v1`
@@ -157,7 +164,7 @@ backend fetch time. Even a recent import is **Stale / Unknown**.
   [TokenTracker](https://github.com/xiufengsun/TokenTracker/blob/3cf3b8f7ca6948853a4a278a285d1fba0dc4881d/src/lib/antigravity-statusline.js#L6-L48)
   corroborates the exact four statusLine IDs used here: `gemini-5h`,
   `gemini-weekly`, `3p-5h`, `3p-weekly`. Only these map to five hours or
-  seven days. Unknown IDs reject this capture. No assumption about Argon in
+  seven days. The manual import rejects unknown IDs; the passive callback drops them. No assumption about Argon in
   the supported statusLine versions or per-model availability.
 - `ai.antigravity-statusline.quota.<id>` separates `.remaining` and `.used`
   (fraction and complement in percent), `.remaining_count` (nonnegative

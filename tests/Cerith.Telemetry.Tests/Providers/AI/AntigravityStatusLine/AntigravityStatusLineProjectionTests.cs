@@ -109,19 +109,6 @@ public sealed class AntigravityStatusLineProjectionTests
     }
 
     [TestMethod]
-    [DataRow("1e-17")]
-    [DataRow("1e-23")]
-    [DataRow("9.9999e-16")]
-    [DataRow("0.9999999999999999")]
-    [DataRow("0.99999999999999999")]
-    [DataRow("0.99999999999999999999999")]
-    public void BothImportsRejectFractionsTooCloseToAnEndpoint(string fraction)
-    {
-        Assert.ThrowsExactly<JsonException>(() => Pair(fraction, cli: true));
-        Assert.ThrowsExactly<JsonException>(() => Pair(fraction, cli: false));
-    }
-
-    [TestMethod]
     [DataRow("0", 0d, 100d)]
     [DataRow("0e-23", 0d, 100d)]
     [DataRow("1", 100d, 0d)]
@@ -147,6 +134,50 @@ public sealed class AntigravityStatusLineProjectionTests
         if (!cli) return Read(Sample.Replace("0.9378", fraction, StringComparison.Ordinal));
         using var doc = JsonDocument.Parse(command.Replace("0.25", fraction, StringComparison.Ordinal));
         return AntigravityCliProjection.Project(doc.RootElement, Observed, Observed, new MetricScope());
+    }
+
+    [TestMethod]
+    [DataRow("1e-17", "1E-15", null)]
+    [DataRow("1e-23", "1E-21", null)]
+    [DataRow("1e-28", "1E-26", null)]
+    [DataRow("9.9999e-16", "9.9999E-14", null)]
+    [DataRow("0.9999999999999999", "99.99999999999999", "1E-14")]
+    [DataRow("0.99999999999999999", null, "1E-15")]
+    [DataRow("0.99999999999999999999999", null, "1E-21")]
+    [DataRow("0.3", "30", "70")]
+    [DataRow("0.123456789", "12.3456789", "87.6543211")]
+    [DataRow("0.00012345678901234567", "0.012345678901234567", null)]
+    [DataRow("0.98765432109876544", null, "1.234567890123456")]
+    [DataRow("0.1234567890123456789", null, null)]
+    public void PercentagesNeverChangeDigitsOnTheWire(string fraction, string? left, string? used)
+    {
+        foreach (var cli in new[] { true, false })
+        {
+            var rows = Pair(fraction, cli);
+            Check(rows[0], left);
+            Check(rows[1], used);
+            if (!cli)
+            {
+                Assert.AreEqual(DateTimeOffset.Parse("2026-12-17T00:00:00Z",
+                    System.Globalization.CultureInfo.InvariantCulture), rows[2].Value!.Value.AsDateTimeOffset());
+                Assert.IsTrue(rows.Any(r => r.MetricId.Value.EndsWith("3p-weekly.remaining_count",
+                    StringComparison.Ordinal) && r.Value!.Value.AsInt64() == 0));
+            }
+        }
+
+        static void Check(MetricSnapshot row, string? expected)
+        {
+            if (expected is null)
+            {
+                Assert.AreEqual(MetricState.Unavailable, row.State);
+                Assert.IsNull(row.Value);
+                Assert.AreEqual("precision_unrepresentable", row.ErrorCode);
+                return;
+            }
+            Assert.AreEqual(MetricState.Stale, row.State);
+            Assert.AreEqual(expected, row.Value!.Value.AsDouble().ToString("R",
+                System.Globalization.CultureInfo.InvariantCulture));
+        }
     }
 
     [TestMethod]

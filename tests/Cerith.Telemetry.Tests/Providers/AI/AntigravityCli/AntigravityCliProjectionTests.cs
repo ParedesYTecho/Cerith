@@ -75,6 +75,20 @@ public sealed class AntigravityCliProjectionTests
     }
 
     [TestMethod]
+    public void ImportWithdrawsOnlyThePoolWithASubtickReset()
+    {
+        var payload = Payload.Replace("2026-12-17T00:00:00Z", "2026-12-17T00:00:00.123456789Z",
+                StringComparison.Ordinal)
+            .Replace("2026-12-13T13:00:00+01:00", "2026-12-13T13:00:00.123456700+01:00",
+                StringComparison.Ordinal);
+        var points = Read(payload);
+        Assert.IsFalse(points.Any(p => p.MetricId.Value.StartsWith(Prefix + "gemini-weekly.",
+            StringComparison.Ordinal)));
+        Assert.AreEqual(Observed.AddHours(1).AddTicks(1234567), points.Single(p =>
+            p.MetricId.Value == Prefix + "gemini-5h.reset").Value!.Value.AsDateTimeOffset());
+    }
+
+    [TestMethod]
     public void MissingFractionCanOnlySupplyTheReportedReset()
     {
         var points = Read(Payload.Replace("\"remaining_fraction\":0.3125,", "", StringComparison.Ordinal));

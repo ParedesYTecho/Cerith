@@ -21,6 +21,7 @@ internal sealed class ClaudeDesktopUsageReader(string local, string roaming, Tim
     private static readonly TimeSpan SevenDays = TimeSpan.FromDays(7);
     private readonly TimeProvider _clock = clock ?? TimeProvider.System;
     private DateTimeOffset _effectiveNow;
+    private DateTimeOffset _newestObservation;
     private long _lastTick;
     private long _readTick;
     private MetricSnapshot[]? _last;
@@ -61,8 +62,21 @@ internal sealed class ClaudeDesktopUsageReader(string local, string roaming, Tim
         if (_last is null || _clock.GetElapsedTime(_readTick, tick) >= Refresh)
         {
             _readTick = tick;
-            _last = Read(now);
+            _last = Read(now, out var observed);
             if (!Granted()) return _last = Absent("desktop_revoked");
+            if (observed != default)
+            {
+                if (observed < _newestObservation)
+                    return _last = Absent("desktop_invalid", MetricState.Error);
+                if (observed > _newestObservation)
+                {
+                    // A distinct, later source sample gets its own age. The same timestamp
+                    // (even with different percentages) keeps its original expiry.
+                    _newestObservation = observed;
+                    _effectiveNow = now;
+                }
+                if (_effectiveNow - observed >= Lifetime) return _last = Absent("desktop_expired");
+            }
         }
         foreach (var row in _last)
         {
@@ -73,8 +87,9 @@ internal sealed class ClaudeDesktopUsageReader(string local, string roaming, Tim
         return _last;
     }
 
-    private MetricSnapshot[] Read(DateTimeOffset now)
+    private MetricSnapshot[] Read(DateTimeOffset now, out DateTimeOffset observed)
     {
+        observed = default;
         try
         {
             // Fixed roots only. Never enumerate packages or inspect other profile files.
@@ -86,6 +101,7 @@ internal sealed class ClaudeDesktopUsageReader(string local, string roaming, Tim
                     QuotaImportFile.ClaudeDesktopStore.Family, "LocalCache", "Roaming", "Claude"))
             ];
             MetricSnapshot[]? result = null;
+            DateTimeOffset candidateTime = default;
             foreach (var read in reads)
             {
                 byte[] bytes;
@@ -94,10 +110,11 @@ internal sealed class ClaudeDesktopUsageReader(string local, string roaming, Tim
                 try
                 {
                     if (result is not null) return Absent("desktop_ambiguous");
-                    result = Parse(bytes, now);
+                    result = Parse(bytes, now, out candidateTime);
                 }
                 finally { Array.Clear(bytes); }
             }
+            observed = candidateTime;
             return result ?? Absent("desktop_missing");
         }
         catch (Exception ex) when (ex is InvalidDataException or JsonException or ArgumentException or InvalidOperationException)
@@ -110,7 +127,7 @@ internal sealed class ClaudeDesktopUsageReader(string local, string roaming, Tim
         }
     }
 
-    private MetricSnapshot[] Parse(byte[] bytes, DateTimeOffset now)
+    private MetricSnapshot[] Parse(byte[] bytes, DateTimeOffset now, out DateTimeOffset sourceTime)
     {
         using var document = JsonDocument.Parse(bytes, new JsonDocumentOptions { MaxDepth = 6, AllowDuplicateProperties = false });
         var root = document.RootElement;
@@ -139,7 +156,7 @@ internal sealed class ClaudeDesktopUsageReader(string local, string roaming, Tim
         }
         if (tied) throw new InvalidDataException();
         var observed = DateTimeOffset.FromUnixTimeMilliseconds(newest);
-        if (_effectiveNow - observed >= Lifetime) return Absent("desktop_expired");
+        sourceTime = observed;
 
         // Both values must come from the same observation. No backfill from earlier windows.
         return
