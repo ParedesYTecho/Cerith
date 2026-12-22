@@ -44,7 +44,8 @@ internal sealed class OpenRouterDailyProvider : IDisposable
     private bool _ineligibleKey;
     private long? _lastPoll;
     private static readonly TimeSpan DeniedRecheck = TimeSpan.FromHours(1);
-    private static readonly TimeSpan MaxRetryAfter = TimeSpan.FromHours(1);
+    private static readonly TimeSpan MaxRetryAfter = TimeSpan.FromSeconds(int.MaxValue);
+    private static readonly TimeSpan UnusableRetryAfter = TimeSpan.FromDays(1);
     private TimeSpan _delay = Interval;
     private int _failures;
     private int _running;
@@ -151,8 +152,7 @@ internal sealed class OpenRouterDailyProvider : IDisposable
             if (reply.RetryAfter is { } after && after > TimeSpan.Zero)
             {
                 _lastPoll = _clock.GetTimestamp();
-                // A huge header (proxy or CDN) must not stop polling for the rest of the day.
-                if (after > _delay) _delay = after < MaxRetryAfter ? after : MaxRetryAfter;
+                if (after > _delay) _delay = after;
             }
         }
         stop.ThrowIfCancellationRequested();
@@ -245,12 +245,16 @@ internal sealed class OpenRouterDailyProvider : IDisposable
             request.Headers.Accept.Add(new MediaTypeWithQualityHeaderValue("application/json"));
             using var response = await _client.SendAsync(request, HttpCompletionOption.ResponseHeadersRead,
                 requestStop.Token).ConfigureAwait(false);
-            if (response.StatusCode == HttpStatusCode.TooManyRequests)
+            if (response.StatusCode is HttpStatusCode.TooManyRequests or HttpStatusCode.ServiceUnavailable)
             {
                 var retry = response.Headers.RetryAfter;
                 var after = retry?.Delta ?? (retry?.Date is DateTimeOffset retryDate
                     ? retryDate - (response.Headers.Date ?? started) : (TimeSpan?)null);
-                return new(null, "rate_limited", after);
+                // The typed header accepts delta-seconds through int.MaxValue. Use the same horizon for dates.
+                if (after > MaxRetryAfter || after is null && response.Headers.NonValidated.Contains("Retry-After"))
+                    after = UnusableRetryAfter;
+                return new(null, response.StatusCode == HttpStatusCode.TooManyRequests
+                    ? "rate_limited" : "openrouter_request_failed", after);
             }
             if (response.StatusCode is HttpStatusCode.Unauthorized or HttpStatusCode.Forbidden)
                 return new(null, "openrouter_key_denied");

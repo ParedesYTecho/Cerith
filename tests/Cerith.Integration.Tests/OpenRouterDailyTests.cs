@@ -437,18 +437,46 @@ public sealed class OpenRouterDailyTests
     }
 
     [TestMethod]
-    public async Task AHugeRetryAfterWaitsAtMostAnHour()
+    [DataRow(HttpStatusCode.TooManyRequests)]
+    [DataRow(HttpStatusCode.ServiceUnavailable)]
+    public async Task AFullDayRetryAfterPreventsPrematurePolling(HttpStatusCode status)
     {
         using var sample = new Fixture();
         sample.Endpoint.Respond = _ =>
         {
-            var reply = new HttpResponseMessage(HttpStatusCode.TooManyRequests);
+            var reply = new HttpResponseMessage(status);
             reply.Headers.RetryAfter = new RetryConditionHeaderValue(TimeSpan.FromDays(1));
+            return reply;
+        };
+        var first = await sample.Step();
+        Assert.IsNull(first.Value);
+        Assert.AreEqual(status == HttpStatusCode.TooManyRequests ? "rate_limited" : "openrouter_request_failed",
+            first.ErrorCode);
+        sample.Endpoint.Respond = _ => Success(Body);
+        sample.Credential = OtherKey;
+        sample.Clock.AdjustWallClock(86400);
+        Assert.IsNull((await sample.Step(86399)).Value);
+        Assert.AreEqual(1, sample.Endpoint.Calls);
+        Assert.AreEqual(38L, (await sample.Step(1)).Value!.Value.AsInt64());
+        Assert.AreEqual(2, sample.Endpoint.Calls);
+    }
+
+    [TestMethod]
+    [DataRow("999999999999999999999999999999999999")]
+    [DataRow("not-a-delay")]
+    [DataRow("Fri, 31 Dec 9999 23:59:59 GMT")]
+    public async Task AnUnusableRetryAfterDefersForADayInsteadOfPollingOrOverflowing(string retry)
+    {
+        using var sample = new Fixture();
+        sample.Endpoint.Respond = _ =>
+        {
+            var reply = new HttpResponseMessage(HttpStatusCode.ServiceUnavailable);
+            Assert.IsTrue(reply.Headers.TryAddWithoutValidation("Retry-After", retry));
             return reply;
         };
         Assert.IsNull((await sample.Step()).Value);
         sample.Endpoint.Respond = _ => Success(Body);
-        Assert.IsNull((await sample.Step(3599)).Value);
+        Assert.IsNull((await sample.Step(86399)).Value);
         Assert.AreEqual(1, sample.Endpoint.Calls);
         Assert.AreEqual(38L, (await sample.Step(1)).Value!.Value.AsInt64());
     }
