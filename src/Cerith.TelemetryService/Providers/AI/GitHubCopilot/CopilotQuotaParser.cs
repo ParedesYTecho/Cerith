@@ -132,7 +132,13 @@ internal static class CopilotQuotaParser
                 !remaining.TryGetProperty(name, out var count) || count.ValueKind != JsonValueKind.Number ||
                 !count.TryGetInt32(out var left) || left < 0 || left > limit)
                 continue;
-            percentages.Add(name, 100d * left / limit);
+            var percent = 100d * left / limit;
+            // An Int32 count and the percent's round-trip decimal (at most 17 digits)
+            // multiply exactly in Decimal. A recurring or over-precise ratio must stay absent.
+            var published = decimal.Parse(percent.ToString("R", CultureInfo.InvariantCulture),
+                NumberStyles.Float, CultureInfo.InvariantCulture);
+            if (published * limit == 100m * left)
+                percentages.Add(name, percent);
         }
         return percentages;
     }
@@ -223,10 +229,27 @@ internal static class CopilotQuotaParser
 
     private static double? ReadOptionalPercent(JsonElement parent, string name)
     {
-        var value = ReadOptionalNonNegativeNumber(parent, name);
-        if (value is double percent && percent > 100)
-            throw InvalidResponse();
-        return value;
+        if (!parent.TryGetProperty(name, out var value) || value.ValueKind == JsonValueKind.Null)
+            return null;
+
+        if (value.ValueKind == JsonValueKind.String)
+        {
+            // Older clients can send invariant numeric strings, including +.5 or 005.
+            var text = value.GetString()!.Trim();
+            if (!double.TryParse(text, NumberStyles.Float, CultureInfo.InvariantCulture, out _))
+                throw InvalidResponse();
+            var sign = text.StartsWith('-') ? "-" : "";
+            var unsigned = text.TrimStart('+', '-');
+            var exp = unsigned.IndexOfAny(['e', 'E']);
+            var mantissa = (exp < 0 ? unsigned : unsigned[..exp]).TrimStart('0').TrimEnd('.');
+            if (mantissa.Length == 0 || mantissa[0] == '.') mantissa = "0" + mantissa;
+            value = JsonElement.Parse(sign + mantissa + (exp < 0 ? "" : unsigned[exp..]));
+        }
+        if (value.ValueKind != JsonValueKind.Number) throw InvalidResponse();
+        if (!value.TryGetDouble(out var percent) || !double.IsFinite(percent) || percent is < 0 or > 100)
+            return null;
+        // A wire value that would serialize as a different number must not become a measured percentage.
+        return JsonElement.DeepEquals(value, JsonSerializer.SerializeToElement(percent)) ? percent : null;
     }
 
     private static DateTimeOffset? ReadAccountReset(JsonElement root)
@@ -246,12 +269,18 @@ internal static class CopilotQuotaParser
     {
         if (!parent.TryGetProperty(name, out var value) || value.ValueKind == JsonValueKind.Null)
             return null;
-        if (value.ValueKind != JsonValueKind.Number || !value.TryGetDouble(out var seconds) ||
-            !double.IsFinite(seconds) || seconds < 0 || seconds > DateTimeOffset.MaxValue.ToUnixTimeMilliseconds() / 1000d)
+        if (value.ValueKind != JsonValueKind.Number || !value.TryGetDecimal(out var seconds) ||
+            seconds < 0 || seconds > (DateTimeOffset.MaxValue - DateTimeOffset.UnixEpoch).Ticks / (decimal)TimeSpan.TicksPerSecond)
             throw InvalidResponse();
         if (seconds == 0) return null;
 
-        return DateTimeOffset.FromUnixTimeMilliseconds(checked((long)Math.Round(seconds * 1000d)));
+        var ticks = seconds * TimeSpan.TicksPerSecond;
+        // Decimal parsing can itself round a long JSON number. Keep only instants that
+        // round-trip exactly from the wire, without suppressing a valid sibling quota.
+        if (ticks != decimal.Truncate(ticks) ||
+            !JsonElement.DeepEquals(value, JsonSerializer.SerializeToElement(seconds)))
+            return null;
+        return DateTimeOffset.UnixEpoch.AddTicks((long)ticks);
     }
 
     private static void EnsureUniqueProperties(JsonElement value)

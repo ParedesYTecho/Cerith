@@ -56,12 +56,13 @@ internal static class AntigravityStatusLineProjection
 
     internal static (decimal? Fraction, long? Count, DateTimeOffset? Reset) ReadBucket(JsonElement bucket)
     {
-        DateTimeOffset? reset = bucket.TryGetProperty("reset_time", out var stamp) ? ReadReset(stamp) : null;
+        bool hasReset = bucket.TryGetProperty("reset_time", out var stamp);
+        DateTimeOffset? reset = hasReset ? ReadReset(stamp) : null;
         decimal? fraction = bucket.TryGetProperty("remaining_fraction", out var n) ? ReadFraction(n) : null;
         long? count = bucket.TryGetProperty("remaining_amount", out var amount) ? amount.GetInt64() : null;
         if (count < 0 || (count is not null && fraction is not null)) throw new JsonException();
         if (bucket.TryGetProperty("disabled", out var flag) && flag.GetBoolean()) return default;
-        return (fraction, count, reset);
+        return hasReset && reset is null ? default : (fraction, count, reset);
     }
 
     internal static IReadOnlyList<MetricSnapshot> Project(JsonElement payload, DateTimeOffset observedAt,
@@ -101,15 +102,16 @@ internal static class AntigravityStatusLineProjection
 
                 if (fraction is decimal part)
                 {
-                    Add(0, MetricValue.From((double)(part * 100m)));
-                    Add(1, MetricValue.From((double)((1m - part) * 100m)));
+                    Add(0, ExactPercent(part * 100m));
+                    Add(1, ExactPercent((1m - part) * 100m));
                 }
                 if (count is long left) Add(2, MetricValue.From(left));
                 if (reset is DateTimeOffset at) Add(3, MetricValue.From(at));
 
-                void Add(int offset, MetricValue value) => rows.Add(new MetricSnapshot(
-                    descriptors[4 * index + offset].Id, value, observedAt, MetricState.Stale,
-                    MetricConfidence.Unknown, source) { Scope = scope, WindowDuration = Buckets[index].Duration });
+                void Add(int offset, MetricValue? value) => rows.Add(new MetricSnapshot(
+                    descriptors[4 * index + offset].Id, value, observedAt,
+                    value is null ? MetricState.Unavailable : MetricState.Stale, MetricConfidence.Unknown,
+                    source, value is null ? PrecisionUnavailable : null) { Scope = scope, WindowDuration = Buckets[index].Duration });
             }
             return rows;
         }
