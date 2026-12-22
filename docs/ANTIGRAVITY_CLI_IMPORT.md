@@ -71,15 +71,14 @@ Synthetic **payload** before wrapping, not an actual measurement:
   `.reset` needs a future timestamp with zone; a disabled bucket or elapsed
   reset, including the Unix epoch, suppresses the entire bucket. Neither usage
   nor a reset means a particular model is available.
-- Both the CLI and [status line](ANTIGRAVITY_STATUSLINE_IMPORT.md) imports
-  preserve true 0 and 1 fractions. A partial fraction must be at least
-  10⁻¹⁵ away from each endpoint. This is a local precision guard so neither
-  percentage rounds to a false full or empty reading, not a Google rule.
-- **Precision limit:** CLI import, status-line import and the live callback publish
-  percentages as `Double`. For example, a synthetic `remaining_fraction` of
-  `0.1234567890123456789` gives `12.34567890123456789%` in decimal, but
-  the published number reads back as `12.34567890123457%`. The endpoint guard
-  does not prevent this loss of digits. Counts are separate integer readings.
-  Do not switch these metric IDs to `Decimal` in place: the history catalog
-  rejects a change of value kind for an existing series. Lossless percentages
-  need a compatible migration or versioned metric IDs.
+- **Precision:** the CLI import, [status-line import and callback](ANTIGRAVITY_STATUSLINE_IMPORT.md)
+  keep the existing `Double` percentage IDs. After reading a fraction, Cerith checks
+  remaining and used separately against the number each would send over IPC. If
+  the decimal digits change, that percentage is unavailable
+  (`precision_unrepresentable`), not rounded or reported as zero. A valid
+  reset, count or other percentage is still usable. For example, the synthetic
+  fraction `0.00012345678901234567` gives exactly `0.012345678901234567%`
+  remaining on the wire, but its complement cannot be carried exactly. A
+  true 0% or 100% is still a reading. The preview can omit an unavailable row.
+  Showing every digit even for an unrepresentable result would require a compatible
+  decimal metric: changing the type of the current ID breaks existing history.

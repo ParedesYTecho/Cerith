@@ -57,8 +57,39 @@ public sealed class AntigravityCallbackTests
         receipts.Receive("{}"u8.ToArray(), At.AddSeconds(2));
         receipts.Receive(precise, At.AddSeconds(3));
         Assert.AreEqual("callback_waiting", receipts.Read(At.AddSeconds(3)).Single(s => s.MetricId == Weekly).ErrorCode);
-        receipts.Receive(exact, At.AddSeconds(4));
-        Assert.AreEqual(25d, receipts.Read(At.AddSeconds(4)).Single(s => s.MetricId == Weekly).Value!.Value.AsDouble());
+        var zero = """{"gemini-weekly":{"remaining_fraction":0},"3p-5h":{"remaining_amount":0}}"""u8.ToArray();
+        receipts.Receive(zero, At.AddSeconds(4));
+        Assert.AreEqual(0d, receipts.Read(At.AddSeconds(4)).Single(s => s.MetricId == Weekly).Value!.Value.AsDouble());
+        receipts.Receive(precise, At.AddSeconds(5));
+        Assert.AreEqual("precision_unrepresentable", receipts.Read(At.AddSeconds(5)).Single(s => s.MetricId == Weekly).ErrorCode);
+    }
+
+    [TestMethod]
+    public void PrecisionGapDoesNotSplitTheHistorySeriesOrWriteAFalseZero()
+    {
+        var registry = new MetricRegistry();
+        Assert.IsTrue(registry.TryRegister(Route.Descriptors.Single(d => d.Id == Weekly)));
+        using var store = HistoryStore.OpenWriter(Path.Combine(_local, "precision.db"), registry);
+        var scope = new MetricScope();
+        string[] fractions = ["0.25", "0.1234567890123456789", "0"];
+        for (int i = 0; i < fractions.Length; i++)
+        {
+            using var frame = System.Text.Json.JsonDocument.Parse(
+                $$$"""{"gemini-weekly":{"remaining_fraction":{{{fractions[i]}}}}}""");
+            var instant = At.AddSeconds(i);
+            var row = Route.Project(frame.RootElement, instant, instant, scope).Single(r => r.MetricId == Weekly);
+            Assert.AreEqual(1, store.Append([row]).Written);
+        }
+
+        var series = store.ReadCatalog().Single();
+        Assert.AreEqual(Weekly, series.MetricId);
+        Assert.AreEqual(MetricValueKind.Double, series.Kind);
+        var history = store.ReadRaw(Weekly, At, At.AddMinutes(1), seriesId: series.SeriesId);
+        Assert.AreEqual(3, history.Count);
+        Assert.AreEqual(25d, history[0].Value!.Value.AsDouble());
+        Assert.AreEqual(MetricState.Unavailable, history[1].State);
+        Assert.IsNull(history[1].Value);
+        Assert.AreEqual(0d, history[2].Value!.Value.AsDouble());
     }
 
     [TestMethod]

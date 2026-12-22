@@ -54,6 +54,9 @@ internal static class AntigravityProjectionFields
 
     internal const string PrecisionUnavailable = "precision_unrepresentable";
 
+    internal static bool HasPrecisionGap(MetricSnapshot row) =>
+        row is { Value: null, State: MetricState.Unavailable, ErrorCode: PrecisionUnavailable };
+
     internal static MetricValue? ExactPercent(decimal percent)
     {
         // The existing history series and wire contract use Double. Parse the decimal's
