@@ -2,7 +2,9 @@
 
 using System;
 using System.Collections.Generic;
+using System.Linq;
 using Cerith.Core;
+using Cerith.Core.History;
 
 namespace Cerith.WidgetHost;
 
@@ -57,6 +59,29 @@ internal static class MetricLabels
             _ => null
         };
         return kind is null ? fallback : $"{provider} · {Period(period)} {kind}";
+    }
+
+    /// <summary>History picker names. Each must stay unique: the picker selects a series by its name.</summary>
+    internal static string[] ForSeries(IReadOnlyList<HistoryMetric> catalog)
+    {
+        var names = catalog.Select(m =>
+        {
+            var name = For(m.MetricId, null, m.WindowDuration);
+            if (m.Unit is { Length: > 0 } unit && !m.IsLegacy) name += $" ({unit})";
+            return m.IsLegacy ? name + " · older record" : name;
+        }).ToArray();
+        // Add the source, then the local series number, only where names would otherwise repeat.
+        Disambiguate(names, i => catalog[i].Source is { Length: > 0 } source ? $" · {source}" : "");
+        Disambiguate(names, i => $" · #{catalog[i].SeriesId}");
+        return names;
+    }
+
+    private static void Disambiguate(string[] names, Func<int, string> suffix)
+    {
+        var repeated = names.GroupBy(n => n, StringComparer.Ordinal).Where(g => g.Count() > 1)
+            .Select(g => g.Key).ToHashSet(StringComparer.Ordinal);
+        for (var i = 0; i < names.Length; i++)
+            if (repeated.Contains(names[i])) names[i] += suffix(i);
     }
 
     private static string? Provider(string id)
