@@ -22,6 +22,7 @@ internal sealed class ServiceSupervisor(string servicePath)
     private static readonly TimeSpan Poll = TimeSpan.FromSeconds(2);
     private static readonly TimeSpan StableUptime = TimeSpan.FromMinutes(1);
     private static readonly TimeSpan MaximumDelay = TimeSpan.FromMinutes(5);
+    internal static readonly TimeSpan ClaimTimeout = TimeSpan.FromSeconds(30);
     private Process? _started;
 
     internal string ServicePath => servicePath;
@@ -37,8 +38,16 @@ internal sealed class ServiceSupervisor(string servicePath)
 
     internal static int NextFailures(int failures, TimeSpan uptime) => uptime >= StableUptime ? 0 : failures + 1;
 
-    // An unclaimed child may still be starting. Never pile up processes if it hangs.
+    // An unclaimed child may still be starting. Never pile up processes while it lives.
     internal static bool NeedsStart(Process? child, bool claimed) => !claimed && child is not { HasExited: false };
+
+    // A child that is alive but never claimed the service would block every restart. Only ever our own child.
+    internal static void KillIfStalled(Process? child, bool claimed, TimeSpan uptime)
+    {
+        if (claimed || uptime < ClaimTimeout || child is not { HasExited: false }) return;
+        try { child.Kill(); }
+        catch (Exception error) when (error is Win32Exception or InvalidOperationException) { Debug.WriteLine(error); }
+    }
 
     internal async Task RunAsync(CancellationToken cancellationToken)
     {
@@ -56,6 +65,7 @@ internal sealed class ServiceSupervisor(string servicePath)
                     Start();
                 }
             }
+            KillIfStalled(_started, SingleInstance.ServiceClaimed, sinceStart?.Elapsed ?? TimeSpan.Zero);
             await Task.Delay(Poll, cancellationToken).ConfigureAwait(false);
         }
     }
@@ -65,20 +75,20 @@ internal sealed class ServiceSupervisor(string servicePath)
 
     internal static async Task StopServiceAsync(Process? child, Action stopMatchingService)
     {
-        if (child is not { HasExited: false })
+        if (child is { HasExited: false })
         {
-            // A widget can adopt the scoped service left behind by a previous widget crash.
-            stopMatchingService();
-            return;
+            try
+            {
+                // Pipes retain the byte even if the child has not yet started managed code.
+                var input = child.StandardInput.BaseStream;
+                await input.WriteAsync(new byte[] { MetricIpcProtocol.WidgetStopByte }).ConfigureAwait(false);
+                await input.FlushAsync().ConfigureAwait(false);
+            }
+            catch (IOException error) { Debug.WriteLine(error); } // Child exited while closing.
         }
-        try
-        {
-            // Pipes retain the byte even if the child has not yet started managed code.
-            var input = child.StandardInput.BaseStream;
-            await input.WriteAsync(new byte[] { MetricIpcProtocol.WidgetStopByte }).ConfigureAwait(false);
-            await input.FlushAsync().ConfigureAwait(false);
-        }
-        catch (IOException error) { Debug.WriteLine(error); } // Child exited while closing.
+        // A widget can adopt the scoped service left behind by a previous widget crash, even
+        // while its own child is still alive. If the child holds the claim this is redundant.
+        stopMatchingService();
     }
 
     private void Start()
