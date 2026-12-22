@@ -113,10 +113,10 @@
                         <RowDefinition Height="Auto" />
                     </Grid.RowDefinitions>
                     <Grid x:Name="OverviewViewport">
-                        <ScrollViewer x:Name="OverviewScroll" IsTabStop="False"
+                        <ScrollViewer x:Name="OverviewScroll" IsTabStop="False" Margin="0,0,-16,0"
                                       HorizontalScrollBarVisibility="Disabled" VerticalScrollBarVisibility="Disabled"
                                       AutomationProperties.Name="Current overview readings">
-                            <StackPanel x:Name="OverviewPanel" VerticalAlignment="Top" />
+                            <StackPanel x:Name="OverviewPanel" VerticalAlignment="Top" Margin="0,0,16,0" />
                         </ScrollViewer>
                     </Grid>
                     <Grid x:Name="OverviewNavigation" Grid.Row="1" Margin="0,8,0,0" ColumnSpacing="8">

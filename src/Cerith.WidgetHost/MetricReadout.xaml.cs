@@ -27,6 +27,7 @@ public sealed partial class MetricReadout : UserControl
     private TextBlock? _alertNotice;
     private TextBlock? _alertEvaluation;
     internal event Action? PresentationChanged;
+    internal MetricId MetricId => _spec.MetricId;
 
     internal MetricReadout(MetricPresentationSpec spec, bool separator = true, bool overview = false, bool offerPreview = false)
     {
@@ -129,15 +130,11 @@ public sealed partial class MetricReadout : UserControl
         PresentationChanged?.Invoke();
     }
 
-    // A bar only for an AI percentage the source actually reported; no value or an Error hides it.
     private void ShowQuotaBar(MetricDescriptor? descriptor, MetricSnapshot? snapshot)
     {
-        var show = descriptor is { Unit: "%" } && _spec.MetricId.Value.StartsWith("ai.", StringComparison.Ordinal)
-            && snapshot is { State: MetricState.Fresh or MetricState.Stale, Value: { Kind: MetricValueKind.Double } value }
-            && value.AsDouble() is >= 0 and <= 100;
-        QuotaBar.Visibility = show ? Visibility.Visible : Visibility.Collapsed;
-        if (!show) return;
-        var percent = snapshot!.Value!.Value.AsDouble();
+        var reported = MetricPresentation.ReportedPercent(descriptor, snapshot);
+        QuotaBar.Visibility = reported is null ? Visibility.Collapsed : Visibility.Visible;
+        if (reported is not { } percent) return;
         QuotaFilled.Width = new GridLength(percent, GridUnitType.Star);
         QuotaEmpty.Width = new GridLength(100 - percent, GridUnitType.Star);
     }
