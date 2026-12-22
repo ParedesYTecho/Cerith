@@ -112,6 +112,23 @@ public sealed class CodexSilentReceiptTests
     }
 
     [TestMethod]
+    public async Task ConflictingPercentageForOneObservationIsWithdrawnUntilALaterOne()
+    {
+        using var session = new ReceiptPipe("primary");
+        try
+        {
+            await session.Open();
+            var observed = session.Clock.GetUtcNow();
+            Assert.AreEqual(72d, (await session.Send(observed, 72))!.Value!.Value.AsDouble());
+            Assert.AreEqual(72d, (await session.Send(observed, 72))!.Value!.Value.AsDouble());
+            Assert.IsNull(await session.Send(observed, 93));
+            session.Clock.Advance(TimeSpan.FromSeconds(1));
+            Assert.AreEqual(93d, (await session.Send(session.Clock.GetUtcNow(), 93))!.Value!.Value.AsDouble());
+        }
+        finally { await session.Stop(); }
+    }
+
+    [TestMethod]
     [DataRow(MetricState.Unavailable, "reset_elapsed")]
     [DataRow(MetricState.Error, "response_invalid")]
     [DataRow(MetricState.Stopped, null)]
