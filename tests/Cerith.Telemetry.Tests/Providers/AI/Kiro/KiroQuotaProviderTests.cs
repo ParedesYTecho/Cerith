@@ -1154,6 +1154,50 @@ public sealed class KiroQuotaProviderTests
     }
 
     [TestMethod]
+    public async Task BonusAllocationsExpireIndependentlyAndStayExpiredAcrossUtcRollback()
+    {
+        using var bus = new MetricBus(2);
+        var time = new MutableTimeProvider(ObservedAt);
+        var firstExpiry = ObservedAt.AddMinutes(1);
+        var secondExpiry = ObservedAt.AddMinutes(2);
+        var payload = CompleteUsage("synthetic-user-a", "synthetic-account-a")
+            .Replace("2030-01-02T00:00:00Z", firstExpiry.ToString("O", CultureInfo.InvariantCulture), StringComparison.Ordinal)
+            .Replace("2020-01-01T00:00:00Z", secondExpiry.ToString("O", CultureInfo.InvariantCulture), StringComparison.Ordinal);
+        using var provider = CreateProvider(new MetricRegistry(), bus, _ => Task.FromResult(Ready(payload)), time);
+        await using var readers = SubscribeAll(bus);
+        readers.Start();
+        await provider.PollOnceAsync();
+        foreach (var (now, expected, state) in new[]
+        {
+            (ObservedAt, 9.75m, MetricState.Fresh), (firstExpiry, 1m, MetricState.Stale),
+            (ObservedAt, 1m, MetricState.Stale), (secondExpiry, 0m, MetricState.Stale),
+            (ObservedAt, 0m, MetricState.Stale)
+        })
+        {
+            time.SetUtcNow(now); // Elapsed time is unchanged.
+            await provider.PublishOnceAsync();
+            var snapshots = await readers.ReadNextBatchAsync();
+            Assert.AreEqual(expected, Decimal(snapshots[3]));
+            Assert.AreEqual(state, snapshots[3].State);
+            Assert.AreEqual(ObservedAt, snapshots[3].ObservedAt);
+            Assert.AreEqual(87.25m, Decimal(snapshots[0]));
+            Assert.AreEqual(29.75m, Decimal(snapshots[2]));
+        }
+
+        // A newly acquired snapshot is independent of the retired allocations in the old cache.
+        payload = CompleteUsage("synthetic-user-a", "synthetic-account-a")
+            .Replace("\"usageLimit\":\"10.00\"", "\"usageLimit\":\"12.00\"", StringComparison.Ordinal);
+        var newObservation = ObservedAt.AddSeconds(5);
+        time.SetUtcNow(newObservation);
+        await provider.PollOnceAsync();
+        await provider.PublishOnceAsync();
+        var refreshed = await readers.ReadNextBatchAsync();
+        Assert.AreEqual(10.75m, Decimal(refreshed[3]));
+        Assert.AreEqual(MetricState.Fresh, refreshed[3].State);
+        Assert.AreEqual(newObservation, refreshed[3].ObservedAt);
+    }
+
+    [TestMethod]
     public async Task ProviderRecalculatesBonusCreditsAtAllocationExpiry()
     {
         using var bus = new MetricBus(8);

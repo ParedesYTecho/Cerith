@@ -646,13 +646,15 @@ internal sealed class KiroQuotaProvider : IDisposable
         var expiryCrossed = false;
         if (index == BonusRemainingIndex && cached.BonusAllocations is not null)
         {
+            // A clock correction cannot restore allocations already expired in this observation.
+            if (now > cached.LatestBonusCheckUtc) cached.LatestBonusCheckUtc = now;
             decimal remaining = 0;
             foreach (var allocation in cached.BonusAllocations)
             {
                 if (allocation.ExpiresAt is DateTimeOffset expiry)
                 {
                     var expiresAfter = expiry - cached.ObservedAt;
-                    if (expiresAfter <= TimeSpan.Zero || age >= expiresAfter)
+                    if (expiry <= cached.LatestBonusCheckUtc || age >= expiresAfter)
                     {
                         expiryCrossed |= expiresAfter > TimeSpan.Zero;
                         continue;
@@ -789,5 +791,8 @@ internal sealed class KiroQuotaProvider : IDisposable
     }
 
     private sealed record CachedQuota(MetricValue Value, DateTimeOffset ObservedAt, long Timestamp,
-        TimeSpan? ValidFor, KiroBonusAllocation[]? BonusAllocations);
+        TimeSpan? ValidFor, KiroBonusAllocation[]? BonusAllocations)
+    {
+        internal DateTimeOffset LatestBonusCheckUtc { get; set; } = ObservedAt;
+    }
 }
