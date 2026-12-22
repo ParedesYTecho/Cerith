@@ -6,14 +6,14 @@ Any capable coding agent can lead a task, including strategy. Select by risk and
 | --- | --- | --- |
 | Inventory, focused search, extraction | Low-cost reader or CLI | Exact path, condition, source and uncertainty |
 | Implementation and CI | Coding lead with repository access | Smallest tested change and a reviewed diff |
-| Stateful provider, identity, persistence, IPC or concurrency | Lead plus independent read-only reviewer | Reproducible failure or explicit pass on the final risky change |
+| High-risk change, as listed in AGENTS.md | Lead plus independent read-only reviewer | Reproducible failure or explicit pass on the final risky change |
 | Roadmap or architecture | Lead able to compare trade-offs against product evidence | One decision, alternatives, constraints and conditions for revisiting it |
 
 ## Budget and handoff
 
 - Reuse context for related fixes. Start with state, open work, branch and CI. Read only the relevant contracts, code and tests. Use changed lines and failing test names before full logs.
 - Delegate a question when a second context adds independence or saves more reading than the brief costs. Name the files, evidence expected and stopping point. Keep one writer for shared registration, migrations and docs. Reviewers never edit. Recheck the conclusion locally.
-- If a model or quota runs out, keep the same acceptance criteria. Resume on a capable available agent. If independent review is unavailable, continue an unrelated task while waiting for review. Avoid retry loops on a known quota deadline.
+- If a model or quota runs out, keep the same acceptance criteria. Resume on a capable available agent. If the independent review of a high-risk change is unavailable, continue an unrelated task while waiting for review. Avoid retry loops on a known quota deadline.
 - One active handoff belongs in the open task. Include branch, last pushed commit or local-only status, checks still outstanding and next action. Recheck remote head and CI before acting. Delete the note once integrated. Keep transient logs, images with private data and agent configuration outside tracked files.
 
 ## Optional tooling

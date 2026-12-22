@@ -17,6 +17,8 @@ Run a focused failing test first for a change in behavior. Then build Release an
 
 ## Native journeys
 
+Run the journeys your change affects. A public release needs all of them.
+
 1. Publish locally on Windows with `./publish.ps1`. Run `publish\Cerith.WidgetHost.exe` with `--theme=dark` and `--theme=light`. With a secondary monitor use `--secondary-display`. It exits when there is no such display. Prefer a disposable test profile for sign-in, account and layout tests. Preserve any pre-existing processes and files.
 2. Check startup without service, with a running service and with missing PresentMon. Check two launches, UI exit, service crash and restart. Wait for actual state changes. Verify Unavailable on transport loss, retained known units, and recovery without stale values becoming Fresh.
 3. Exercise overview, paging, details, compact pin and expand, configuration cancel, save/rebind/reopen, invalid settings, concurrent saves and corrupt layout recovery. Verify long labels, large values, status codes, real zero and data gaps. Check bounded bars, rings, traces, stale behavior and an empty final row. Verify rendered geometry after transitions.
