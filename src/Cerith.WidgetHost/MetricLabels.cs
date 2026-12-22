@@ -51,14 +51,42 @@ internal static class MetricLabels
         var provider = Provider(id.Value);
         // Only a reported window names the period; without one keep the source's own name.
         if (provider is null || window is not { Ticks: > 0 } period) return fallback;
-        var kind = id.Value[(id.Value.LastIndexOf('.') + 1)..] switch
-        {
-            "remaining" or "remaining_percent" or "percent_remaining" or "remaining_count" => "left",
-            "used" or "used_percent" => "used",
-            "reset" or "reset_at" => "reset",
-            _ => null
-        };
+        var kind = Balance(id) ?? (id.Value.EndsWith(".reset", StringComparison.Ordinal) ||
+            id.Value.EndsWith(".reset_at", StringComparison.Ordinal) ? "reset" : null);
         return kind is null ? fallback : $"{provider} · {Period(period)} {kind}";
+    }
+
+    /// <summary>Whether the source counts what is left or what is used. The two are never converted.</summary>
+    internal static string? Balance(MetricId id) => id.Value[(id.Value.LastIndexOf('.') + 1)..] switch
+    {
+        "remaining" or "remaining_percent" or "percent_remaining" or "remaining_count" => "left",
+        "used" or "used_percent" => "used",
+        _ => null
+    };
+
+    // Names of the allowance inside a provider's card, by the id segment that identifies it.
+    private static readonly Dictionary<string, string> Meters = new(StringComparer.Ordinal)
+    {
+        ["5h"] = "5\u00a0h", ["five_hour"] = "5\u00a0h", ["rolling"] = "5\u00a0h", ["session"] = "Session",
+        ["daily"] = "Daily", ["weekly"] = "Weekly", ["seven_day"] = "Weekly", ["monthly"] = "Monthly",
+        ["gemini-5h"] = "Gemini 5\u00a0h", ["gemini-weekly"] = "Gemini 7\u00a0d",
+        ["3p-5h"] = "3P 5\u00a0h", ["3p-weekly"] = "3P 7\u00a0d",
+        ["total"] = "Plan total", ["auto"] = "Plan Auto", ["period"] = "Grok Bot",
+        ["chat"] = "Chat", ["completions"] = "Completions", ["premium_interactions"] = "Premium requests",
+        ["included"] = "Included credits", ["vibe"] = "Vibe Code", ["tools"] = "Tools", ["requests"] = "Requests today (UTC)",
+    };
+
+    internal static string Meter(MetricId id, string displayName, TimeSpan? window)
+    {
+        var parts = id.Value.Split('.');
+        var segment = parts.Length > 1 ? parts[^2] : "";
+        if (Meters.TryGetValue(segment, out var name)) return name;
+        if (segment == "api") return id.Value.StartsWith("ai.cursor.", StringComparison.Ordinal) ? "Plan API" : "API";
+        // Codex numbers its windows; only the reported duration says which one this is.
+        if (segment is "primary" or "secondary")
+            return window is { Ticks: > 0 } period ? char.ToUpperInvariant(Period(period)[0]) + Period(period)[1..]
+                : segment == "primary" ? "Primary" : "Secondary";
+        return displayName;
     }
 
     /// <summary>History picker names. Each must stay unique: the picker selects a series by its name.</summary>

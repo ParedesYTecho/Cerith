@@ -286,6 +286,8 @@ public partial class App
                     if (size.Height == 340 && page.Grant == "antigravity-callback")
                     {
                         var scroll = (ScrollViewer)pane.FindName("Scroll");
+                        // The last rows can appear after the previous layout pass.
+                        Layout();
                         if (scroll.ScrollableHeight > 1)
                         {
                             scroll.ChangeView(null, scroll.ScrollableHeight, null, true);

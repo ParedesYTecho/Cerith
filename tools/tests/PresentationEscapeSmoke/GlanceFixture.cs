@@ -1,0 +1,152 @@
+#nullable enable
+using System;
+using System.IO;
+using System.Linq;
+using System.Threading;
+using System.Threading.Tasks;
+using Cerith.Core;
+using Microsoft.UI.Xaml;
+using Microsoft.UI.Xaml.Automation;
+using Microsoft.UI.Xaml.Controls;
+using Windows.Foundation;
+
+namespace Cerith.WidgetHost;
+
+public partial class App
+{
+    private async Task<int> VerifyGlance(bool capture)
+    {
+        using var limit = new Timer(_ => Environment.Exit(4), null, 60000, Timeout.Infinite);
+        var profile = Directory.CreateTempSubdirectory("Cerith-GlancePolicy-");
+        var output = capture ? Directory.CreateTempSubdirectory("Cerith-Glance-").FullName : null;
+        try
+        {
+            var folder = profile.CreateSubdirectory("Cerith");
+            File.WriteAllText(Path.Combine(folder.FullName, "sources.json"),
+                """{"version":1,"enabled":["hardware","codex","claude-desktop","claude-callback","antigravity-callback"]}""");
+            var window = new MainWindow(SourcePermissions.Load(profile.FullName));
+            int checks = await window.VerifyGlance(Capture, output);
+            Console.WriteLine($"PASS {checks} checks; {output}");
+            return 0;
+        }
+        catch (Exception ex) { Console.Error.WriteLine(ex); return 1; }
+        finally { profile.Delete(recursive: true); }
+    }
+}
+
+public sealed partial class MainWindow
+{
+    // The window stays hidden, so the product never starts its own readers: every value here is invented.
+    internal async Task<int> VerifyGlance(Func<FrameworkElement, string, Task> capture, string? output)
+    {
+        int checks = 0;
+        void Require(bool pass, string what)
+        {
+            if (!pass) throw new InvalidOperationException($"Failed: {what}");
+            checks++;
+        }
+        _readTask = new TaskCompletionSource().Task;
+        Install(Prepare(MetricComposition.Default));
+        ChangeWorkspace(WidgetWorkspace.Ai);
+        WorkspacePicker.SelectWorkspace(WidgetWorkspace.Ai);
+        foreach (var theme in new[] { ElementTheme.Dark, ElementTheme.Light })
+        foreach (var size in new[] { new Size(404, 456), new Size(344, 331), new Size(760, 640) })
+        {
+            Root.RequestedTheme = theme;
+            (Root.Width, Root.Height) = (size.Width, size.Height);
+            var readings = QuotaPages().SelectMany(p => p.Composition.Rows).Select(r => new MetricId(r.Id)).Distinct()
+                .Select(id => _subscriptions.FirstOrDefault(s => s.MetricId == id) ??
+                    new MetricSubscription(id, new MetricConnectionAttempt(), "fixture-never-connected")).ToArray();
+            foreach (var reading in readings) Seed(reading);
+            foreach (var (readout, subscription) in _installed!.Overview) readout.Apply(subscription);
+            await Layout();
+            RenderGlance(readings);
+            await Layout();
+            var tag = $"{theme}-{size.Width}x{size.Height}";
+            Require(!AppWindow.IsVisible && _glanceStop is null, "hidden, no readers");
+            Require(OverviewPanel.Children.OfType<QuotaCard>().Count() == 4 && OverviewPanel.Children.Count == 4,
+                "one card per enabled source; the layout's Codex row is not repeated");
+            Require(!((QuotaCard)OverviewPanel.Children[^1]).HasReadings, "a source without readings goes last");
+            var codex = (Grid)((QuotaCard)OverviewPanel.Children.Single(c => ((TextBlock)((QuotaCard)c).FindName("Title")).Text == "Codex"))
+                .FindName("Meters");
+            Require(codex.Children.Count == 2 && AutomationProperties.GetName(codex.Children[0]).Contains("resets in 2", StringComparison.Ordinal),
+                "accessible countdown");
+            Require(OverviewScroll.IsTabStop == OverviewScroll.ScrollableHeight > 0, "keyboard scrolling only when needed");
+            if (output is not null) await capture(Root, Path.Combine(output, tag + ".png"));
+            if (OverviewScroll.ScrollableHeight > 0)
+            {
+                OverviewScroll.ChangeView(null, OverviewScroll.ScrollableHeight, null, true);
+                await Layout();
+                if (output is not null) await capture(Root, Path.Combine(output, tag + "-end.png"));
+                OverviewScroll.ChangeView(null, 0, null, true);
+            }
+
+            async Task Layout()
+            {
+                for (int i = 0; i < 3; i++)
+                {
+                    Root.Measure(size);
+                    Root.Arrange(new Rect(0, 0, size.Width, size.Height));
+                    Root.UpdateLayout();
+                    ShowOverviewPage();
+                    await Task.Delay(35);
+                }
+            }
+        }
+        ChangeWorkspace(WidgetWorkspace.Game);
+        ShowOverviewPage();
+        Require(!OverviewPanel.Children.OfType<QuotaCard>().Any() && OverviewPanel.Children.Count > 0, "Gaming keeps its readouts");
+        // A watch can end through the window's lifetime while the window still holds its token source.
+        ChangeWorkspace(WidgetWorkspace.Ai);
+        using (var lifetime = new CancellationTokenSource())
+        {
+            _glanceStop = CancellationTokenSource.CreateLinkedTokenSource(lifetime.Token);
+            _glance = WatchGlanceAsync(Task.CompletedTask, _workspacePolicy!, [], _subscriptions, _glanceStop);
+            lifetime.Cancel();
+            await _glance;
+            SyncGlance();
+        }
+        Require(_glanceStop is null, "an ended watch leaves nothing to cancel");
+        Require(_glanceCards.All(c => !c.Card.HasReadings), "cards without a reader show no amounts");
+        _compositionStop?.Dispose();
+        return checks;
+    }
+
+    private static void Seed(MetricSubscription reading)
+    {
+        var now = DateTimeOffset.UtcNow;
+        var id = reading.MetricId.Value;
+        var codex = id.StartsWith("ai.codex.", StringComparison.Ordinal);
+        var source = codex ? "Codex.Usage.ReadOnly.v1" : id.StartsWith("ai.claude-callback.", StringComparison.Ordinal)
+            ? "Claude.StatusLine.Callback.v1" : id.StartsWith("ai.claude-desktop.", StringComparison.Ordinal)
+            ? ClaudeDesktopUsage.Source : id.StartsWith("ai.antigravity-", StringComparison.Ordinal)
+            ? "Antigravity.StatusLine.Callback.v1" : "synthetic";
+        var weekly = id.Contains("weekly", StringComparison.Ordinal) || id.Contains("seven_day", StringComparison.Ordinal) ||
+            id.Contains("secondary", StringComparison.Ordinal);
+        MetricValue? value = id switch
+        {
+            "ai.codex.quota.primary.remaining" => MetricValue.From(77.0),
+            "ai.codex.quota.secondary.remaining" => MetricValue.From(42.0),
+            "ai.claude-callback.quota.five_hour.remaining" => MetricValue.From(61.0),
+            "ai.claude-callback.quota.seven_day.remaining" => MetricValue.From(8.0),
+            "ai.antigravity-callback.quota.gemini-5h.remaining" => MetricValue.From(86.0),
+            "ai.antigravity-callback.quota.gemini-weekly.remaining" => MetricValue.From(93.0),
+            "ai.antigravity-callback.quota.3p-5h.remaining" => MetricValue.From(100.0),
+            "ai.antigravity-callback.quota.3p-weekly.remaining_count" => MetricValue.From(12L),
+            _ when id.EndsWith(".reset", StringComparison.Ordinal) => MetricValue.From(now + (weekly ? new TimeSpan(3, 4, 10, 30) : new TimeSpan(2, 14, 30))),
+            _ => null
+        };
+        var reset = id.EndsWith(".reset", StringComparison.Ordinal);
+        var count = id.EndsWith("_count", StringComparison.Ordinal);
+        var desktop = source == ClaudeDesktopUsage.Source;
+        var descriptor = new MetricDescriptor(reading.MetricId, "Synthetic " + id, reset ? "timestamp" : "quota_remaining",
+            reset ? MetricValueKind.DateTimeOffset : count ? MetricValueKind.Int64 : MetricValueKind.Double, unit: reset || count ? null : "%");
+        var snapshot = new MetricSnapshot(reading.MetricId, value, now.AddMinutes(codex ? 0 : -4),
+            value is null ? MetricState.Unavailable : codex ? MetricState.Fresh : MetricState.Stale,
+            value is null || !codex ? MetricConfidence.Unknown : MetricConfidence.Measured, source, desktop ? "desktop_expired" : null)
+            { WindowDuration = weekly ? TimeSpan.FromDays(7) : TimeSpan.FromHours(5) };
+        typeof(MetricSubscription).GetProperty(nameof(reading.Descriptor))!.SetValue(reading, descriptor);
+        typeof(MetricSubscription).GetProperty(nameof(reading.Snapshot))!.SetValue(reading, snapshot);
+        typeof(MetricSubscription).GetProperty(nameof(reading.ConnectionState))!.SetValue(reading, MetricConnectionState.Connected);
+    }
+}

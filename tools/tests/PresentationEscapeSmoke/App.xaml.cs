@@ -25,6 +25,11 @@ public partial class App : Application
             Environment.Exit(await VerifyQuotaPresentation(Environment.GetCommandLineArgs()[1] == "--capture-quotas"));
             return;
         }
+        if (Environment.GetCommandLineArgs() is [_, "--verify-glance" or "--capture-glance"])
+        {
+            Environment.Exit(await VerifyGlance(Environment.GetCommandLineArgs()[1] == "--capture-glance"));
+            return;
+        }
         if (Environment.GetCommandLineArgs() is [_, "--verify-feature" or "--capture-feature"])
         {
             Environment.Exit(await VerifyFeaturedReading(Environment.GetCommandLineArgs()[1] == "--capture-feature"));

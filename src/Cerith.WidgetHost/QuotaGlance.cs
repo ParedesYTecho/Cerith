@@ -1,0 +1,113 @@
+#nullable enable
+using System;
+using System.Collections.Generic;
+using System.Collections.Immutable;
+using System.Globalization;
+using System.Linq;
+using Cerith.Core;
+
+namespace Cerith.WidgetHost;
+
+internal sealed record GlanceMeter(string Label, string Value, string Unit, double? Percent, string? Reset, string? ResetExact,
+    MetricState State, string Status, string AccessibleName);
+
+// One enabled source as the AI overview shows it. Status is set when it applies to every meter.
+internal sealed record GlanceCard(string Title, MetricState State, string? Status, ImmutableArray<GlanceMeter> Meters)
+{
+    internal static GlanceCard Waiting(string title, string status = "Waiting for readings") =>
+        new(title, MetricState.Unavailable, status, []);
+
+    internal bool Shows(GlanceCard other) => Title == other.Title && State == other.State && Status == other.Status &&
+        Meters.SequenceEqual(other.Meters);
+
+    internal static GlanceCard Create(QuotaPreset page, Func<int, MetricDescriptor?> descriptor,
+        Func<int, MetricSnapshot?> snapshot, DateTimeOffset now, TimeZoneInfo? timeZone = null, CultureInfo? culture = null)
+    {
+        var callback = page.Grant == "antigravity-callback" ? AntigravityPreview.From(page, descriptor, snapshot)
+            : (AntigravityPreview?)null;
+        var rows = callback?.Rows ?? page.VisibleRows(i => snapshot(i)?.Value is not null);
+        var meters = ImmutableArray.CreateBuilder<GlanceMeter>();
+        foreach (var row in rows)
+        {
+            // A registered descriptor is needed for the unit; until it arrives the source is still waiting.
+            if (page.IsResetRow(row) || !page.CanDisplay(row, descriptor(row)) || snapshot(row) is not { } reading) continue;
+            var reset = ResetFor(row) is { } date && page.CanDisplay(date, descriptor(date)) && snapshot(date) is { } reported
+                ? Reset(descriptor(date), reported) : null;
+            meters.Add(Meter(descriptor(row)!, reading, reset));
+        }
+        if (callback?.Notice is { } notice && meters.Count == 0) return Waiting(page.Label, notice);
+        if (meters.Count == 0) return Waiting(page.Label);
+        var first = meters[0];
+        var shared = meters.All(m => m.State == first.State && m.Status == first.Status);
+        // Several empty meters with one explanation say no more than the explanation itself.
+        var empty = shared && meters.All(m => m.State is not (MetricState.Fresh or MetricState.Stale or MetricState.Unlimited));
+        return new(page.Label, first.State, shared ? first.Status : null,
+            empty ? [] : meters.ToImmutable());
+
+        // Only the date the source reports for this same allowance; never another window's.
+        int? ResetFor(int row)
+        {
+            var id = page.Composition.Rows[row].Id;
+            var prefix = id[..(id.LastIndexOf('.') + 1)] + "reset";
+            for (int i = 0; i < page.Composition.Rows.Length; i++)
+                if (page.IsResetRow(i) && page.Composition.Rows[i].Id is var other && (other == prefix || other == prefix + "_at"))
+                    return i;
+            return null;
+        }
+
+        (string Text, string Exact, bool Stale)? Reset(MetricDescriptor? meter, MetricSnapshot reported)
+        {
+            if (reported is not { State: MetricState.Fresh or MetricState.Stale, Value: { Kind: MetricValueKind.DateTimeOffset } value })
+                return null;
+            var exact = MetricPresentation.Create(new(reported.MetricId, "0", MetricPresentationStyle.QuotaReset),
+                meter, reported, timeZone, culture).ValueDetails!;
+            var left = value.AsDateTimeOffset() - now;
+            return (left > TimeSpan.Zero ? $"resets in {Duration(left)}" : "reset time passed", exact,
+                reported.State == MetricState.Stale);
+        }
+
+        GlanceMeter Meter(MetricDescriptor meter, MetricSnapshot reading, (string Text, string Exact, bool Stale)? reset)
+        {
+            var spec = new MetricPresentationSpec(meter.Id, meter.Unit == "%" ? "0" : "0.##", MetricPresentationStyle.Glance);
+            var shown = MetricPresentation.Create(spec, meter, reading, timeZone, culture);
+            var status = shown.StateText;
+            if (reading.State == MetricState.Stale) status = $"Stale · {Age(now - reading.ObservedAt)}";
+            if (shown.ConfidenceText == nameof(MetricConfidence.Estimated)) status += " · Estimated";
+            var number = shown.ValueText;
+            var unit = "";
+            if (reading.State is MetricState.Fresh or MetricState.Stale)
+            {
+                if (meter.Unit is { Length: > 0 } suffix && number.EndsWith(" " + suffix, StringComparison.Ordinal))
+                    (number, unit) = (number[..^(suffix.Length + 1)], " " + suffix);
+                if (MetricLabels.Balance(meter.Id) is { } balance) unit += " " + balance;
+            }
+            // An older date must not borrow the freshness of the amount above it.
+            if (reset is { } old && old.Stale && reading.State == MetricState.Fresh) reset = old with { Text = old.Text + " · stale" };
+            var name = $"{page.Label}, {meter.DisplayName}, {number}{unit}, " +
+                (reset is { } date ? $"{date.Text}, {date.Exact}, " : "") + $"{status}, {shown.ConfidenceText}";
+            return new(MetricLabels.Meter(meter.Id, meter.DisplayName, reading.WindowDuration), number, unit,
+                MetricPresentation.ReportedPercent(meter, reading), reset?.Text, reset?.Exact, reading.State, status, name);
+        }
+    }
+
+    // Round down: a countdown must not promise more time than the source reported.
+    internal static string Duration(TimeSpan left) => left switch
+    {
+        { TotalDays: >= 1 } => Join(left.Days, "d", left.Hours, "h"),
+        { TotalHours: >= 1 } => Join(left.Hours, "h", left.Minutes, "min"),
+        { TotalMinutes: >= 1 } => $"{left.Minutes}\u00a0min",
+        _ => "under 1\u00a0min"
+    };
+
+    private static string Join(int major, string majorUnit, int minor, string minorUnit) =>
+        minor == 0 ? $"{major}\u00a0{majorUnit}" : $"{major}\u00a0{majorUnit} {minor}\u00a0{minorUnit}";
+
+    private static string Age(TimeSpan age) => age switch
+    {
+        { Ticks: < 0 } => "time ahead of this PC",
+        { TotalMinutes: < 1 } => "just now",
+        { TotalHours: < 1 } => $"{age.Minutes}\u00a0min ago",
+        { TotalDays: < 1 } => $"{age.Hours}\u00a0h ago",
+        _ => $"{age.Days}\u00a0d ago"
+    };
+}

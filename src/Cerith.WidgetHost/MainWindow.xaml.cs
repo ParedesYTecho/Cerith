@@ -47,6 +47,10 @@ public sealed partial class MainWindow : Window
     private double _scale;
     private readonly DisplayArea? _startupDisplay;
     private readonly List<MetricReadout> _overview = [];
+    private readonly List<(QuotaPreset Page, QuotaCard Card)> _glanceCards = [];
+    private CancellationTokenSource? _glanceStop;
+    private (SourcePermissions Policy, MetricSubscription[] Layout)? _glanceFor;
+    private Task _glance = Task.CompletedTask;
     private int _page;
     private bool _details;
     private bool _compact;
@@ -88,6 +92,7 @@ public sealed partial class MainWindow : Window
         WorkspacePicker.QuotaRequested += OpenQuota;
         OverviewViewport.SizeChanged += (_, _) => ScheduleOverviewPage();
         OverviewNavigation.SizeChanged += (_, _) => ScheduleOverviewPage();
+        OverviewPanel.SizeChanged += (_, _) => { if (GlanceShown) ScheduleOverviewPage(); };
         Title = "Cerith";
         ExtendsContentIntoTitleBar = true;
         SetTitleBar(TitleDrag);
@@ -271,7 +276,7 @@ public sealed partial class MainWindow : Window
     private void ScheduleOverviewPage()
     {
         if (_overviewPending || _closing || !_windowDisplayed || NormalShell.Visibility != Visibility.Visible ||
-            _details || _compact || OnScreen || !CanShowWorkspace) return;
+            _compact || OnScreen || !GlanceShown && (_details || !CanShowWorkspace)) return;
         _overviewPending = true;
         if (!DispatcherQueue.TryEnqueue(() =>
         {
@@ -281,8 +286,112 @@ public sealed partial class MainWindow : Window
             _overviewPending = false;
     }
 
+    // In AI the overview is one card per enabled quota source, whatever rows the layout has.
+    private bool GlanceShown => !OnScreen && !(_details && CanShowWorkspace) && !QuotaPages().IsEmpty;
+
+    private void ShowGlance()
+    {
+        var pages = QuotaPages();
+        if (!_glanceCards.Select(c => c.Page).SequenceEqual(pages))
+        {
+            _glanceCards.Clear();
+            foreach (var page in pages) _glanceCards.Add((page, new QuotaCard()));
+            ClearGlance("Waiting for readings");
+        }
+        // Layout rows the cards do not cover, such as activity or an import, keep their own readout below.
+        var covered = pages.SelectMany(p => p.Composition.Rows).Select(r => r.Id).ToHashSet(StringComparer.Ordinal);
+        // Sources with a reading first; the order changes only when one gains or loses all its readings.
+        var content = _glanceCards.OrderBy(c => c.Card.HasReadings ? 0 : 1).Select(c => (UIElement)c.Card)
+            .Concat(CanShowWorkspace ? _overview.Where(r => !covered.Contains(r.MetricId.Value)) : Array.Empty<MetricReadout>()).ToArray();
+        if (!OverviewPanel.Children.SequenceEqual(content))
+        {
+            if (!OverviewPanel.Children.OfType<QuotaCard>().Any()) OverviewScroll.ChangeView(null, 0, null, true);
+            OverviewPanel.Children.Clear();
+            foreach (var element in content) OverviewPanel.Children.Add(element);
+        }
+        _pages = [];
+        OverviewNavigation.Visibility = Visibility.Collapsed;
+        OverviewScroll.VerticalScrollBarVisibility = ScrollBarVisibility.Auto;
+        OverviewScroll.UpdateLayout();
+        // Cards shrink while readings are withdrawn; keep the focus of someone already reading them.
+        OverviewScroll.IsTabStop = OverviewScroll.ScrollableHeight > 0 || OverviewScroll.XamlRoot is { } root &&
+            ReferenceEquals(FocusManager.GetFocusedElement(root), OverviewScroll);
+    }
+
+    private void ClearGlance(string status)
+    {
+        foreach (var (page, card) in _glanceCards) card.Apply(GlanceCard.Waiting(page.Label, status));
+    }
+
+    private void RenderGlance(MetricSubscription[] readings)
+    {
+        var byId = readings.ToDictionary(r => r.MetricId.Value, StringComparer.Ordinal);
+        var now = DateTimeOffset.UtcNow;
+        var before = _glanceCards.Select(c => c.Card.HasReadings).ToArray();
+        foreach (var (page, card) in _glanceCards)
+            card.Apply(GlanceCard.Create(page, i => byId.GetValueOrDefault(page.Composition.Rows[i].Id)?.Descriptor,
+                i => byId.GetValueOrDefault(page.Composition.Rows[i].Id)?.Snapshot, now));
+        if (!before.SequenceEqual(_glanceCards.Select(c => c.Card.HasReadings))) ScheduleOverviewPage();
+    }
+
+    // The cards read only while they are on screen. Anything that hides them closes the readers they opened.
+    private void SyncGlance()
+    {
+        bool wanted = !_closing && !_compact && _compositionStop is not null && ScreenVisible && GlanceShown;
+        if (wanted && _glanceFor is { } current && ReferenceEquals(current.Policy, _workspacePolicy) &&
+            ReferenceEquals(current.Layout, _subscriptions)) return;
+        _glanceStop?.Cancel();
+        _glanceStop = null;
+        _glanceFor = null;
+        // Without a reader behind them the old amounts must not stay on the cards.
+        ClearGlance("Waiting for readings");
+        if (!wanted) return;
+        ShowGlance();
+        _glanceFor = (_workspacePolicy!, _subscriptions);
+        _glanceStop = CancellationTokenSource.CreateLinkedTokenSource(_lifetime.Token);
+        _glance = WatchGlanceAsync(_glance, _workspacePolicy!, QuotaPages(), _subscriptions, _glanceStop);
+    }
+
+    private async Task WatchGlanceAsync(Task previous, SourcePermissions saved, ImmutableArray<QuotaPreset> pages,
+        MetricSubscription[] layout, CancellationTokenSource stop)
+    {
+        await previous;
+        bool Confirmed() => ReadSources() is { State: SourcePolicyState.Valid } current &&
+            current.Enabled.SetEquals(saved.Enabled) && IsConfirmed(saved);
+        try
+        {
+            // The service can restart. Withdraw every reading, then wait until it confirms the same choices.
+            while (!await QuotaPreset.WatchAsync(pages, MetricIpcProtocol.LocalPipeName, Confirmed, RenderGlance, stop.Token, layout))
+            {
+                stop.Token.ThrowIfCancellationRequested();
+                bool changed = await Task.Run(() => !ReadSources().Enabled.SetEquals(saved.Enabled), stop.Token);
+                ClearGlance(changed ? "Your sources changed. Open Sources to reconnect"
+                    : "Waiting for the service to confirm your sources");
+                await Task.Delay(TimeSpan.FromSeconds(1), stop.Token);
+            }
+        }
+        catch (OperationCanceledException) when (stop.IsCancellationRequested) { }
+        catch (Exception error)
+        {
+            Debug.WriteLine(error);
+            if (!stop.IsCancellationRequested) ClearGlance("Readings could not be displayed");
+        }
+        finally
+        {
+            // Closing cancels through the lifetime, so this can end while SyncGlance still holds the source.
+            // _glanceFor stays: a failed render must not restart in a loop.
+            if (ReferenceEquals(_glanceStop, stop)) _glanceStop = null;
+            stop.Dispose();
+        }
+    }
+
     private void ShowOverviewPage()
     {
+        if (!_closing && !_compact && GlanceShown)
+        {
+            ShowGlance();
+            return;
+        }
         if (_closing || _details || _compact || OnScreen || !CanShowWorkspace || OverviewViewport.ActualWidth <= 0) return;
         double width = OverviewViewport.ActualWidth;
         // The star row already excludes the navigation's actual arranged height.
@@ -359,6 +468,7 @@ public sealed partial class MainWindow : Window
         _windowDisplayed = displayed;
         if (OnScreen) Screen.SetListening(ScreenVisible);
         else if (displayed) ScheduleOverviewPage();
+        SyncGlance();
     }
 
     private void ShowNormalShell(bool visible)
@@ -366,6 +476,7 @@ public sealed partial class MainWindow : Window
         NormalShell.Visibility = NormalActions.Visibility = visible ? Visibility.Visible : Visibility.Collapsed;
         if (OnScreen) Screen.SetListening(ScreenVisible);
         else if (visible) ScheduleOverviewPage();
+        SyncGlance();
     }
 
     private bool CanSetScreen => !_closing && !_busy && !_compact && ScreenButton.IsEnabled
@@ -446,8 +557,7 @@ public sealed partial class MainWindow : Window
             _ => ""
         };
         var quotas = QuotaPages();
-        if (!quotas.IsEmpty && guidance == WorkspaceViewState.ConfigureMetrics)
-            hint = "Select Quotas to inspect an enabled source. " + hint;
+        bool glance = GlanceShown;
         if (guidance == WorkspaceViewState.ConfigureMetrics && _installed?.View(_workspace).Details.IsEmpty == false)
             hint = "Your layout only contains readings from disabled sources. " + hint;
         WorkspacePicker.SetQuotas(quotas);
@@ -460,9 +570,9 @@ public sealed partial class MainWindow : Window
         WorkspaceStatus.Text = guidance == WorkspaceViewState.ChooseSources ? hint : "";
         WorkspaceStatus.Visibility = !OnScreen && showReadings && WorkspaceStatus.Text.Length > 0
             ? Visibility.Visible : Visibility.Collapsed;
-        SourceIntro.Visibility = !OnScreen && !showReadings ? Visibility.Visible : Visibility.Collapsed;
+        SourceIntro.Visibility = !OnScreen && !showReadings && !glance ? Visibility.Visible : Visibility.Collapsed;
         DetailsView.Visibility = !OnScreen && showReadings && _details ? Visibility.Visible : Visibility.Collapsed;
-        OverviewView.Visibility = !OnScreen && showReadings && !_details ? Visibility.Visible : Visibility.Collapsed;
+        OverviewView.Visibility = glance || !OnScreen && showReadings && !_details ? Visibility.Visible : Visibility.Collapsed;
         DetailsButton.Visibility = OnScreen ? Visibility.Collapsed : Visibility.Visible;
         DetailsButton.IsEnabled = showReadings && !OnScreen;
         CompactButton.IsEnabled = showReadings && !_busy &&
@@ -476,6 +586,8 @@ public sealed partial class MainWindow : Window
             ? "Waiting for source confirmation. Expand to check Sources."
             : "No readings to show. Expand to choose sources or edit metrics.";
         PresentMonHint.Visibility = game && _presentMonNeeded ? Visibility.Visible : Visibility.Collapsed;
+        SyncGlance();
+        if (glance) ScheduleOverviewPage();
     }
 
     private WorkspaceViewState WorkspaceState(WidgetWorkspaceProjection view) => _workspacePolicy is { } policy
@@ -542,6 +654,7 @@ public sealed partial class MainWindow : Window
             CompactReturnTarget.Focus(focus);
             ScheduleOverviewPage();
         }
+        SyncGlance();
     }
 
     private void UpdateCompactKeyboardScroll(object? sender, object args)
@@ -582,6 +695,7 @@ public sealed partial class MainWindow : Window
         {
             if (checkStartupPolicy) WatchStartupPolicyConfirmation(IsConfirmed);
             _readTask = Task.WhenAll(_subscriptions.Select(s => s.RunAsync(stop.Token)));
+            UpdateWorkspaceViews();
         }
     }
 
@@ -620,6 +734,8 @@ public sealed partial class MainWindow : Window
         if (OnScreen) Screen.Clear();
         var stop = _compositionStop;
         _compositionStop = null;
+        SyncGlance();
+        await _glance;
         stop?.Cancel();
         try { await _readTask; }
         catch (Exception error) { Debug.WriteLine(error); }

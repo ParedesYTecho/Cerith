@@ -7,7 +7,7 @@ using Cerith.Core;
 
 namespace Cerith.WidgetHost;
 
-internal enum MetricPresentationStyle { Default, QuotaReset }
+internal enum MetricPresentationStyle { Default, QuotaReset, Glance }
 
 internal sealed record MetricPresentationSpec
 {
@@ -161,7 +161,9 @@ internal static class MetricPresentation
                     _ => "Import · Invalid file"
                 };
         }
-        if (snapshot.WindowDuration is { Ticks: > 0 } window && snapshot.Value?.Kind != MetricValueKind.TimeSpan)
+        // The glance names the window beside the meter, not in its state.
+        if (spec.Style != MetricPresentationStyle.Glance && snapshot.WindowDuration is { Ticks: > 0 } window &&
+            snapshot.Value?.Kind != MetricValueKind.TimeSpan)
             // No-break spaces keep "5 h window" on one line when the state text wraps.
             stateText += $" · {FormatWindow(window)}\u00a0window";
 
@@ -169,6 +171,12 @@ internal static class MetricPresentation
             ? "Unverified" : snapshot.Confidence.ToString();
         return new MetricPresentationResult(valueText, stateText, confidence, snapshot.State, valueDetails);
     }
+
+    // A bar only for an AI percentage the source actually reported; no value or an Error has none.
+    internal static double? ReportedPercent(MetricDescriptor? descriptor, MetricSnapshot? snapshot) =>
+        descriptor is { Unit: "%" } && descriptor.Id.Value.StartsWith("ai.", StringComparison.Ordinal) &&
+        snapshot is { State: MetricState.Fresh or MetricState.Stale, Value: { Kind: MetricValueKind.Double } value } &&
+        value.AsDouble() is >= 0 and <= 100 and var percent ? percent : null;
 
     private static string FormatWindow(TimeSpan window)
     {
