@@ -32,6 +32,7 @@ public sealed class MistralBillingTests
         """;
     private static readonly MetricId ApiUsed = new("ai.mistral.billing.api.used_percent");
     private static readonly MetricId VibeReset = new("ai.mistral.billing.vibe.reset");
+    private static readonly MetricId PersonalWeek = new("ai.mistral.billing.vibe.user.weekly.used_percent");
     private static readonly DateTimeOffset At = new(2031, 1, 1, 0, 0, 0, TimeSpan.Zero);
 
     [TestMethod]
@@ -64,14 +65,14 @@ public sealed class MistralBillingTests
     [TestMethod]
     public void BudgetNumbersAndExplicitResetsAreIndependent()
     {
-        var (api, vibe) = MistralBillingParser.Read(Encoding.UTF8.GetBytes(Budget));
+        var (api, vibe, _, _, _, _, _) = MistralBillingParser.Read(Encoding.UTF8.GetBytes(Budget));
         Assert.AreEqual(42.5m, api!.Value.UsedPercent);
         Assert.AreEqual(2.5m, vibe!.Value.UsedPercent);
         Assert.AreEqual(At.AddMonths(1), api.Value.ResetAt);
         Assert.AreEqual(At.AddMonths(1).AddDays(2), vibe.Value.ResetAt);
 
         var notAllocated = Budget.Replace("\"300\",", "\"0\",\"currency\":null,", StringComparison.Ordinal);
-        (api, vibe) = MistralBillingParser.Read(Encoding.UTF8.GetBytes(notAllocated));
+        (api, vibe, _, _, _, _, _) = MistralBillingParser.Read(Encoding.UTF8.GetBytes(notAllocated));
         Assert.IsNull(api);
         Assert.AreEqual(2.5m, vibe!.Value.UsedPercent);
     }
@@ -86,7 +87,7 @@ public sealed class MistralBillingTests
     [DataRow("2031-02-01T00:00:00Z", "2031-02-01T24:00:00Z")]
     [DataRow("2031-02-01T00:00:00Z", "2031-02-01T00:00Z")]
     [DataRow("2031-02-01T00:00:00Z", "2031-02-01T00:00:00")]
-    [DataRow("2031-02-01T00:00:00Z", "2031-02-01T00:00:00-03:00")]
+    [DataRow("2031-02-01T00:00:00Z", "2031-02-01T00:00:00-14:30")]
     [DataRow("\"vibe_budget\"", "\"other_budget\"")]
     [DataRow("\"payg_enabled\":false", "\"payg_enabled\":0")]
     public void ContradictoryOrMalformedReadingsFailTogether(string before, string after)
@@ -148,6 +149,115 @@ public sealed class MistralBillingTests
         Assert.IsNull(samples.Single(s => s.MetricId == ApiUsed).Value);
         Assert.AreEqual(MetricState.Fresh, samples.Single(s => s.MetricId == VibeReset).State);
         Assert.AreEqual(1, endpoint.Calls);
+    }
+
+    private static string WithWindows(string windows, bool addCustomerMonth = true)
+    {
+        const string customerMonth = """{"name":"month","counts_for":"customer","amount":40,"usage_percentage":2.5,"resets_at":"2031-02-03T00:00:00Z"}""";
+        return Budget.Replace("\"payg_enabled\":false", "\"payg_enabled\":false,\"windows\":[" +
+            (addCustomerMonth ? customerMonth + "," : "") + windows + "]", StringComparison.Ordinal);
+    }
+
+    [TestMethod]
+    public async Task UserWindowsKeepExactUsedValuesOffsetsAndIndependentExpiry()
+    {
+        const string windows = """
+            {"name":"week","counts_for":"user","amount":100,"used":0,"usage_percentage":0,"resets_at":null},
+            {"name":"5h","counts_for":"user","amount":100,"used":12.34567890123,
+             "usage_percentage":12.34567890123,"resets_at":"2031-01-01T01:00:07+01:00"},
+            {"name":"week","counts_for":"customer","amount":100,"used":98,"usage_percentage":98,"resets_at":null}
+            """;
+        using var bus = new MetricBus(1);
+        var samples = new List<MetricSnapshot>();
+        using var tap = bus.Tap(samples.Add);
+        var clock = new Clock();
+        var body = WithWindows(windows);
+        using var provider = new MistralBillingProvider(new(), bus, () => FakeKey, new Endpoint(_ => Success(body)), clock, personalWindows: true);
+        await provider.StepAsync(CancellationToken.None);
+        MetricSnapshot Row(string id) => samples.Single(s => s.MetricId.Value == "ai.mistral.billing.vibe.user." + id);
+        Assert.AreEqual(12.34567890123m, Row("5h.used_percent").Value!.Value.AsDecimal());
+        Assert.AreEqual(At.AddSeconds(7), Row("5h.reset").Value!.Value.AsDateTimeOffset());
+        Assert.AreEqual(TimeSpan.FromHours(5), Row("5h.used_percent").WindowDuration);
+        Assert.AreEqual(0m, Row("weekly.used_percent").Value!.Value.AsDecimal());
+        Assert.IsNull(Row("weekly.reset").Value);
+        Assert.AreEqual(TimeSpan.FromDays(7), Row("weekly.used_percent").WindowDuration);
+        samples.Clear();
+        clock.Advance(TimeSpan.FromSeconds(7));
+        await provider.StepAsync(CancellationToken.None);
+        Assert.IsNull(Row("5h.used_percent").Value);
+        Assert.IsNull(Row("5h.reset").Value);
+        Assert.AreEqual(0m, Row("weekly.used_percent").Value!.Value.AsDecimal());
+        Assert.AreEqual(2.5m, samples.Single(s => s.MetricId.Value == "ai.mistral.billing.vibe.used_percent").Value!.Value.AsDecimal());
+    }
+
+    [TestMethod]
+    public async Task SeatAndDuplicatePersonalWindowsAreNeverPublishedAsOneUsersBalance()
+    {
+        const string windows = """
+            {"name":"5h","counts_for":"seat","usage_percentage":23,"amount":50,"used":11.5,"resets_at":null},
+            {"name":"week","counts_for":"user","usage_percentage":99,"amount":50,"used":49.5,"resets_at":null},
+            {"name":"week","counts_for":"user","usage_percentage":0,"amount":50,"used":0,"resets_at":null}
+            """;
+        using var bus = new MetricBus(1);
+        var samples = new List<MetricSnapshot>();
+        using var tap = bus.Tap(samples.Add);
+        using var provider = new MistralBillingProvider(new(), bus, () => FakeKey,
+            new Endpoint(_ => Success(WithWindows(windows))), new Clock(), personalWindows: true);
+        await provider.StepAsync(CancellationToken.None);
+        Assert.AreEqual(MetricState.Unavailable, samples.Single(s => s.MetricId.Value == "ai.mistral.billing.vibe.user.5h.used_percent").State);
+        var bad = samples.Single(s => s.MetricId.Value == "ai.mistral.billing.vibe.user.weekly.used_percent");
+        Assert.IsNull(bad.Value);
+        Assert.AreEqual(MetricState.Error, bad.State);
+        Assert.IsNotNull(samples.Single(s => s.MetricId == VibeReset).Value);
+    }
+
+    [TestMethod]
+    public async Task MonthlyConsentDoesNotRegisterOrPublishPersonalWindowsFromTheSameResponse()
+    {
+        using var bus = new MetricBus(1);
+        var registry = new MetricRegistry();
+        var rows = new List<MetricSnapshot>();
+        using var tap = bus.Tap(rows.Add);
+        using var endpoint = new Endpoint(_ => Success(WithWindows("""{"name":"week","counts_for":"user","amount":300,"usage_percentage":2.125,"resets_at":null}""")));
+        using var provider = new MistralBillingProvider(registry, bus, () => FakeKey, endpoint, new Clock());
+        await provider.StepAsync(CancellationToken.None);
+        Assert.IsFalse(registry.TryGet(PersonalWeek, out _));
+        Assert.AreEqual(4, rows.Count);
+        Assert.IsTrue(rows.All(s => !s.MetricId.Value.Contains(".vibe.user.", StringComparison.Ordinal)));
+        Assert.AreEqual(1, endpoint.Calls);
+    }
+
+    [TestMethod]
+    [DataRow("seat")]
+    [DataRow("user")]
+    [DataRow("unrecognized")]
+    public async Task WithdrawPersonalOrUnknownMonthlyScopeWithoutAKeyChange(string kind)
+    {
+        const string month = """{"name":"month","counts_for":"customer","amount":300,"usage_percentage":2.5,"resets_at":"2031-02-02T18:00:00-06:00"}""";
+        using var bus = new MetricBus(1);
+        var samples = new List<MetricSnapshot>();
+        using var tap = bus.Tap(samples.Add);
+        var clock = new Clock();
+        var body = WithWindows(month, addCustomerMonth: false);
+        using var provider = new MistralBillingProvider(new(), bus, () => FakeKey, new Endpoint(_ => Success(body)), clock);
+        await provider.StepAsync(CancellationToken.None);
+        var original = samples.Single(s => s.MetricId == VibeReset);
+        Assert.IsNotNull(original.Scope);
+        samples.Clear();
+        body = WithWindows(month.Replace("customer", kind, StringComparison.Ordinal), addCustomerMonth: false);
+        clock.Advance(TimeSpan.FromMinutes(1));
+        await provider.StepAsync(CancellationToken.None);
+        var seat = samples.Single(s => s.MetricId == VibeReset);
+        Assert.IsNull(seat.Value);
+        Assert.AreEqual(MetricState.Unavailable, seat.State);
+        Assert.IsNull(samples.Single(s => s.MetricId == ApiUsed).Value);
+        samples.Clear();
+        body = WithWindows(month, addCustomerMonth: false);
+        clock.Advance(TimeSpan.FromMinutes(1));
+        await provider.StepAsync(CancellationToken.None);
+        var returned = samples.Single(s => s.MetricId == VibeReset);
+        Assert.AreEqual(original.Value, returned.Value);
+        Assert.AreNotSame(original.Scope, returned.Scope);
     }
 
     [TestMethod]
@@ -225,6 +335,7 @@ public sealed class MistralBillingTests
         var endpoint = new Endpoint(_ => Success(Budget));
         using var provider = new MistralBillingProvider(new(), bus, () => FakeKey, endpoint, clock);
         await provider.StepAsync(CancellationToken.None);
+        Assert.AreEqual(4, samples.Count);
         Assert.IsTrue(samples.All(s => s.State == MetricState.Fresh));
         samples.Clear();
 
@@ -238,8 +349,8 @@ public sealed class MistralBillingTests
 
     [TestMethod]
     [DataRow(HttpStatusCode.Unauthorized, "mistral_key_denied")]
-    [DataRow(HttpStatusCode.Forbidden, "mistral_usage_permission_required")]
-    public async Task DeniedCredentialIsNeverRetriedWhileUnchanged(HttpStatusCode status, string reason)
+    [DataRow(HttpStatusCode.Forbidden, "mistral_budget_forbidden")]
+    public async Task DeniedCredentialDoesNotPromptOrRetryAfterThirtyMinutes(HttpStatusCode status, string reason)
     {
         using var bus = new MetricBus(1);
         var samples = new List<MetricSnapshot>();
@@ -252,6 +363,37 @@ public sealed class MistralBillingTests
         await provider.StepAsync(CancellationToken.None);
         Assert.AreEqual(1, endpoint.Calls);
         Assert.IsTrue(samples.All(s => s.Value is null && s.ErrorCode == reason));
+    }
+
+    [TestMethod]
+    [DataRow(false)]
+    [DataRow(true)]
+    public async Task AForbiddenSeatGetsOneDelayedCheckWithoutChangingKeys(bool seatNowActive)
+    {
+        using var bus = new MetricBus(1);
+        var clock = new Clock();
+        var rows = new List<MetricSnapshot>();
+        using var tap = bus.Tap(rows.Add);
+        bool subsequent = false;
+        using var endpoint = new Endpoint(_ => subsequent && seatNowActive ? Success(Budget) : new(HttpStatusCode.Forbidden));
+        using var provider = new MistralBillingProvider(new(), bus, () => FakeKey, endpoint, clock);
+        await provider.StepAsync(CancellationToken.None);
+        Assert.IsTrue(rows.All(s => s.Value is null && s.ErrorCode == "mistral_budget_forbidden"));
+        subsequent = true;
+        clock.Advance(TimeSpan.FromHours(6) - TimeSpan.FromSeconds(1));
+        await provider.StepAsync(CancellationToken.None);
+        Assert.AreEqual(1, endpoint.Calls);
+        rows.Clear();
+        clock.Advance(TimeSpan.FromSeconds(1));
+        await provider.StepAsync(CancellationToken.None);
+        Assert.AreEqual(2, endpoint.Calls);
+        Assert.AreEqual(seatNowActive, rows.Single(s => s.MetricId == ApiUsed).Value.HasValue);
+        if (!seatNowActive)
+        {
+            clock.Advance(TimeSpan.FromDays(3));
+            await provider.StepAsync(CancellationToken.None);
+            Assert.AreEqual(2, endpoint.Calls);
+        }
     }
 
     [TestMethod]
@@ -301,9 +443,10 @@ public sealed class MistralBillingTests
     }
 
     [TestMethod]
-    [DataRow(false)]
-    [DataRow(true)]
-    public async Task SavedGrantControlsARealPipeViewAndScopedLocalHistory(bool enabled)
+    [DataRow(false, false)]
+    [DataRow(true, false)]
+    [DataRow(true, true)]
+    public async Task SavedGrantControlsARealPipeViewAndScopedLocalHistory(bool enabled, bool separateFixtureConsent)
     {
         using var stop = new CancellationTokenSource(TimeSpan.FromSeconds(10));
         using var bus = new MetricBus(1);
@@ -313,7 +456,7 @@ public sealed class MistralBillingTests
         using var endpoint = new Endpoint(request =>
         {
             Assert.AreEqual(FakeKey, request.Headers.GetValues("x-api-key").Single());
-            return Success(Budget);
+            return Success(WithWindows("""{"name":"week","counts_for":"user","amount":300,"usage_percentage":2.125,"resets_at":null}"""));
         });
         var directory = Directory.CreateTempSubdirectory("cerith-mistral-");
         try
@@ -335,10 +478,12 @@ public sealed class MistralBillingTests
             };
             await using var usedClient = new NamedPipeMetricClient(pipe);
             await using var resetClient = new NamedPipeMetricClient(pipe);
+            await using var personalClient = new NamedPipeMetricClient(pipe);
             try
             {
                 await usedClient.ConnectAsync(ApiUsed, stop.Token);
                 await resetClient.ConnectAsync(VibeReset, stop.Token);
+                await personalClient.ConnectAsync(PersonalWeek, stop.Token);
             }
             catch
             {
@@ -356,6 +501,16 @@ public sealed class MistralBillingTests
                     await using var reset = resetClient.ReadSnapshotsAsync(stop.Token).GetAsyncEnumerator();
                     Assert.IsTrue(await used.MoveNextAsync());
                     Assert.IsTrue(await reset.MoveNextAsync());
+                    Assert.AreEqual(separateFixtureConsent, registry.TryGet(PersonalWeek, out _));
+                    if (separateFixtureConsent)
+                    {
+                        await using var personal = personalClient.ReadSnapshotsAsync(stop.Token).GetAsyncEnumerator();
+                        Assert.IsTrue(await personal.MoveNextAsync());
+                        Assert.AreEqual(2.125m, personal.Current.Value!.Value.AsDecimal());
+                        Assert.AreEqual(TimeSpan.FromDays(7), personal.Current.WindowDuration);
+                        Assert.AreEqual("2.125 %", MetricPresentation.Create(new(PersonalWeek, "0.000"),
+                            personalClient.Descriptor, personal.Current).ValueText);
+                    }
                     Assert.AreEqual("42.50 %", MetricPresentation.Create(new(ApiUsed, "0.00"),
                         usedClient.Descriptor, used.Current).ValueText);
                     Assert.AreEqual(At.AddMonths(1).AddDays(2), reset.Current.Value!.Value.AsDateTimeOffset());
@@ -387,9 +542,15 @@ public sealed class MistralBillingTests
 
             using var store = HistoryStore.OpenReader(database);
             var series = store.ReadCatalog(numericOnly: true).Where(m => m.MetricId.Value.StartsWith("ai.mistral.", StringComparison.Ordinal)).ToArray();
-            Assert.AreEqual(enabled ? 2 : 0, series.Length);
+            Assert.AreEqual(!enabled ? 0 : separateFixtureConsent ? 3 : 2, series.Length);
             if (enabled)
             {
+                if (separateFixtureConsent)
+                {
+                    Assert.AreEqual(2.125m, store.ReadRaw(PersonalWeek, At.AddSeconds(-1), At.AddSeconds(1)).Single().Value!.Value.AsDecimal());
+                    Assert.AreEqual(TimeSpan.FromDays(7), series.Single(m => m.MetricId == PersonalWeek).WindowDuration);
+                }
+                else Assert.IsFalse(series.Any(m => m.MetricId == PersonalWeek));
                 Assert.AreEqual("%", series.Single(m => m.MetricId == ApiUsed).Unit);
                 Assert.IsNull(series.Single(m => m.MetricId == ApiUsed).WindowDuration);
                 var raw = store.ReadRaw(ApiUsed, At.AddSeconds(-1), At.AddSeconds(1)).Single();
@@ -401,7 +562,8 @@ public sealed class MistralBillingTests
             async Task RunFixture()
             {
                 using var provider = new MistralBillingProvider(registry, bus,
-                    () => { Interlocked.Increment(ref keyReads); return FakeKey; }, endpoint, clock);
+                    () => { Interlocked.Increment(ref keyReads); return FakeKey; }, endpoint, clock,
+                    personalWindows: separateFixtureConsent);
                 await provider.RunAsync(stop.Token);
             }
         }

@@ -29,18 +29,28 @@ internal sealed class MistralBillingProvider : IDisposable
     private static readonly MetricDescriptor[] Descriptors =
     [
         new(new("ai.mistral.billing.api.used_percent"), "Mistral API budget used", "quota_used",
-            MetricValueKind.Decimal, "Organization's included API budget for the current period, not prepaid credits.", "%"),
+            MetricValueKind.Decimal, "Reported API budget for the current billing period, not prepaid credits.", "%"),
         new(new("ai.mistral.billing.api.reset"), "Mistral API budget resets", "timestamp",
             MetricValueKind.DateTimeOffset, "The API budget's reported reset, not the subscription renewal."),
         new(new("ai.mistral.billing.vibe.used_percent"), "Mistral Vibe Code budget used", "quota_used",
-            MetricValueKind.Decimal, "Organization's Vibe Code budget for the current period, not the API budget.", "%"),
+            MetricValueKind.Decimal, "Reported Vibe budget for the current billing period, not the API budget.", "%"),
         new(new("ai.mistral.billing.vibe.reset"), "Mistral Vibe Code budget resets", "timestamp",
-            MetricValueKind.DateTimeOffset, "The Vibe Code budget's reported reset, not the subscription renewal.")
+            MetricValueKind.DateTimeOffset, "The Vibe Code budget's reported reset, not the subscription renewal."),
+        new(new("ai.mistral.billing.vibe.user.5h.used_percent"), "Mistral Vibe personal 5h budget used", "quota_used",
+            MetricValueKind.Decimal, "Reported usage of the asking user's five-hour Vibe budget.", "%"),
+        new(new("ai.mistral.billing.vibe.user.5h.reset"), "Mistral Vibe personal 5h reset", "timestamp",
+            MetricValueKind.DateTimeOffset, "Reported five-hour reset, if the window has started."),
+        new(new("ai.mistral.billing.vibe.user.weekly.used_percent"), "Mistral Vibe personal weekly budget used", "quota_used",
+            MetricValueKind.Decimal, "Reported usage of the asking user's weekly Vibe budget.", "%"),
+        new(new("ai.mistral.billing.vibe.user.weekly.reset"), "Mistral Vibe personal weekly reset", "timestamp",
+            MetricValueKind.DateTimeOffset, "Reported weekly reset, if the window has started.")
     ];
 
-    private sealed record Observation(MistralBudget? Api, MistralBudget? Vibe, DateTimeOffset At, long Timestamp);
+    private sealed record Observation(MistralBudgets Budgets, DateTimeOffset At, long Timestamp);
     private sealed record Reply(Observation? Data, string? Code, TimeSpan? RetryAfter = null);
 
+    private readonly bool _personalWindows;
+    private readonly int _descriptorCount;
     private readonly MetricBus _bus;
     private readonly Func<string?> _readKey;
     private readonly TimeProvider _clock;
@@ -52,6 +62,7 @@ internal sealed class MistralBillingProvider : IDisposable
     private long _ownerGeneration;
     private string? _owner;
     private MetricScope? _scope;
+    private (MistralMonthOwner Api, MistralMonthOwner Vibe)? _monthlyOwners;
     private Observation? _cached;
     private long? _lastPoll;
     private TimeSpan _delay = PollInterval;
@@ -60,6 +71,7 @@ internal sealed class MistralBillingProvider : IDisposable
     private int _disposed;
     private string? _failure;
     private bool _denied;
+    private long? _forbiddenAt;
 
     internal MistralBillingProvider(MetricRegistry registry, MetricBus bus)
         : this(registry, bus, MistralBillingCredential.Read,
@@ -69,10 +81,14 @@ internal sealed class MistralBillingProvider : IDisposable
     }
 
     internal MistralBillingProvider(MetricRegistry registry, MetricBus bus, Func<string?> readKey,
-        HttpMessageHandler handler, TimeProvider clock)
+        HttpMessageHandler handler, TimeProvider clock, bool personalWindows = false)
     {
-        foreach (var descriptor in Descriptors)
-            if (!registry.TryRegister(descriptor))
+        // The shipping permission covers two billing-period budgets, not the caller's personal windows.
+        // Leave the latter inactive until a distinct, disclosed grant is wired by the host.
+        _personalWindows = personalWindows;
+        _descriptorCount = personalWindows ? Descriptors.Length : 4;
+        for (var index = 0; index < _descriptorCount; index++)
+            if (!registry.TryRegister(Descriptors[index]))
                 throw new InvalidOperationException("Mistral billing metric registration failed.");
         _bus = bus;
         _readKey = readKey;
@@ -117,6 +133,7 @@ internal sealed class MistralBillingProvider : IDisposable
         var key = CheckOwner();
         var now = _clock.GetTimestamp();
         if (key is not null && !_denied && _request is null &&
+            (_forbiddenAt is not long deniedAt || _clock.GetElapsedTime(deniedAt, now) >= TimeSpan.FromHours(6)) &&
             (_lastPoll is not long previous || _clock.GetElapsedTime(previous, now) >= _delay))
         {
             _requestOwner = _ownerGeneration;
@@ -126,7 +143,7 @@ internal sealed class MistralBillingProvider : IDisposable
             await ApplyCompletedAsync().ConfigureAwait(false);
         }
 
-        for (var index = 0; index < Descriptors.Length; index++)
+        for (var index = 0; index < _descriptorCount; index++)
         {
             stop.ThrowIfCancellationRequested();
             CheckOwner();
@@ -150,8 +167,10 @@ internal sealed class MistralBillingProvider : IDisposable
             _ownerGeneration++;
             _cached = null;
             _denied = false;
+            _forbiddenAt = null;
             _failure = null;
             _scope = fingerprint is null ? null : new MetricScope();
+            _monthlyOwners = null;
         }
         if (key is null) _failure = missing ? "mistral_key_required" : "mistral_key_invalid";
         return key;
@@ -202,8 +221,12 @@ internal sealed class MistralBillingProvider : IDisposable
             }
             return;
         }
-        if (reply.Data is not null)
+        if (reply.Data is { } data)
         {
+            _forbiddenAt = null;
+            var owners = (data.Budgets.ApiOwner, data.Budgets.VibeOwner);
+            if (_monthlyOwners is { } previousOwners && previousOwners != owners) _scope = new MetricScope();
+            _monthlyOwners = owners;
             _failures = 0;
             _delay = PollInterval;
         }
@@ -216,7 +239,14 @@ internal sealed class MistralBillingProvider : IDisposable
         _lastPoll = now;
         _cached = reply.Data;
         _failure = reply.Code;
-        _denied = reply.Code is "mistral_key_denied" or "mistral_usage_permission_required";
+        _denied = reply.Code == "mistral_key_denied";
+        if (reply.Code == "mistral_budget_forbidden")
+        {
+            // A seat's billing month may not have started. Give it one delayed recheck,
+            // not an ongoing poll of a denied endpoint.
+            _denied = _forbiddenAt.HasValue;
+            _forbiddenAt = now;
+        }
     }
 
     private async Task PublishAsync(int index, CancellationToken stop)
@@ -234,22 +264,47 @@ internal sealed class MistralBillingProvider : IDisposable
             else
             {
                 // Expiry is irreversible for this receipt, including a small backward wall-clock adjustment.
-                var api = cache.Api is { } a && a.ResetAt <= at ? null : cache.Api;
-                var vibe = cache.Vibe is { } v && v.ResetAt <= at ? null : cache.Vibe;
-                if (api != cache.Api || vibe != cache.Vibe) _cached = cache with { Api = api, Vibe = vibe };
+                var all = cache.Budgets;
+                var api = all.Api?.ResetAt <= at ? null : all.Api;
+                var vibe = all.Vibe?.ResetAt <= at ? null : all.Vibe;
+                var periodEnded = all.VibePeriodEnd is null || all.VibePeriodEnd <= at;
+                var five = periodEnded || all.FiveHour.Budget?.ResetAt <= at ? default : all.FiveHour;
+                var week = periodEnded || all.Weekly.Budget?.ResetAt <= at ? default : all.Weekly;
+                if (api != all.Api || vibe != all.Vibe || five != all.FiveHour || week != all.Weekly)
+                    _cached = cache with { Budgets = all with { Api = api, Vibe = vibe, FiveHour = five, Weekly = week } };
             }
         }
-        var budget = index < 2 ? _cached?.Api : _cached?.Vibe;
+        var current = _cached?.Budgets;
+        var window = (index / 2) switch
+        {
+            0 => new MistralWindow(current?.Api),
+            1 => new MistralWindow(current?.Vibe),
+            2 => current?.FiveHour ?? default,
+            _ => current?.Weekly ?? default
+        };
+        var budget = window.Budget;
+        var failure = window.Invalid ? "mistral_billing_response_invalid" : _failure;
         MetricValue? value = null;
         if (budget is { } meter)
-            value = index % 2 == 0 ? MetricValue.From(meter.UsedPercent) : MetricValue.From(meter.ResetAt);
+        {
+            if (index % 2 == 0) value = MetricValue.From(meter.UsedPercent);
+            else if (meter.ResetAt is { } reset) value = MetricValue.From(reset);
+        }
         var snapshot = new MetricSnapshot(Descriptors[index].Id, value, value.HasValue ? _cached!.At : at,
             value.HasValue ? MetricState.Fresh :
-                _failure is null || _failure == "mistral_key_required" ? MetricState.Unavailable : MetricState.Error,
+                failure is null || failure == "mistral_key_required" ? MetricState.Unavailable : MetricState.Error,
             value.HasValue ? MetricConfidence.Measured : MetricConfidence.Unknown, Source,
-            value.HasValue ? null : _failure) { Scope = _scope };
+            value.HasValue ? null : failure)
+        {
+            Scope = _scope,
+            WindowDuration = index >= 6 ? TimeSpan.FromDays(7) : index >= 4 ? TimeSpan.FromHours(5) : null
+        };
 
-        var remaining = value.HasValue ? budget!.Value.ResetAt - at : PublishTimeout;
+        // A short window also belongs to this billing period, even when its own reset is absent.
+        var deadline = budget?.ResetAt;
+        if (index >= 4 && current?.VibePeriodEnd is { } monthly && (deadline is null || monthly < deadline))
+            deadline = monthly;
+        var remaining = value.HasValue && deadline is { } end ? end - at : PublishTimeout;
         var safeDelay = remaining < PublishTimeout ? remaining : PublishTimeout;
         if (safeDelay <= TimeSpan.Zero) return;
         using var timeout = new CancellationTokenSource(safeDelay, _clock);
@@ -286,7 +341,7 @@ internal sealed class MistralBillingProvider : IDisposable
                 return new(null, response.StatusCode switch
                 {
                     HttpStatusCode.Unauthorized => "mistral_key_denied",
-                    HttpStatusCode.Forbidden => "mistral_usage_permission_required",
+                    HttpStatusCode.Forbidden => "mistral_budget_forbidden",
                     HttpStatusCode.NotFound => "mistral_billing_unavailable",
                     _ => "mistral_billing_request_failed"
                 });
@@ -300,11 +355,11 @@ internal sealed class MistralBillingProvider : IDisposable
                     requestStop.Token).ConfigureAwait(false);
                 requestStop.Token.ThrowIfCancellationRequested();
                 if (count > ResponseLimit) return new(null, "mistral_billing_response_invalid");
-                var (api, vibe) = MistralBillingParser.Read(bytes.AsMemory(0, count));
+                var budgets = MistralBillingParser.Read(bytes.AsMemory(0, count), _personalWindows);
                 var at = _clock.GetUtcNow();
                 var stamp = _clock.GetTimestamp();
                 return ClockAgrees(started, at, startedAt, stamp)
-                    ? new(new(api, vibe, at, stamp), null) : new(null, "mistral_clock_changed");
+                    ? new(new(budgets, at, stamp), null) : new(null, "mistral_clock_changed");
             }
             finally { CryptographicOperations.ZeroMemory(bytes); }
         }
