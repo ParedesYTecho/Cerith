@@ -140,16 +140,17 @@ public sealed class AntigravityStatusLineProjectionTests
     [DataRow("1e-17", "1E-15", null)]
     [DataRow("1e-23", "1E-21", null)]
     [DataRow("1e-28", "1E-26", null)]
-    [DataRow("9.9999e-16", "9.9999E-14", null)]
+    [DataRow("9.9999e-16", "9.9999E-14", "99.9999999999999")]
     [DataRow("0.9999999999999999", "99.99999999999999", "1E-14")]
     [DataRow("0.99999999999999999", null, "1E-15")]
     [DataRow("0.99999999999999999999999", null, "1E-21")]
     [DataRow("0.3", "30", "70")]
     [DataRow("0.123456789", "12.3456789", "87.6543211")]
-    [DataRow("0.00012345678901234567", "0.012345678901234567", null)]
-    [DataRow("0.98765432109876544", null, "1.234567890123456")]
-    [DataRow("0.1234567890123456789", null, null)]
-    public void PercentagesNeverChangeDigitsOnTheWire(string fraction, string? left, string? used)
+    [DataRow("0.00012345678901234567", "0.012345678901234567", "99.98765432109876")]
+    [DataRow("0.98765432109876544", "98.76543210987654", "1.234567890123456")]
+    [DataRow("0.1234567890123456789", "12.345678901234567", "87.65432109876544")]
+    [DataRow("0.6666666666666666", "66.66666666666666", "33.33333333333334")]
+    public void PercentagesUseTheNearestNumberButNeverAFalseEndpoint(string fraction, string? left, string? used)
     {
         foreach (var cli in new[] { true, false })
         {

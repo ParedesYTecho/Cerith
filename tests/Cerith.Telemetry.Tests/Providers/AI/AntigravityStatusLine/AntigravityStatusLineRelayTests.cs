@@ -144,7 +144,8 @@ public sealed class AntigravityStatusLineRelayTests
     }
 
     [TestMethod]
-    [DataRow("123456789012345678901234e-28", false)]
+    [DataRow("123456789012345678901234e-28", true)]
+    [DataRow("0.99999999999999999", false)]
     [DataRow("1e-15", true)]
     [DataRow("0.999999999999999", true)]
     public void RelayPreservesRepresentableFractionsAndFlagsOnlyUnsupportedPercentages(string value, bool exact)

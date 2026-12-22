@@ -102,8 +102,8 @@ internal static class AntigravityStatusLineProjection
 
                 if (fraction is decimal part)
                 {
-                    Add(0, ExactPercent(part * 100m));
-                    Add(1, ExactPercent((1m - part) * 100m));
+                    Add(0, QuotaPercent.FromDecimal(part * 100m));
+                    Add(1, QuotaPercent.FromDecimal((1m - part) * 100m));
                 }
                 if (count is long left) Add(2, MetricValue.From(left));
                 if (reset is DateTimeOffset at) Add(3, MetricValue.From(at));
@@ -111,7 +111,7 @@ internal static class AntigravityStatusLineProjection
                 void Add(int offset, MetricValue? value) => rows.Add(new MetricSnapshot(
                     descriptors[4 * index + offset].Id, value, observedAt,
                     value is null ? MetricState.Unavailable : MetricState.Stale, MetricConfidence.Unknown,
-                    source, value is null ? PrecisionUnavailable : null) { Scope = scope, WindowDuration = Buckets[index].Duration });
+                    source, value is null ? QuotaPercent.PrecisionUnavailable : null) { Scope = scope, WindowDuration = Buckets[index].Duration });
             }
             return rows;
         }

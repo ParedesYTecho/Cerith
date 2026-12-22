@@ -235,7 +235,7 @@ An explicit [runtime authentication mode](https://github.com/openai/codex/blob/5
 
 | MetricId | Value kind / unit / semantic type | Meaning and exact input |
 | --- | --- | --- |
-| `ai.codex.quota.primary.remaining` | double / % / quota_remaining | `100 - rate_limit.primary_window.used_percent`. The HTTP parser checks that the source and its complement are exact in .NET Decimal and the result survives the existing Double wire format. Otherwise this percentage is unavailable, not a rounded endpoint; reset and sibling readings remain independent. |
+| `ai.codex.quota.primary.remaining` | double / % / quota_remaining | `100 - rate_limit.primary_window.used_percent`. The HTTP parser requires the source and its complement to be exact in .NET Decimal, then sends the nearest Double. If a partial balance would become 0 or 100, this percentage is unavailable; reset and sibling readings remain independent. |
 | `ai.codex.quota.secondary.remaining` | double / % / quota_remaining | Same complement of `secondary_window.used_percent`. |
 | `ai.codex.quota.primary.reset` | DateTimeOffset / no unit / timestamp | `primary_window.reset_at`, Unix **seconds**, UTC instant. |
 | `ai.codex.quota.secondary.reset` | DateTimeOffset / no unit / timestamp | Corresponding secondary reset. |

@@ -32,7 +32,7 @@ public sealed class AntigravityCallbackTests
         var clock = new Clock();
         var receipts = new StatusLineRelay.Receipts(Route, clock);
         var exact = """{"gemini-weekly":{"remaining_fraction":0.25},"3p-5h":{"remaining_amount":0}}"""u8.ToArray();
-        var precise = """{"gemini-weekly":{"remaining_fraction":0.1234567890123456789,"reset_time":"2026-12-17T00:00:00Z"},"3p-5h":{"remaining_amount":0}}"""u8.ToArray();
+        var precise = """{"gemini-weekly":{"remaining_fraction":0.99999999999999999,"reset_time":"2026-12-17T00:00:00Z"},"3p-5h":{"remaining_amount":0}}"""u8.ToArray();
         receipts.Receive(exact, At);
         Assert.AreEqual(25d, receipts.Read(At).Single(s => s.MetricId == Weekly).Value!.Value.AsDouble());
 
@@ -71,7 +71,7 @@ public sealed class AntigravityCallbackTests
         Assert.IsTrue(registry.TryRegister(Route.Descriptors.Single(d => d.Id == Weekly)));
         using var store = HistoryStore.OpenWriter(Path.Combine(_local, "precision.db"), registry);
         var scope = new MetricScope();
-        string[] fractions = ["0.25", "0.1234567890123456789", "0"];
+        string[] fractions = ["0.25", "0.99999999999999999", "0"];
         for (int i = 0; i < fractions.Length; i++)
         {
             using var frame = System.Text.Json.JsonDocument.Parse(
@@ -97,9 +97,9 @@ public sealed class AntigravityCallbackTests
     [DataRow("antigravity-statusline")]
     public void OptionalImportKeepsPrecisionStatusAndSiblingReset(string grant)
     {
-        const string bucket = """{"remaining_fraction":0.1234567890123456789,"reset_time":"2026-12-17T00:00:00Z"}""";
+        const string bucket = """{"remaining_fraction":0.99999999999999999,"reset_time":"2026-12-17T00:00:00Z"}""";
         var payload = grant == "antigravity-cli"
-            ? """{"version":"1.5.29","status":"SUCCESS","command":{"name":"usage","data":{"groups":[{"buckets":[{"id":"gemini-5h","window":"5h","remaining_fraction":0.1234567890123456789,"reset_time":"2026-12-17T00:00:00Z"}]}]}}}"""
+            ? """{"version":"1.5.29","status":"SUCCESS","command":{"name":"usage","data":{"groups":[{"buckets":[{"id":"gemini-5h","window":"5h","remaining_fraction":0.99999999999999999,"reset_time":"2026-12-17T00:00:00Z"}]}]}}}"""
             : """{"product":"antigravity","version":"1.5.30","quota":{"gemini-5h":""" + bucket + "}}";
         using var input = new MemoryStream(Encoding.UTF8.GetBytes(payload));
         using var preview = new StringWriter();

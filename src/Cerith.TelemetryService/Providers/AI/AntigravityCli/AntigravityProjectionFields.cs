@@ -52,20 +52,6 @@ internal static class AntigravityProjectionFields
         return value;
     }
 
-    internal const string PrecisionUnavailable = "precision_unrepresentable";
-
     internal static bool HasPrecisionGap(MetricSnapshot row) =>
-        row is { Value: null, State: MetricState.Unavailable, ErrorCode: PrecisionUnavailable };
-
-    internal static MetricValue? ExactPercent(decimal percent)
-    {
-        // The existing history series and wire contract use Double. Parse the decimal's
-        // spelling to get the nearest double; a direct decimal cast can miss it by one ULP.
-        var text = percent.ToString("G29", CultureInfo.InvariantCulture);
-        var number = double.Parse(text, NumberStyles.Float, CultureInfo.InvariantCulture);
-        var wire = number.ToString("R", CultureInfo.InvariantCulture);
-        // Compare decimal digits without re-rounding the wire number into System.Decimal.
-        return text == wire || JsonElement.DeepEquals(JsonElement.Parse(text), JsonElement.Parse(wire))
-            ? MetricValue.From(number) : null;
-    }
+        row is { Value: null, State: MetricState.Unavailable, ErrorCode: QuotaPercent.PrecisionUnavailable };
 }
