@@ -82,6 +82,54 @@ public sealed class MistralBillingTests
     }
 
     [TestMethod]
+    [DataRow("4.25e1", "42.5")]
+    [DataRow("1E+2", "100")]
+    [DataRow("\"1.23000E1\"", "12.3")]
+    [DataRow("1E-7", "0.0000001")]
+    [DataRow("100000000000000000000000000000E-29", "1")]
+    [DataRow("0.0000000000000000000000000001", "0.0000000000000000000000000001")]
+    [DataRow("79.228162514264337593543950335", "79.228162514264337593543950335")]
+    public void EquivalentExactBudgetNumbersDoNotDropTheOtherPool(string token, string expected)
+    {
+        var fixture = Budget.Replace("\"42.5\"", token, StringComparison.Ordinal);
+        var reading = MistralBillingParser.Read(Encoding.UTF8.GetBytes(fixture));
+        Assert.AreEqual(decimal.Parse(expected, System.Globalization.CultureInfo.InvariantCulture), reading.Api!.Value.UsedPercent);
+        Assert.AreEqual(2.5m, reading.Vibe!.Value.UsedPercent);
+    }
+
+    [TestMethod]
+    [DataRow("1e-29")]
+    [DataRow("79.228162514264337593543950336")]
+    [DataRow("100.00000000000000000000000000001")]
+    [DataRow("1e9999")]
+    [DataRow("0e129")]
+    public void UnrepresentableNumbersAreNeverRoundedIntoAnAllowedPercentage(string token)
+    {
+        var fixture = Budget.Replace("\"42.5\"", token, StringComparison.Ordinal);
+        Assert.Throws<JsonException>(() => MistralBillingParser.Read(Encoding.UTF8.GetBytes(fixture)));
+    }
+
+    [TestMethod]
+    [DataRow("2031-02-01T01:00:00.123456700+01:00")]
+    [DataRow("2031-02-01t00:00:00.1234567z")]
+    public void EquivalentExplicitInstantsPreserveEveryReportedTick(string instant)
+    {
+        var fixture = Budget.Replace("2031-02-01T00:00:00Z", instant, StringComparison.Ordinal);
+        var reading = MistralBillingParser.Read(Encoding.UTF8.GetBytes(fixture));
+        Assert.AreEqual(At.AddMonths(1).AddTicks(1234567), reading.Api!.Value.ResetAt);
+        Assert.AreEqual(2.5m, reading.Vibe!.Value.UsedPercent);
+    }
+
+    [TestMethod]
+    [DataRow("2031-02-01T00:00:00.123456701Z")]
+    [DataRow("2031-02-01T00:00:00.1234567")]
+    public void ResetNeverRoundsOrAssumesAnOffset(string instant)
+    {
+        var fixture = Budget.Replace("2031-02-01T00:00:00Z", instant, StringComparison.Ordinal);
+        Assert.Throws<JsonException>(() => MistralBillingParser.Read(Encoding.UTF8.GetBytes(fixture)));
+    }
+
+    [TestMethod]
     [DataRow(false)]
     [DataRow(true)]
     public async Task MonthlyPermissionRequiresAffirmativeScopeForEachPool(bool apiOrganization)
@@ -190,6 +238,20 @@ public sealed class MistralBillingTests
     {
         return WithApiMonth.Replace("\"payg_enabled\":false", "\"payg_enabled\":false,\"windows\":[" +
             (addCustomerMonth ? VibeMonth + "," : "") + windows + "]", StringComparison.Ordinal);
+    }
+
+    [TestMethod]
+    public void AnUnrepresentablePersonalMeterDoesNotWithdrawOtherWindows()
+    {
+        const string windows = """
+            {"name":"5h","counts_for":"user","amount":100,"usage_percentage":1e-29,"resets_at":null},
+            {"name":"week","counts_for":"user","amount":100,"usage_percentage":2.5e1,"resets_at":null}
+            """;
+        var reading = MistralBillingParser.Read(Encoding.UTF8.GetBytes(WithWindows(windows)), personalWindows: true);
+        Assert.IsTrue(reading.FiveHour.Invalid);
+        Assert.IsNull(reading.FiveHour.Budget);
+        Assert.AreEqual(25m, reading.Weekly.Budget!.Value.UsedPercent);
+        Assert.AreEqual(2.5m, reading.Vibe!.Value.UsedPercent);
     }
 
     [TestMethod]

@@ -113,7 +113,7 @@ internal static partial class MistralBillingParser
     private static bool TryInstant(JsonElement field, out DateTimeOffset instant)
     {
         instant = default;
-        return field.ValueKind == JsonValueKind.String && field.GetString() is string stamp &&
+        return field.ValueKind == JsonValueKind.String && field.GetString() is { Length: <= 96 } stamp &&
             ExplicitInstant().IsMatch(stamp) && DateTimeOffset.TryParse(stamp, CultureInfo.InvariantCulture,
                 DateTimeStyles.AdjustToUniversal, out instant);
     }
@@ -127,10 +127,36 @@ internal static partial class MistralBillingParser
             JsonValueKind.Number => field.GetRawText(),
             _ => null
         };
-        // At most 28 digits prevents Decimal.TryParse from silently rounding the reported number.
-        return text is { Length: >= 1 and <= 29 } && PlainDecimal().IsMatch(text) &&
-            (text.Length != 29 || text.Contains('.')) &&
-            decimal.TryParse(text, NumberStyles.AllowDecimalPoint, CultureInfo.InvariantCulture, out amount);
+        if (text is not { Length: >= 1 and <= 96 } || !DecimalLiteral().IsMatch(text)) return false;
+
+        // A decimal is a 96-bit coefficient and a scale from 0 to 28. Parsing the
+        // final fraction with Decimal.TryParse can silently round. Normalize the digits
+        // first and parse only the integer coefficient, where overflow is a hard failure.
+        var exponentAt = text.AsSpan().IndexOfAny('e', 'E');
+        int exponent = 0;
+        if (exponentAt >= 0 &&
+            (!int.TryParse(text.AsSpan(exponentAt + 1), NumberStyles.AllowLeadingSign,
+                CultureInfo.InvariantCulture, out exponent) || exponent is < -128 or > 128))
+            return false;
+        var mantissa = exponentAt < 0 ? text : text[..exponentAt];
+        var point = mantissa.IndexOf('.');
+        int scale = (point < 0 ? 0 : mantissa.Length - point - 1) - exponent;
+        var digits = mantissa.Replace(".", "", StringComparison.Ordinal).TrimStart('0');
+        if (digits.Length == 0) return true;
+        var significant = digits.TrimEnd('0');
+        scale -= digits.Length - significant.Length;
+        if (scale > 28 || significant.Length + Math.Max(0, -scale) > 29) return false;
+        if (scale < 0)
+        {
+            significant += new string('0', -scale);
+            scale = 0;
+        }
+        if (!decimal.TryParse(significant, NumberStyles.None, CultureInfo.InvariantCulture, out var coefficient))
+            return false;
+        Span<int> bits = stackalloc int[4];
+        decimal.GetBits(coefficient, bits);
+        amount = new decimal(bits[0], bits[1], bits[2], false, (byte)scale);
+        return true;
     }
 
     private static JsonException Invalid() => new("Unsupported Mistral budget response.");
@@ -138,10 +164,10 @@ internal static partial class MistralBillingParser
     [GeneratedRegex(@"\A[A-Z]{3}\z", RegexOptions.CultureInvariant)]
     private static partial Regex CurrencyCode();
 
-    [GeneratedRegex(@"\A[0-9]{1,28}(?:\.[0-9]{1,27})?\z", RegexOptions.CultureInvariant)]
-    private static partial Regex PlainDecimal();
+    [GeneratedRegex(@"\A[0-9]+(?:\.[0-9]+)?(?:[eE][+-]?[0-9]{1,3})?\z", RegexOptions.CultureInvariant)]
+    private static partial Regex DecimalLiteral();
 
-    [GeneratedRegex(@"\A[0-9]{4}-[0-9]{2}-[0-9]{2}T(?:[01][0-9]|2[0-3]):[0-5][0-9]:[0-5][0-9](?:\.[0-9]{1,7})?(?:Z|[+-](?:0[0-9]|1[0-4]):[0-5][0-9])\z",
+    [GeneratedRegex(@"\A[0-9]{4}-[0-9]{2}-[0-9]{2}[Tt](?:[01][0-9]|2[0-3]):[0-5][0-9]:[0-5][0-9](?:\.[0-9]{1,7}0*)?(?:[Zz]|[+-](?:0[0-9]|1[0-4]):[0-5][0-9])\z",
         RegexOptions.CultureInvariant)]
     private static partial Regex ExplicitInstant();
 }

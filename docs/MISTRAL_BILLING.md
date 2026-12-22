@@ -76,7 +76,11 @@ receipt expires, whichever comes first. Duplicated or invalid personal windows
 are errors for that window, not zero usage or a reason to clear its siblings.
 Typing a personal metric ID manually does not grant access.
 
-The provider's response may use numbers or quoted decimals. An omitted
+Reported percentages and allocations may be JSON numbers or quoted decimals.
+Equivalent exponents and extra trailing zeros keep their exact decimal value.
+A number that would round to fit is rejected, including a positive fraction
+too small to store. Resets require an explicit offset; fractional seconds
+must fit a 100-nanosecond tick without rounding. An omitted
 currency is acceptable when organization ownership is independently reported. A currency
 code does not change how percentages are read or cause any conversion. Explicit null
 with a positive allocation is contradictory, and an unallocated pool shows
