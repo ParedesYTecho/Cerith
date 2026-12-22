@@ -65,10 +65,10 @@ internal static class ClaudeStatusLineRelay
     }
 
     internal static IReadOnlyList<MetricSnapshot> Project(JsonElement payload, DateTimeOffset receivedAt,
-        DateTimeOffset now, MetricScope scope)
+        DateTimeOffset _, MetricScope scope)
     {
-        // Only the four scalar/window rules are shared with the manual import, not provenance or permission.
-        var samples = ClaudeStatuslineProjection.Project(payload, receivedAt, now, scope);
+        // The receiver must see even an already-reset window to retire its fingerprint before publication.
+        var samples = ClaudeStatuslineProjection.ReadWindows(payload, receivedAt, scope, excludeResetBy: null);
         return samples.Select(row =>
         {
             var id = new MetricId(row.MetricId.Value.Replace("ai.claude-statusline.", "ai.claude-callback.", StringComparison.Ordinal));

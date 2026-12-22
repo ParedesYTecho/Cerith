@@ -143,6 +143,38 @@ public sealed class HistorySessionTests
     }
 
     [TestMethod]
+    [DataRow(false)]
+    [DataRow(true)]
+    public void BackwardClockCorrectionSplitsTheRunningGameSoLaterSamplesAreStillCounted(bool separateBatches)
+    {
+        var start = T0.AddMinutes(1);
+        MetricSnapshot[] before = [App("game", start), Fresh(Fps, MetricValue.From(60d), start.AddSeconds(1))];
+        MetricSnapshot[] after = [App("game", T0), Fresh(Fps, MetricValue.From(90d), T0.AddSeconds(1)),
+            App("game", T0.AddSeconds(2)), Fresh(Fps, MetricValue.From(100d), T0.AddSeconds(2)), AppStopped(T0.AddSeconds(3))];
+        using var store = HistoryStore.OpenWriter(DbPath);
+        if (separateBatches) { store.Append(before); store.Append(after); }
+        else store.Append([.. before, .. after]);
+
+        var sessions = store.ReadSessions(T0, T0.AddHours(1));
+
+        Assert.AreEqual(2, sessions.Count);
+        Assert.AreEqual((start, start.AddSeconds(1)), (sessions[0].Start, sessions[0].End!.Value));
+        Assert.AreEqual(60d, sessions[0].Stats.Single().Average);
+        Assert.AreEqual((T0, T0.AddSeconds(3)), (sessions[1].Start, sessions[1].End!.Value));
+        Assert.AreEqual((2L, 95d), (sessions[1].Stats.Single().Count, sessions[1].Stats.Single().Average));
+    }
+
+    [TestMethod]
+    public void AGameStoppingAfterABackwardClockCorrectionKeepsItsRecordedLength()
+    {
+        var start = T0.AddMinutes(1);
+        using var store = HistoryStore.OpenWriter(DbPath);
+        store.Append([App("game", start), Fresh(Fps, MetricValue.From(60d), start.AddSeconds(1)), AppStopped(T0)]);
+
+        Assert.AreEqual(start.AddSeconds(1), store.ReadSessions(T0, T0.AddHours(1)).Single().End);
+    }
+
+    [TestMethod]
     public void NewSessionAfterClockCorrectionEndsAtLastCompressedObservation()
     {
         using (var store = HistoryStore.OpenWriter(DbPath))

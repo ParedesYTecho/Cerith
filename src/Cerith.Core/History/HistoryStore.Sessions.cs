@@ -67,14 +67,17 @@ public sealed partial class HistoryStore
         }
     }
 
-    private void TrackSession(MetricSnapshot snapshot, long metric, long? minuteUntil)
+    private void TrackSession(MetricSnapshot snapshot, long metric, long? minuteUntil, long latest)
     {
         var at = snapshot.ObservedAt.ToUnixTimeMilliseconds();
         if (snapshot.MetricId == SessionMetric)
         {
             var label = snapshot.State == MetricState.Fresh && snapshot.Value is { Kind: MetricValueKind.String } value ? value.AsString() : null;
-            if (_sessionId is not null && label == _sessionLabel) return;
-            if (_sessionId is not null) CloseSession(at);
+            var sameGame = _sessionId is not null && label == _sessionLabel;
+            if (sameGame && at >= _sessionStartMs) return;
+            // A game report dated before the session start means the wall clock went back. Keep the old
+            // record up to its last instant; a game still running is counted on in a new one.
+            if (_sessionId is not null) CloseSession(at < _sessionStartMs ? latest : at);
             if (label is not null) OpenSession(label, at, at < minuteUntil);
             return;
         }

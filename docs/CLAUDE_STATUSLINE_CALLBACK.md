@@ -73,7 +73,10 @@ timestamp, or its reset lies beyond its own 5-hour or 7-day window, only
 that pair is withdrawn; the other keeps its original reading and observation
 time. No good pair in a malformed input is an invalid callback, not a 0%
 or 100% reading. The service still rejects invalid
-wire frames and implausible future resets. Context usage, model names,
+wire frames and implausible future resets. A connection that ends or times
+out without sending any payload is not a reading: it neither withdraws nor
+refreshes existing meters. An incomplete or invalid payload still clears them.
+Context usage, model names,
 gateway spend and all other fields are excluded.
 
 The AI preview names these readings **Claude Plan 5h** and **Claude Plan 7d**.
@@ -97,12 +100,24 @@ refresh a window's timestamp, including when another window changes.
 Readings expire at the reported reset or 15 minutes after first receipt,
 whichever comes first. Both elapsed time and UTC enforce these limits; moving
 the wall clock back cannot extend a retained receipt. The next publication
-removes expired values. An identical redraw cannot revive an expired or
-withdrawn window. Even after an empty or invalid update the receiver keeps
-one in-memory fingerprint of the last withdrawn scalar set per group until
-a changed reading, revocation or shutdown. An unchanged value after signing
-back in may therefore stay hidden. A changed reading or a service restart
-can represent a new local receipt, not proof of freshness or account identity.
+removes expired values. If the first callback for a window arrives at or
+after its reported reset, Cerith marks that window expired, not waiting.
+Changing a percentage cannot revive a window whose reset Cerith already saw pass,
+including after the clock moves back. The callback has no renewal or reset-event
+ID: even an extraordinary refill with the same already-reached `resets_at` cannot
+be distinguished from a redraw with a different percentage. It stays unavailable
+until a distinguishable future reset is reported. For each group, Cerith remembers
+the eight latest distinct expired reset instants until permission is revoked or the
+service stops. Older instants are compacted into a per-group cutoff: after a
+large clock correction, a report at or before that cutoff stays unavailable
+(`callback_reset_unverified`), rather than being presented as fresh. A genuinely
+new future reset above that cutoff is eligible even if it precedes a later
+reset remembered after a clock jump. The other group is unaffected.
+
+A missing or invalid callback also leaves a fingerprint of the last usable
+reading withdrawn from each group. An unchanged redraw cannot restore it;
+a changed percentage before the reset may be a new local receipt, but is
+not evidence of a fresh provider observation or account identity.
 
 The last callback wins, even across terminals; there is no authenticated
 identity in this protocol. Do not mix accounts. Changed windows receive

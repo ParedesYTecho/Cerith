@@ -11,6 +11,7 @@
                     <VisualState.Setters>
                         <Setter Target="StateDot.Fill" Value="{ThemeResource CerithStaleBrush}" />
                         <Setter Target="ValueText.Foreground" Value="{ThemeResource CerithMutedTextBrush}" />
+                        <Setter Target="QuotaBar.Opacity" Value="0.45" />
                     </VisualState.Setters>
                 </VisualState>
                 <VisualState x:Name="Error">
@@ -23,6 +24,7 @@
                     <VisualState.Setters>
                         <Setter Target="StateDot.Fill" Value="{ThemeResource CerithSeparatorBrush}" />
                         <Setter Target="ValueText.Foreground" Value="{ThemeResource CerithMutedTextBrush}" />
+                        <Setter Target="LabelText.Opacity" Value="0.7" />
                     </VisualState.Setters>
                 </VisualState>
             </VisualStateGroup>
@@ -34,6 +36,7 @@
                 <ColumnDefinition Width="Auto" />
             </Grid.ColumnDefinitions>
             <Grid.RowDefinitions>
+                <RowDefinition Height="Auto" />
                 <RowDefinition Height="Auto" />
                 <RowDefinition Height="Auto" />
             </Grid.RowDefinitions>
@@ -69,9 +72,19 @@
                          Height="6"
                          Margin="0,5,0,0"
                          VerticalAlignment="Top"
-                         Fill="{ThemeResource CerithAccentBrush}" />
+                         Fill="{ThemeResource CerithLiveBrush}" />
                 <TextBlock x:Name="StateText" Grid.Column="1" Style="{StaticResource CerithCaptionTextStyle}" FontSize="12" />
                 <TextBlock x:Name="ConfidenceText" Grid.Column="2" Style="{StaticResource CerithCaptionTextStyle}" FontSize="12" />
+            </Grid>
+            <!-- Shown only for a reported AI percentage; a missing value hides it instead of drawing zero. -->
+            <Grid x:Name="QuotaBar" Grid.Row="2" Grid.ColumnSpan="2" Margin="0,8,0,0" Height="4" CornerRadius="2"
+                  Background="{ThemeResource CerithSeparatorBrush}" Visibility="Collapsed"
+                  AutomationProperties.AccessibilityView="Raw">
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition x:Name="QuotaFilled" Width="0*" />
+                    <ColumnDefinition x:Name="QuotaEmpty" Width="1*" />
+                </Grid.ColumnDefinitions>
+                <Border CornerRadius="2" Background="{ThemeResource CerithAccentBrush}" />
             </Grid>
         </Grid>
 
