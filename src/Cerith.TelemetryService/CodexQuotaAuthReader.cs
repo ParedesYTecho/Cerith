@@ -152,6 +152,7 @@ internal sealed class CodexQuotaAuthReader
             config.Contains("'''", StringComparison.Ordinal)) return true;
         var root = true;
         var modelEndpoint = false;
+        var builtInProvider = false;
         var brokerSettings = false;
         var inPolicyTable = false;
         foreach (var rawLine in config.Split('\n'))
@@ -182,6 +183,13 @@ internal sealed class CodexQuotaAuthReader
                 modelEndpoint = true;
                 continue;
             }
+            // Naming the reserved default does not install a provider or override its quota route.
+            if (root && line[..equals].Trim() == "model_provider" && value is "\"openai\"" or "'openai'")
+            {
+                if (builtInProvider) return true;
+                builtInProvider = true;
+                continue;
+            }
             if (keys.Exists(IsRoutingKey)) return true;
             // An inline features table can hide a non-Bearer runtime authentication mode.
             if (root && keys.Count == 1 && keys[0] == "features" && value.StartsWith('{') &&
@@ -192,7 +200,7 @@ internal sealed class CodexQuotaAuthReader
             if (key.Equals("cli_auth_credentials_store", StringComparison.OrdinalIgnoreCase) &&
                 !IsFileCredentialStore(value)) return true;
         }
-        return modelEndpoint && brokerSettings;
+        return (modelEndpoint || builtInProvider) && brokerSettings;
     }
 
     private static bool IsModelEndpointLiteral(string value)
