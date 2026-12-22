@@ -49,6 +49,99 @@ public sealed class KiroQuotaProviderTests
     }
 
     [TestMethod]
+    [DataRow("12:45:00Z")]
+    [DataRow("2030-01-02Z")]
+    [DataRow("2030-01-02T00:00:00")]
+    [DataRow("2030-01-02T00:00:00.12345678Z")]
+    public void ParserKeepsOtherPoolsWhenBonusExpiryIsNotAnExactInstant(string stamp)
+    {
+        var parsed = Parse(CompleteUsage("synthetic-user-a", "synthetic-account-a")
+            .Replace("2030-01-02T00:00:00Z", stamp, StringComparison.Ordinal));
+        var reading = parsed.Reading!;
+        AssertValuelessError(reading.BonusRemaining, "invalid_bonus_expiry");
+        Assert.IsNull(reading.BonusAllocations);
+        Assert.AreEqual(87.25m, Decimal(reading.IncludedRemaining));
+        Assert.AreEqual(29.75m, Decimal(reading.AddOnRemaining));
+    }
+
+    [TestMethod]
+    [DataRow("2030-01-02T01:00:00.1234567+01:00")]
+    [DataRow("2030-01-01T22:30:00.123456700-01:30")]
+    public void ParserAcceptsExactBonusExpiryWithOffsetAndFraction(string stamp)
+    {
+        var parsed = Parse(CompleteUsage("synthetic-user-a", "synthetic-account-a")
+            .Replace("2030-01-02T00:00:00Z", stamp, StringComparison.Ordinal));
+        Assert.AreEqual(new DateTimeOffset(2030, 1, 2, 0, 0, 0, TimeSpan.Zero).AddTicks(1234567),
+            parsed.Reading!.BonusAllocations![0].ExpiresAt);
+    }
+
+    [TestMethod]
+    [DataRow("1e-40")]
+    [DataRow("\"1e-40\"")]
+    [DataRow("11.123456789012345678901234567891")]
+    [DataRow("\"11.123456789012345678901234567891\"")]
+    public void ParserDoesNotRoundAwayCreditPrecision(string amount)
+    {
+        var parsed = Parse(CompleteUsage("synthetic-user-a", "synthetic-account-a")
+            .Replace("\"10.25\"", amount, StringComparison.Ordinal));
+        AssertValuelessError(parsed.Reading!.AddOnRemaining, "invalid_addon");
+        Assert.AreEqual(87.25m, Decimal(parsed.Reading.IncludedRemaining));
+        Assert.AreEqual(8.75m, Decimal(parsed.Reading.BonusRemaining));
+    }
+
+    [TestMethod]
+    [DataRow("10250e-3")]
+    [DataRow("\"+010.2500000000000000000000000000000000\"")]
+    public void ParserAcceptsEquivalentExactCreditRepresentations(string amount)
+    {
+        var parsed = Parse(CompleteUsage("synthetic-user-a", "synthetic-account-a")
+            .Replace("\"10.25\"", amount, StringComparison.Ordinal));
+        Assert.AreEqual(29.75m, Decimal(parsed.Reading!.AddOnRemaining));
+    }
+
+    [TestMethod]
+    public void ParserRejectsUnrepresentableRemainderFromExactCreditAmounts()
+    {
+        // Both inputs fit decimal; their exact difference needs an extra significant digit.
+        var parsed = Parse(CompleteUsage("synthetic-user-a", "synthetic-account-a")
+            .Replace("\"12.75\"", "\"1e-28\"", StringComparison.Ordinal));
+        var reading = parsed.Reading!;
+        AssertValuelessError(reading.IncludedRemaining, "invalid_quota");
+        Assert.AreEqual(29.75m, Decimal(reading.AddOnRemaining));
+        Assert.AreEqual(8.75m, Decimal(reading.BonusRemaining));
+    }
+
+    [TestMethod]
+    public async Task BonusSubsetDoesNotRoundAfterAnAllocationExpires()
+    {
+        var time = new MutableTimeProvider(ObservedAt);
+        using var bus = new MetricBus(8);
+        var registry = new MetricRegistry();
+        // Full total is exactly 101. Removing the 0.999... allocation leaves
+        // 100 + 1e-28, a total not representable even though each allocation is.
+        const string json = """
+            {"userInfo":{"userId":"synthetic-user-a"},
+             "addOnMetadata":{"addOnTotalLimit":4,"addOnTotalUsage":1},
+             "freeTrialInfo":{"bonuses":[
+               {"usageLimit":100,"currentUsage":0},
+               {"usageLimit":1e-28,"currentUsage":0},
+               {"usageLimit":0.9999999999999999999999999999,"currentUsage":0,"expiresAt":"2026-10-01T08:01:00Z"}]}}
+            """;
+        using var provider = CreateProvider(registry, bus, _ => Task.FromResult(Ready(json)), time);
+        await using var readers = SubscribeAll(bus);
+        readers.Start();
+        await provider.PollOnceAsync();
+        await provider.PublishOnceAsync();
+        Assert.AreEqual(101m, Decimal((await readers.ReadNextBatchAsync())[3]));
+
+        time.Advance(TimeSpan.FromMinutes(1));
+        await provider.PublishOnceAsync();
+        var after = await readers.ReadNextBatchAsync();
+        Assert.AreEqual(MetricState.Error, after[3].State);
+        Assert.IsNull(after[3].Value);
+        Assert.AreEqual(3m, Decimal(after[2]));
+    }
+    [TestMethod]
     public void ParserRequiresAnExplicitMatchingUserAndRetainsAccountAndProfileBoundaries()
     {
         var source = CompleteUsage("synthetic-user-a", "synthetic-account-a");

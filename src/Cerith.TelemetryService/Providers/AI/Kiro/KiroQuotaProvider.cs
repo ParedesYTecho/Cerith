@@ -648,7 +648,7 @@ internal sealed class KiroQuotaProvider : IDisposable
         {
             // A clock correction cannot restore allocations already expired in this observation.
             if (now > cached.LatestBonusCheckUtc) cached.LatestBonusCheckUtc = now;
-            decimal remaining = 0;
+            var remaining = new KiroCreditTotal();
             foreach (var allocation in cached.BonusAllocations)
             {
                 if (allocation.ExpiresAt is DateTimeOffset expiry)
@@ -660,9 +660,10 @@ internal sealed class KiroQuotaProvider : IDisposable
                         continue;
                     }
                 }
-                remaining += allocation.Remaining;
+                remaining.Add(allocation.Remaining);
             }
-            value = MetricValue.From(remaining);
+            if (!remaining.TryGetValue(out var sum)) return KiroMetricPoint.Error("invalid_bonus");
+            value = MetricValue.From(sum);
         }
 
         var stale = age >= _staleAfter || expiryCrossed;
