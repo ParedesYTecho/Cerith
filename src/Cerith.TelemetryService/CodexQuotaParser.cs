@@ -3,6 +3,7 @@
 using System;
 using System.Text.Json;
 using Cerith.Core;
+using Cerith.TelemetryService.Providers.AI;
 
 namespace Cerith.TelemetryService;
 
@@ -150,17 +151,15 @@ internal static class CodexQuotaParser
             !double.IsFinite(percentage) || percentage is < 0 or > 100)
             return CodexQuotaPoint.Error("invalid_quota");
         // The HTTP route can carry decimal percentages. Neither input parsing, subtraction nor
-        // the existing Double series may turn a nonzero balance into a reported 0 (or 100).
+        // the Double series may turn a partial balance into a reported 0 (or 100).
         if (!used.TryGetDecimal(out var exact) || !JsonElement.DeepEquals(used, JsonSerializer.SerializeToElement(exact)))
-            return CodexQuotaPoint.Unavailable("precision_unrepresentable");
+            return CodexQuotaPoint.Unavailable(QuotaPercent.PrecisionUnavailable);
         if (exact is < 0 or > 100) return CodexQuotaPoint.Error("invalid_quota");
         var remaining = 100m - exact;
-        if (100m - remaining != exact) return CodexQuotaPoint.Unavailable("precision_unrepresentable");
-        var wire = JsonSerializer.SerializeToElement(remaining);
-        var value = wire.GetDouble();
-        return JsonElement.DeepEquals(wire, JsonSerializer.SerializeToElement(value))
-            ? CodexQuotaPoint.Fresh(MetricValue.From(value))
-            : CodexQuotaPoint.Unavailable("precision_unrepresentable");
+        if (100m - remaining != exact) return CodexQuotaPoint.Unavailable(QuotaPercent.PrecisionUnavailable);
+        return QuotaPercent.FromDecimal(remaining) is { } value
+            ? CodexQuotaPoint.Fresh(value)
+            : CodexQuotaPoint.Unavailable(QuotaPercent.PrecisionUnavailable);
     }
 
     private static CodexQuotaPoint ReadReset(JsonElement window)

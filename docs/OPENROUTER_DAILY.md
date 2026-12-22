@@ -48,7 +48,7 @@ The response is capped at 64 KiB with a five-second timeout. Successful
 polls are at least one minute apart. For [429 and 503 responses](https://openrouter.ai/docs/api_reference/errors-and-debugging),
 Cerith waits at least as long as a valid `Retry-After` specifies, even if the
 key or wall clock changes. Both seconds and HTTP dates are accepted, up to
-2,147,483,647 seconds. A malformed or longer header defers the next poll by
+one day. A malformed or longer header defers the next poll by
 one day; a missing header uses the ordinary failure backoff.
 A 401 or 403 immediately withdraws the count. While the source remains
 enabled, it checks the same key again after an hour of elapsed time without
