@@ -41,7 +41,8 @@ public sealed partial class WorkspaceSelector : UserControl
             QuotaRequested?.Invoke(_pages[0]);
             return;
         }
-        var choices = new MenuFlyout();
+        // Open downward: the default upward placement ran past the top of the small widget window.
+        var choices = new MenuFlyout { Placement = Microsoft.UI.Xaml.Controls.Primitives.FlyoutPlacementMode.BottomEdgeAlignedRight };
         foreach (var page in _pages)
         {
             var item = new MenuFlyoutItem { Text = page.Label };
