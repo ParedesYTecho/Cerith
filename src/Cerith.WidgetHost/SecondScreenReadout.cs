@@ -8,10 +8,15 @@ namespace Cerith.WidgetHost;
 // These are separate overview readouts; the widget keeps its page and original geometry.
 public sealed partial class MetricReadout
 {
-    internal string ScreenLabel => LabelText.Text;
+    // The full source name: Narrator announces it, while the visible label may be the short one.
+    internal string ScreenLabel => _fullName ?? LabelText.Text;
 
     internal void UseSecondScreenLayout()
     {
+        // The panel draws its own layout; overview cards would crowd its edge-to-edge readings.
+        ReadoutRoot.Background = null;
+        ReadoutRoot.BorderThickness = new Thickness(0);
+        Margin = new Thickness(0);
         ContentLayout.ColumnDefinitions.RemoveAt(1);
         ContentLayout.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
         ContentLayout.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
@@ -19,6 +24,7 @@ public sealed partial class MetricReadout
         Grid.SetRowSpan(Reading, 1);
         Grid.SetColumn(Reading, 0);
         Grid.SetRow(Status, 2);
+        Grid.SetRow(QuotaBar, 4);
         Reading.Orientation = Orientation.Vertical;
         ValueText.MinWidth = 0;
         ValueText.MaxWidth = double.PositiveInfinity;
