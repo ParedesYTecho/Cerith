@@ -172,7 +172,7 @@ public sealed class CopilotQuotaProviderTests
     [TestMethod]
     [DataRow(3)]
     [DataRow(1073741824)]
-    public async Task InexactFreeRatioIsUnavailableWithoutSuppressingExactSiblingOrAccountReset(int chatLimit)
+    public async Task FreeRatioStaysAvailableWhenItsDecimalExpansionIsLong(int chatLimit)
     {
         var payload = """
             {"id":24680,"access_type_sku":"free_limited_copilot","quota_reset_date_utc":"2031-02-01T00:00:00Z",
@@ -187,8 +187,8 @@ public sealed class CopilotQuotaProviderTests
         var completions = ReadNextAsync(context.Bus, "ai.github_copilot.quota.completions.percent_remaining");
         var reset = ReadNextAsync(context.Bus, AccountResetId);
         await provider.PollOnceAsync();
-        Assert.AreEqual(MetricState.Unavailable, (await chat).State);
-        Assert.IsNull((await chat).Value);
+        Assert.AreEqual(100d / chatLimit, (await chat).Value!.Value.AsDouble());
+        Assert.AreEqual(MetricConfidence.Estimated, (await chat).Confidence);
         Assert.AreEqual(25d, (await completions).Value!.Value.AsDouble());
         Assert.AreEqual(MetricConfidence.Estimated, (await completions).Confidence);
         Assert.AreEqual(new DateTimeOffset(2031, 2, 1, 0, 0, 0, TimeSpan.Zero), (await reset).Value!.Value.AsDateTimeOffset());

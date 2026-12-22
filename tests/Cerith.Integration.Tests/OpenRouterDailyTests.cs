@@ -465,7 +465,9 @@ public sealed class OpenRouterDailyTests
     [DataRow("999999999999999999999999999999999999")]
     [DataRow("not-a-delay")]
     [DataRow("Fri, 31 Dec 9999 23:59:59 GMT")]
-    public async Task AnUnusableRetryAfterDefersForADayInsteadOfPollingOrOverflowing(string retry)
+    [DataRow("2147483647")]
+    [DataRow("172800")]
+    public async Task AnUnusableOrLongerRetryAfterDefersForOneDay(string retry)
     {
         using var sample = new Fixture();
         sample.Endpoint.Respond = _ =>

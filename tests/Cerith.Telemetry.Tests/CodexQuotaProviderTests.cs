@@ -51,12 +51,14 @@ public sealed class CodexQuotaProviderTests
     [DataRow("23.5", "76.5")]
     [DataRow("99.99", "0.01")]
     [DataRow("99.999999999999999999", "1e-18")]
+    [DataRow("33.333333333333336", "66.66666666666666")]
+    [DataRow("12.345678901234567", "87.65432109876544")]
     [DataRow("1e-21", null)]
     [DataRow("1e-28", null)]
     [DataRow("1e-500", null)]
     [DataRow("-1e-500", null)]
     [DataRow("100.00000000000000000000000000001", null)]
-    public void WhamPublishesOnlyExactRemainingPercentWithoutLosingSiblingOrReset(string used, string? expected)
+    public void WhamPublishesTheNearestRemainingPercentButNeverAFalseEndpoint(string used, string? expected)
     {
         const string frame = """{"rate_limit":{"primary_window":{"used_percent":USED,"reset_at":1800000000},"secondary_window":{"used_percent":25}}}""";
         var reading = Parse(frame.Replace("USED", used, StringComparison.Ordinal));

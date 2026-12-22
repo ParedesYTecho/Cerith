@@ -44,8 +44,7 @@ internal sealed class OpenRouterDailyProvider : IDisposable
     private bool _ineligibleKey;
     private long? _lastPoll;
     private static readonly TimeSpan DeniedRecheck = TimeSpan.FromHours(1);
-    private static readonly TimeSpan MaxRetryAfter = TimeSpan.FromSeconds(int.MaxValue);
-    private static readonly TimeSpan UnusableRetryAfter = TimeSpan.FromDays(1);
+    private static readonly TimeSpan MaxRetryAfter = TimeSpan.FromDays(1);
     private TimeSpan _delay = Interval;
     private int _failures;
     private int _running;
@@ -250,9 +249,9 @@ internal sealed class OpenRouterDailyProvider : IDisposable
                 var retry = response.Headers.RetryAfter;
                 var after = retry?.Delta ?? (retry?.Date is DateTimeOffset retryDate
                     ? retryDate - (response.Headers.Date ?? started) : (TimeSpan?)null);
-                // The typed header accepts delta-seconds through int.MaxValue. Use the same horizon for dates.
+                // The allowance is daily. A longer or unreadable header must not stop the source until a restart.
                 if (after > MaxRetryAfter || after is null && response.Headers.NonValidated.Contains("Retry-After"))
-                    after = UnusableRetryAfter;
+                    after = MaxRetryAfter;
                 return new(null, response.StatusCode == HttpStatusCode.TooManyRequests
                     ? "rate_limited" : "openrouter_request_failed", after);
             }
