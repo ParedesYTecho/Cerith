@@ -27,7 +27,7 @@ internal sealed class OpenRouterDailyProvider : IDisposable
         "Free-model tier allowance. Account and endpoint exemptions can differ; access is not guaranteed.", "requests");
 
     private sealed record Observation(long Remaining, DateTimeOffset At, long Timestamp);
-    private sealed record Reply(Observation? Data, string? Code, TimeSpan? RetryAfter = null);
+    private sealed record Reply(Observation? Data, string? Code, TimeSpan? RetryAfter = null, bool IneligibleKey = false);
 
     private readonly MetricBus _bus;
     private readonly Func<string?> _readKey;
@@ -41,8 +41,11 @@ internal sealed class OpenRouterDailyProvider : IDisposable
     private CancellationTokenSource? _requestStop;
     private Observation? _cached;
     private string? _failure;
+    private bool _ineligibleKey;
     private long? _lastPoll;
-    private static readonly TimeSpan MaxRetryAfter = TimeSpan.FromHours(1);
+    private static readonly TimeSpan DeniedRecheck = TimeSpan.FromHours(1);
+    private static readonly TimeSpan MaxRetryAfter = TimeSpan.FromSeconds(int.MaxValue);
+    private static readonly TimeSpan UnusableRetryAfter = TimeSpan.FromDays(1);
     private TimeSpan _delay = Interval;
     private int _failures;
     private int _running;
@@ -120,7 +123,7 @@ internal sealed class OpenRouterDailyProvider : IDisposable
         stop.ThrowIfCancellationRequested();
         var key = CheckOwner();
         var now = _clock.GetTimestamp();
-        if (key is not null && _failure != "openrouter_key_denied" && _request is null &&
+        if (key is not null && !_ineligibleKey && _request is null &&
             (_lastPoll is not long previous || _clock.GetElapsedTime(previous, now) >= _delay))
         {
             _requestOwner = _owner;
@@ -139,16 +142,17 @@ internal sealed class OpenRouterDailyProvider : IDisposable
             {
                 _cached = reply.Data;
                 _failure = reply.Code;
+                _ineligibleKey = reply.IneligibleKey;
                 _failures = reply.Data is null ? Math.Min(4, _failures + 1) : 0;
-                _delay = TimeSpan.FromMinutes(1 << _failures);
+                _delay = reply.Code == "openrouter_key_denied" && !reply.IneligibleKey
+                    ? DeniedRecheck : TimeSpan.FromMinutes(1 << _failures);
                 _lastPoll = _clock.GetTimestamp();
             }
             // Host throttling survives even a credential change during the request.
             if (reply.RetryAfter is { } after && after > TimeSpan.Zero)
             {
                 _lastPoll = _clock.GetTimestamp();
-                // A huge header (proxy or CDN) must not stop polling for the rest of the day.
-                if (after > _delay) _delay = after < MaxRetryAfter ? after : MaxRetryAfter;
+                if (after > _delay) _delay = after;
             }
         }
         stop.ThrowIfCancellationRequested();
@@ -172,6 +176,8 @@ internal sealed class OpenRouterDailyProvider : IDisposable
             if (key is null) CryptographicOperations.ZeroMemory(_fingerprint);
             else digest.CopyTo(_fingerprint);
             _cached = null;
+            if (_failure == "openrouter_key_denied") _delay = Interval;
+            _ineligibleKey = false;
             _failure = null;
             _failures = 0;
         }
@@ -239,12 +245,16 @@ internal sealed class OpenRouterDailyProvider : IDisposable
             request.Headers.Accept.Add(new MediaTypeWithQualityHeaderValue("application/json"));
             using var response = await _client.SendAsync(request, HttpCompletionOption.ResponseHeadersRead,
                 requestStop.Token).ConfigureAwait(false);
-            if (response.StatusCode == HttpStatusCode.TooManyRequests)
+            if (response.StatusCode is HttpStatusCode.TooManyRequests or HttpStatusCode.ServiceUnavailable)
             {
                 var retry = response.Headers.RetryAfter;
                 var after = retry?.Delta ?? (retry?.Date is DateTimeOffset retryDate
                     ? retryDate - (response.Headers.Date ?? started) : (TimeSpan?)null);
-                return new(null, "rate_limited", after);
+                // The typed header accepts delta-seconds through int.MaxValue. Use the same horizon for dates.
+                if (after > MaxRetryAfter || after is null && response.Headers.NonValidated.Contains("Retry-After"))
+                    after = UnusableRetryAfter;
+                return new(null, response.StatusCode == HttpStatusCode.TooManyRequests
+                    ? "rate_limited" : "openrouter_request_failed", after);
             }
             if (response.StatusCode is HttpStatusCode.Unauthorized or HttpStatusCode.Forbidden)
                 return new(null, "openrouter_key_denied");
@@ -290,7 +300,7 @@ internal sealed class OpenRouterDailyProvider : IDisposable
             provisioning.ValueKind is not (JsonValueKind.True or JsonValueKind.False))
             throw new JsonException();
         if (management.ValueKind == JsonValueKind.True || provisioning.ValueKind == JsonValueKind.True)
-            return new(null, "openrouter_key_denied");
+            return new(null, "openrouter_key_denied", IneligibleKey: true);
         if (!data.TryGetProperty("free_model_daily_requests", out var day) || day.ValueKind == JsonValueKind.Null)
             return new(null, "openrouter_meter_missing");
         if (day.ValueKind != JsonValueKind.Object) throw new JsonException();

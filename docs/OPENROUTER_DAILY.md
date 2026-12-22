@@ -33,11 +33,27 @@ or that marks the key as a provisioning key. This check is **after** the GET;
 the user must select the correct key beforehand.
 
 Only [free_model_daily_requests.remaining](https://openrouter.ai/docs/api_reference/limits)
-is published, as an integer in requests. Missing is not zero. Neither a reset
-time nor an allowance is calculated from spend, tier, usage, budget or cadence.
+is published, as an integer in requests. The endpoint also returns `limit` and
+`used` when available; the current grant does not publish or record those fields.
+They are distinct from the USD budget. Missing is not zero. Neither a reset time
+nor an allowance is calculated from spend, tier, usage, budget or cadence.
+
+The same reply can report a key credit allowance (`limit_remaining`) and
+its cadence (`limit_reset`), as well as an effective USD budget with its own
+`resets_at`. That instant applies only to the budget, not the key allowance
+or the free-request count. These monetary fields are available only in the
+[offline projection](API_BALANCE_PROJECTIONS.md), not through this runtime grant.
+
 The response is capped at 64 KiB with a five-second timeout. Successful
-polls are at least one minute apart. A 429 respects Retry-After, failures
-back off, and denied keys are not retried until replaced or restarted.
+polls are at least one minute apart. For [429 and 503 responses](https://openrouter.ai/docs/api_reference/errors-and-debugging),
+Cerith waits at least as long as a valid `Retry-After` specifies, even if the
+key or wall clock changes. Both seconds and HTTP dates are accepted, up to
+2,147,483,647 seconds. A malformed or longer header defers the next poll by
+one day; a missing header uses the ordinary failure backoff.
+A 401 or 403 immediately withdraws the count. While the source remains
+enabled, it checks the same key again after an hour of elapsed time without
+trying another route or changing permissions. A response that explicitly identifies
+a management or provisioning key blocks that key until replacement or restart.
 
 The receipt keeps its observation time. At each three-second publication
 a new UTC date, an inconsistent clock or an age of two minutes invalidates

@@ -28,8 +28,8 @@ public sealed class OpenRouterDailyTests
     private const string OtherKey = "fixture-only-router-B";
     private const string Body = """
         {"data":{"label":"private-label","creator_user_id":"private-account","is_management_key":false,
-          "is_provisioning_key":false,"limit_remaining":75.21,"usage_daily":22,"limit_reset":"weekly",
-          "effective_budget":{"resets_at":"2031-02-01T00:00:00Z","remaining_usd":47},
+          "is_provisioning_key":false,"limit_remaining":74.5,"usage_daily":22,"limit_reset":"monthly",
+          "effective_budget":{"reset_interval":"weekly","resets_at":"2031-02-03T00:00:00Z","remaining_usd":17.50},
           "free_model_daily_requests":{"limit":50,"used":12,"remaining":38}}}
         """;
     private static readonly MetricId Id = new("ai.openrouter.quota.free_utc_day.requests.remaining");
@@ -348,24 +348,69 @@ public sealed class OpenRouterDailyTests
     [TestMethod]
     [DataRow("is_management_key")]
     [DataRow("is_provisioning_key")]
-    [DataRow("401")]
-    [DataRow("403")]
     public async Task IneligibleKeyIsNotRetriedUntilChanged(string denied)
     {
         using var sample = new Fixture();
-        sample.Endpoint.Respond = _ => denied switch
-        {
-            "401" => new(HttpStatusCode.Unauthorized),
-            "403" => new(HttpStatusCode.Forbidden),
-            _ => Success(Body.Replace($"\"{denied}\":false", $"\"{denied}\":true", StringComparison.Ordinal))
-        };
+        sample.Endpoint.Respond = _ => Success(Body.Replace($"\"{denied}\":false",
+            $"\"{denied}\":true", StringComparison.Ordinal));
         Assert.AreEqual("openrouter_key_denied", (await sample.Step()).ErrorCode);
-        Assert.IsNull((await sample.Step(2000)).Value);
+        Assert.IsNull((await sample.Step(7200)).Value);
         Assert.AreEqual(1, sample.Endpoint.Calls);
         sample.Credential = OtherKey;
         sample.Endpoint.Respond = _ => Success(Body);
         Assert.AreEqual(38L, (await sample.Step()).Value!.Value.AsInt64());
         Assert.AreEqual(2, sample.Endpoint.Calls);
+    }
+
+    [TestMethod]
+    [DataRow(HttpStatusCode.Unauthorized)]
+    [DataRow(HttpStatusCode.Forbidden)]
+    public async Task WithdrawsTheBalanceAndRecoversFromHttpDenialWithoutRestart(HttpStatusCode denied)
+    {
+        using var sample = new Fixture();
+        var original = await sample.Step();
+        Assert.AreEqual(38L, original.Value!.Value.AsInt64());
+        sample.Endpoint.Respond = _ => new(denied);
+        var rejected = await sample.Step(60);
+        Assert.IsNull(rejected.Value);
+        Assert.AreEqual("openrouter_key_denied", rejected.ErrorCode);
+
+        sample.Endpoint.Respond = _ => Success(Body.Replace("\"used\":12,\"remaining\":38",
+            "\"used\":50,\"remaining\":0", StringComparison.Ordinal));
+        sample.Clock.AdjustWallClock(86400);
+        Assert.IsNull((await sample.Step(3599)).Value);
+        Assert.AreEqual(2, sample.Endpoint.Calls);
+        var recovered = await sample.Step(1);
+        Assert.AreEqual(3, sample.Endpoint.Calls);
+        Assert.AreEqual(MetricState.Fresh, recovered.State);
+        Assert.AreEqual(0L, recovered.Value!.Value.AsInt64());
+        Assert.AreSame(original.Scope, recovered.Scope);
+    }
+
+    [TestMethod]
+    public async Task RepeatedHttpDenialRearmsCooldownAndRotationKeepsMinimumPollInterval()
+    {
+        using var sample = new Fixture();
+        sample.Endpoint.Respond = _ => new(HttpStatusCode.Forbidden);
+        var original = await sample.Step();
+        Assert.AreEqual("openrouter_key_denied", original.ErrorCode);
+        Assert.IsNull((await sample.Step(3599)).Value);
+        Assert.AreEqual(1, sample.Endpoint.Calls);
+        Assert.AreEqual("openrouter_key_denied", (await sample.Step(1)).ErrorCode);
+        Assert.AreEqual(2, sample.Endpoint.Calls);
+        Assert.IsNull((await sample.Step(30)).Value);
+        Assert.AreEqual(2, sample.Endpoint.Calls);
+
+        sample.Credential = OtherKey;
+        sample.Endpoint.Respond = _ => Success(Body);
+        var waiting = await sample.Step(29);
+        Assert.AreEqual(2, sample.Endpoint.Calls);
+        Assert.IsNull(waiting.Value);
+        Assert.AreNotSame(original.Scope, waiting.Scope);
+        var recovered = await sample.Step(1);
+        Assert.AreEqual(3, sample.Endpoint.Calls);
+        Assert.AreEqual(38L, recovered.Value!.Value.AsInt64());
+        Assert.AreSame(waiting.Scope, recovered.Scope);
     }
 
     [TestMethod]
@@ -392,18 +437,46 @@ public sealed class OpenRouterDailyTests
     }
 
     [TestMethod]
-    public async Task AHugeRetryAfterWaitsAtMostAnHour()
+    [DataRow(HttpStatusCode.TooManyRequests)]
+    [DataRow(HttpStatusCode.ServiceUnavailable)]
+    public async Task AFullDayRetryAfterPreventsPrematurePolling(HttpStatusCode status)
     {
         using var sample = new Fixture();
         sample.Endpoint.Respond = _ =>
         {
-            var reply = new HttpResponseMessage(HttpStatusCode.TooManyRequests);
+            var reply = new HttpResponseMessage(status);
             reply.Headers.RetryAfter = new RetryConditionHeaderValue(TimeSpan.FromDays(1));
+            return reply;
+        };
+        var first = await sample.Step();
+        Assert.IsNull(first.Value);
+        Assert.AreEqual(status == HttpStatusCode.TooManyRequests ? "rate_limited" : "openrouter_request_failed",
+            first.ErrorCode);
+        sample.Endpoint.Respond = _ => Success(Body);
+        sample.Credential = OtherKey;
+        sample.Clock.AdjustWallClock(86400);
+        Assert.IsNull((await sample.Step(86399)).Value);
+        Assert.AreEqual(1, sample.Endpoint.Calls);
+        Assert.AreEqual(38L, (await sample.Step(1)).Value!.Value.AsInt64());
+        Assert.AreEqual(2, sample.Endpoint.Calls);
+    }
+
+    [TestMethod]
+    [DataRow("999999999999999999999999999999999999")]
+    [DataRow("not-a-delay")]
+    [DataRow("Fri, 31 Dec 9999 23:59:59 GMT")]
+    public async Task AnUnusableRetryAfterDefersForADayInsteadOfPollingOrOverflowing(string retry)
+    {
+        using var sample = new Fixture();
+        sample.Endpoint.Respond = _ =>
+        {
+            var reply = new HttpResponseMessage(HttpStatusCode.ServiceUnavailable);
+            Assert.IsTrue(reply.Headers.TryAddWithoutValidation("Retry-After", retry));
             return reply;
         };
         Assert.IsNull((await sample.Step()).Value);
         sample.Endpoint.Respond = _ => Success(Body);
-        Assert.IsNull((await sample.Step(3599)).Value);
+        Assert.IsNull((await sample.Step(86399)).Value);
         Assert.AreEqual(1, sample.Endpoint.Calls);
         Assert.AreEqual(38L, (await sample.Step(1)).Value!.Value.AsInt64());
     }
