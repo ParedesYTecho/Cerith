@@ -149,7 +149,18 @@ internal static class CodexQuotaParser
         if (used.ValueKind != JsonValueKind.Number || !used.TryGetDouble(out var percentage) ||
             !double.IsFinite(percentage) || percentage is < 0 or > 100)
             return CodexQuotaPoint.Error("invalid_quota");
-        return CodexQuotaPoint.Fresh(MetricValue.From(100d - percentage));
+        // The HTTP route can carry decimal percentages. Neither input parsing, subtraction nor
+        // the existing Double series may turn a nonzero balance into a reported 0 (or 100).
+        if (!used.TryGetDecimal(out var exact) || !JsonElement.DeepEquals(used, JsonSerializer.SerializeToElement(exact)))
+            return CodexQuotaPoint.Unavailable("precision_unrepresentable");
+        if (exact is < 0 or > 100) return CodexQuotaPoint.Error("invalid_quota");
+        var remaining = 100m - exact;
+        if (100m - remaining != exact) return CodexQuotaPoint.Unavailable("precision_unrepresentable");
+        var wire = JsonSerializer.SerializeToElement(remaining);
+        var value = wire.GetDouble();
+        return JsonElement.DeepEquals(wire, JsonSerializer.SerializeToElement(value))
+            ? CodexQuotaPoint.Fresh(MetricValue.From(value))
+            : CodexQuotaPoint.Unavailable("precision_unrepresentable");
     }
 
     private static CodexQuotaPoint ReadReset(JsonElement window)
@@ -167,7 +178,8 @@ internal static class CodexQuotaParser
         if (!window.TryGetProperty("limit_window_seconds", out var seconds) || seconds.ValueKind == JsonValueKind.Null)
             return CodexQuotaPoint.Unavailable();
         if (seconds.ValueKind != JsonValueKind.Number || !seconds.TryGetDecimal(out var value) ||
-            value <= 0 || decimal.Truncate(value) != value || value > TimeSpan.MaxValue.Ticks / (decimal)TimeSpan.TicksPerSecond)
+            value <= 0 || decimal.Truncate(value) != value || value > TimeSpan.MaxValue.Ticks / (decimal)TimeSpan.TicksPerSecond ||
+            !JsonElement.DeepEquals(seconds, JsonSerializer.SerializeToElement(value)))
             return CodexQuotaPoint.Error("invalid_duration");
         var ticks = decimal.ToInt64(value * TimeSpan.TicksPerSecond);
         return CodexQuotaPoint.Fresh(MetricValue.From(TimeSpan.FromTicks(ticks)));

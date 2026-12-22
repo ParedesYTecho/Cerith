@@ -46,6 +46,56 @@ public sealed class CodexQuotaProviderTests
     private static readonly DateTimeOffset InitialUtc = new(2026, 9, 29, 12, 0, 0, TimeSpan.Zero);
 
     [TestMethod]
+    [DataRow("0", "100")]
+    [DataRow("100", "0")]
+    [DataRow("23.5", "76.5")]
+    [DataRow("99.99", "0.01")]
+    [DataRow("99.999999999999999999", "1e-18")]
+    [DataRow("1e-21", null)]
+    [DataRow("1e-28", null)]
+    [DataRow("1e-500", null)]
+    [DataRow("-1e-500", null)]
+    [DataRow("100.00000000000000000000000000001", null)]
+    public void WhamPublishesOnlyExactRemainingPercentWithoutLosingSiblingOrReset(string used, string? expected)
+    {
+        const string frame = """{"rate_limit":{"primary_window":{"used_percent":USED,"reset_at":1800000000},"secondary_window":{"used_percent":25}}}""";
+        var reading = Parse(frame.Replace("USED", used, StringComparison.Ordinal));
+        var remaining = reading.Points[CodexQuotaParser.PrimaryRemaining];
+        if (expected is null)
+        {
+            Assert.AreNotEqual(MetricState.Fresh, remaining.State);
+            Assert.IsNull(remaining.Value);
+        }
+        else
+        {
+            Assert.AreEqual(MetricState.Fresh, remaining.State);
+            var published = JsonSerializer.SerializeToElement(remaining.Value!.Value.AsDouble());
+            Assert.IsTrue(JsonElement.DeepEquals(JsonElement.Parse(expected), published), $"Expected {expected}, got {published}.");
+        }
+        Assert.AreEqual(75d, reading.Points[CodexQuotaParser.SecondaryRemaining].Value!.Value.AsDouble());
+        Assert.AreEqual(DateTimeOffset.FromUnixTimeSeconds(1800000000), reading.Points[CodexQuotaParser.PrimaryReset].Value!.Value.AsDateTimeOffset());
+    }
+
+    [TestMethod]
+    [DataRow("17999.99999999999999999999999999999", false)]
+    [DataRow("18000.0", true)]
+    [DataRow("1.8e4", true)]
+    public void WhamDurationMustBeExactlyWholeSeconds(string seconds, bool valid)
+    {
+        const string frame = """{"rate_limit":{"primary_window":{"used_percent":25,"limit_window_seconds":SECONDS}}}""";
+        var reading = Parse(frame.Replace("SECONDS", seconds, StringComparison.Ordinal));
+        var duration = reading.Points[CodexQuotaParser.PrimaryDuration];
+        if (valid) Assert.AreEqual(TimeSpan.FromHours(5), duration.Value!.Value.AsTimeSpan());
+        else
+        {
+            Assert.AreEqual(MetricState.Error, duration.State);
+            Assert.AreEqual("invalid_duration", duration.ErrorCode);
+            Assert.IsNull(duration.Value);
+        }
+        Assert.AreEqual(75d, reading.Points[CodexQuotaParser.PrimaryRemaining].Value!.Value.AsDouble());
+    }
+
+    [TestMethod]
     public void AuthDiagnosticFormattingNeverIncludesIdentityFields()
     {
         var identity = new CodexAuthIdentity("canary-token", "canary-account", "canary-user", "canary-id");
