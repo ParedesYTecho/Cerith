@@ -105,7 +105,7 @@ internal sealed record QuotaPreset(string Grant, string Label, MetricComposition
         Page("opencode-go", "OpenCode Go", "ai.opencode-go.quota.rolling.used",
             "ai.opencode-go.quota.weekly.used", "ai.opencode-go.quota.monthly.used"),
         new(OpenRouterDaily.Grant, "OpenRouter free models",
-            new([new CompositionRow(CompositionKind.Text, OpenRouterDaily.Remaining.Value, "0")])),
+            new((CompositionRow[])[new CompositionRow(CompositionKind.Text, OpenRouterDaily.Remaining.Value, "0")])),
         Page("qoder-cn", "Qoder CN", "ai.qoder-cn.quota.included.remaining"),
         Page("zcode", "ZCode", "ai.zcode.coding_plan.five_hour.remaining_percent",
             "ai.zcode.coding_plan.weekly.remaining_percent", "ai.zcode.coding_plan.tools.remaining_percent")
