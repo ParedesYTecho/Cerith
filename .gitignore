@@ -98,3 +98,6 @@ temp/
 *.swp
 ~$*
 publish/
+
+# Local worktrees, research and scratch output (never committed)
+/_local/

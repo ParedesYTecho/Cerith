@@ -14,6 +14,7 @@ One machine with 16 logical processors and a 96 DPI widget. Release win-x64 with
 | #99 visible | 60.05 | 0.267 | 87.7 / 38.0 | 0.073 | 156.1 / 186.3 |
 | #103 visible after interaction | 60.05 | 0.098 | 118.9 / 71.4 | 0.039 | 168.7 / 194.6 |
 | Same pair minimized | 60.04 | 0.094 | 93.7 / 45.3 | 0.033 | 170.8 / 196.5 |
+| #193 visible, 2026-12-22, dark | 60 | 0.12 | 123 / 70 | 0.01 | 167 / 194 |
 
 The live overview measurements used the same two processes. Window visibility and minimization were verified every second. The last minute of retained samples contained 2,572 and 2,561 rows respectively. A point-in-time database and WAL size cannot establish daily growth. These are isolated runs at different times under changing host load, including an active development environment. The results cannot isolate the cost of the new overview or establish a leak.
 

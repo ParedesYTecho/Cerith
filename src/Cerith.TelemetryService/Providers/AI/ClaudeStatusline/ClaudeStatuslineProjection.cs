@@ -20,7 +20,11 @@ internal static class ClaudeStatuslineProjection
     ]);
 
     internal static IReadOnlyList<MetricSnapshot> Project(
-        JsonElement payload, DateTimeOffset observedAt, DateTimeOffset now, MetricScope scope)
+        JsonElement payload, DateTimeOffset observedAt, DateTimeOffset now, MetricScope scope) =>
+        ReadWindows(payload, observedAt, scope, excludeResetBy: now);
+
+    internal static IReadOnlyList<MetricSnapshot> ReadWindows(
+        JsonElement payload, DateTimeOffset observedAt, MetricScope scope, DateTimeOffset? excludeResetBy)
     {
         if (payload.ValueKind != JsonValueKind.Object || payload.GetPropertyCount() != 1 ||
             !payload.TryGetProperty("rate_limits", out var limits) || limits.ValueKind != JsonValueKind.Object)
@@ -54,7 +58,7 @@ internal static class ClaudeStatuslineProjection
 
             var reset = DateTimeOffset.FromUnixTimeSeconds(seconds);
             if (reset - observedAt > duration) throw new JsonException();
-            if (reset <= now) return;
+            if (reset <= excludeResetBy) return;
 
             // A status line redraw can repeat a cached value. An import never proves a live reading.
             samples.Add(Snapshot(Descriptors[index], MetricValue.From((double)(100m - used))));

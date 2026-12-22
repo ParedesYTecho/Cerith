@@ -47,6 +47,7 @@ Both must finish with zero warnings and zero failures; "Definition of done" says
 
 - One task = one branch from `main` = one PR. Branch names: `feat/…`, `fix/…`, `docs/…`, `chore/…`.
 - One writer per task. Parallel writers need separate git worktrees and disjoint files. Reviewers are read-only.
+- Create worktrees, research copies and scratch output under `_local/` in this repository (git-ignored), for example `_local/worktrees/<branch>`. Never create sibling folders next to the repository. Remove your own worktree once its branch is integrated.
 - Keep PRs small and based on `main`. Do not stack draft PRs on other draft PRs.
 - Before squash, verify CI at the reviewed head, base freshness and resolved threads. Match the head commit on merge. Confirm integration before removing only your own task branch and worktree.
 - `main` is protected by the **Protect Main** ruleset: changes arrive only by pull request, squash only, linear history, branch up to date with `main`, review threads resolved, and the `build` and `hygiene` checks green. Do not add other protection or try to bypass it.

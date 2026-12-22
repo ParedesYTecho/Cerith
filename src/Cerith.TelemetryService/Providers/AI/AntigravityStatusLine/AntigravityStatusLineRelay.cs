@@ -38,7 +38,8 @@ internal static class AntigravityStatusLineRelay
             foreach (var property in quota.EnumerateObject())
             {
                 int index = AntigravityStatusLineProjection.BucketIndex(property);
-                if (index < 0 || !buckets.TryAdd(index, property)) throw new JsonException();
+                if (index < 0) continue; // An unsupported pool must not hide independent known pools.
+                if (!buckets.TryAdd(index, property)) throw new JsonException();
             }
 
             // Stable ordering, numeric forms and UTC. Never refresh on a changing countdown.

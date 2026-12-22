@@ -1,10 +1,12 @@
 #nullable enable
 
 using System;
+using System.IO;
 using System.Linq;
 using System.Text;
 using System.Text.Json;
 using Cerith.Core;
+using Cerith.TelemetryService;
 using Cerith.TelemetryService.Providers.AI.AntigravityStatusLine;
 using Microsoft.VisualStudio.TestTools.UnitTesting;
 using Relay = Cerith.TelemetryService.Providers.AI.AntigravityStatusLine.AntigravityStatusLineRelay;
@@ -48,6 +50,61 @@ public sealed class AntigravityStatusLineRelayTests
     }
 
     [TestMethod]
+    public void AdditionalClientBucketsCannotEraseOrAlterSupportedReadings()
+    {
+        const string extra = """
+            "future-canary":{"remaining_fraction":0.8,"extra":{"private-canary":"private-canary"}},
+            "Gemini-5h":{"remaining_fraction":1},
+            """;
+        var expanded = Frame.Replace("\"quota\":{", "\"quota\":{" + extra, StringComparison.Ordinal);
+        using var stdin = new MemoryStream(Encoding.UTF8.GetBytes(expanded));
+        var actual = StatusLineRelay.Antigravity.ReadFrame(stdin, Received);
+        CollectionAssert.AreEqual(Filter(Frame), actual);
+    }
+
+    [TestMethod]
+    public void UnsupportedClientBucketsAloneWithdrawRatherThanInventValues()
+    {
+        using var input = new MemoryStream("""
+            {"product":"antigravity","version":"1.5.30","agent_state":"idle",
+             "quota":{"future-canary":{"remaining_amount":0}}}
+            """u8.ToArray());
+        var frame = StatusLineRelay.Antigravity.ReadFrame(input, Received);
+        CollectionAssert.AreEqual("{}"u8.ToArray(), frame);
+        using var reduced = JsonDocument.Parse(frame);
+        Assert.AreEqual(0, Relay.Project(reduced.RootElement, Received, Received, new()).Count);
+    }
+
+    [TestMethod]
+    public void DuplicateUnknownBucketKeysAreStillInvalidRawFrames()
+    {
+        using var input = new MemoryStream("""
+            {"product":"antigravity","version":"1.5.30","agent_state":"idle",
+             "quota":{"future":{},"\u0066uture":{},"gemini-5h":{"remaining_amount":0}}}
+            """u8.ToArray());
+        Assert.Throws<JsonException>(() => StatusLineRelay.Antigravity.ReadFrame(input, Received));
+    }
+
+    [TestMethod]
+    public void CallbackWithdrawsOnlyThePoolWithASubtickReset()
+    {
+        const string input = """
+            {"product":"antigravity","version":"1.5.30","agent_state":"idle","quota":{
+              "3p-5h":{"remaining_fraction":0.5,"reset_time":"2030-01-02T00:00:00.123456789Z"},
+              "3p-weekly":{"remaining_amount":0,"reset_time":"2030-01-02T01:00:00.123456700+01:00"}}}
+            """;
+        using var stdin = new MemoryStream(Encoding.UTF8.GetBytes(input));
+        var wire = StatusLineRelay.Antigravity.ReadFrame(stdin, Received);
+        Assert.AreEqual("""{"3p-weekly":{"remaining_amount":0,"reset_time":"2030-01-02T00:00:00.1234567Z"}}""",
+            Encoding.UTF8.GetString(wire));
+        using var doc = JsonDocument.Parse(wire);
+        var rows = Relay.Project(doc.RootElement, Received, Received, new());
+        Assert.AreEqual(2, rows.Count);
+        Assert.AreEqual(0L, rows.Single(r => r.MetricId.Value.EndsWith(".remaining_count", StringComparison.Ordinal))
+            .Value!.Value.AsInt64());
+    }
+
+    [TestMethod]
     public void FullPoolWithTheUnstartedMarkerHasNoResetAndDoesNotMaskOtherGroups()
     {
         var wire = Filter("""
@@ -87,15 +144,21 @@ public sealed class AntigravityStatusLineRelayTests
     }
 
     [TestMethod]
-    [DataRow("123456789012345678901234e-28")]
-    [DataRow("1e-15")]
-    [DataRow("0.999999999999999")]
-    public void AllSupportedFractionsRemainReadableAfterNormalization(string value)
+    [DataRow("123456789012345678901234e-28", false)]
+    [DataRow("1e-15", true)]
+    [DataRow("0.999999999999999", true)]
+    public void RelayPreservesRepresentableFractionsAndFlagsOnlyUnsupportedPercentages(string value, bool exact)
     {
         using var doc = JsonDocument.Parse(Filter(Frame.Replace("0.2500", value, StringComparison.Ordinal)));
         var rows = Relay.Project(doc.RootElement, Received, Received, new());
-        Assert.IsTrue(rows.Single(s => s.MetricId.Value.EndsWith("weekly.remaining", StringComparison.Ordinal))
-            .Value!.Value.AsDouble() is > 0 and < 100);
+        var left = rows.Single(s => s.MetricId.Value.EndsWith("weekly.remaining", StringComparison.Ordinal));
+        if (exact) Assert.IsTrue(left.Value!.Value.AsDouble() is > 0 and < 100);
+        else
+        {
+            Assert.AreEqual(MetricState.Unavailable, left.State);
+            Assert.AreEqual("precision_unrepresentable", left.ErrorCode);
+            Assert.IsNull(left.Value);
+        }
     }
 
     [TestMethod]
@@ -139,14 +202,13 @@ public sealed class AntigravityStatusLineRelayTests
     [DataRow("working", "private-canary")]
     [DataRow("1.5.30", "1.5.28")]
     [DataRow("antigravity", "other")]
-    [DataRow("3p-5h", "private-canary")]
     [DataRow("3p-5h", "3p-weekly")]
     [DataRow("\"quota\":", "\"qu\\u006fta\":{},\"quota\":")]
     [DataRow("0.2500", "0.5,\"window\":\"5h\"")]
     [DataRow("0.2500", "0.5,\"id\":\"gemini-5h\"")]
     [DataRow("0.2500", "0.5,\"remaining_amount\":1")]
     [DataRow("0.2500", "0.5,\"remaining_fraction\":0.6")]
-    [DataRow("0.2500", "1e-28")]
+    [DataRow("0.2500", "1e-29")]
     [DataRow("9007199254740993", "-1")]
     [DataRow("9007199254740993", "9223372036854775808")]
     [DataRow("9007199254740993", "\"private-canary\"")]
