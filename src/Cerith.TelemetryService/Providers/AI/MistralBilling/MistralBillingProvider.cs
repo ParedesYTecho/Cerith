@@ -282,7 +282,10 @@ internal sealed class MistralBillingProvider : IDisposable
             _ => current?.Weekly ?? default
         };
         var budget = window.Budget;
-        var failure = window.Invalid ? "mistral_billing_response_invalid" : _failure;
+        var unverifiedMonth = current is not null && index < 4 &&
+            (index < 2 ? current.ApiOwner : current.VibeOwner) != MistralMonthOwner.Customer;
+        var failure = window.Invalid ? "mistral_billing_response_invalid" :
+            unverifiedMonth ? "mistral_month_scope_unverified" : _failure;
         MetricValue? value = null;
         if (budget is { } meter)
         {
@@ -291,7 +294,7 @@ internal sealed class MistralBillingProvider : IDisposable
         }
         var snapshot = new MetricSnapshot(Descriptors[index].Id, value, value.HasValue ? _cached!.At : at,
             value.HasValue ? MetricState.Fresh :
-                failure is null || failure == "mistral_key_required" ? MetricState.Unavailable : MetricState.Error,
+                failure is null or "mistral_key_required" or "mistral_month_scope_unverified" ? MetricState.Unavailable : MetricState.Error,
             value.HasValue ? MetricConfidence.Measured : MetricConfidence.Unknown, Source,
             value.HasValue ? null : failure)
         {

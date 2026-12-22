@@ -25,11 +25,15 @@ public sealed class MistralBillingTests
 {
     private const string Grant = "mistral-billing";
     private const string FakeKey = "fixture-only-Mistral-A";
-    private const string Budget = """
+    private const string UnmarkedBudget = """
         {"api_budget":{"initial_budget":"300","usage_percentage":"42.5","reset_at":"2031-02-01T00:00:00Z"},
         "vibe_budget":{"initial_budget":40,"currency":"EUR","usage_percentage":2.5,"reset_at":"2031-02-03T00:00:00+00:00",
         "payg_enabled":false}}
         """;
+    private const string ApiMonth = """{"name":"month","counts_for":"customer","amount":300,"usage_percentage":42.5,"resets_at":"2031-02-01T00:00:00Z"}""";
+    private const string VibeMonth = """{"name":"month","counts_for":"customer","amount":40,"usage_percentage":2.5,"resets_at":"2031-02-03T00:00:00Z"}""";
+    private static string WithApiMonth => UnmarkedBudget.Replace("\"api_budget\":{", "\"api_budget\":{\"windows\":[" + ApiMonth + "],", StringComparison.Ordinal);
+    private static string Budget => WithWindows(VibeMonth, addCustomerMonth: false);
     private static readonly MetricId ApiUsed = new("ai.mistral.billing.api.used_percent");
     private static readonly MetricId VibeReset = new("ai.mistral.billing.vibe.reset");
     private static readonly MetricId PersonalWeek = new("ai.mistral.billing.vibe.user.weekly.used_percent");
@@ -75,6 +79,25 @@ public sealed class MistralBillingTests
         (api, vibe, _, _, _, _, _) = MistralBillingParser.Read(Encoding.UTF8.GetBytes(notAllocated));
         Assert.IsNull(api);
         Assert.AreEqual(2.5m, vibe!.Value.UsedPercent);
+    }
+
+    [TestMethod]
+    [DataRow(false)]
+    [DataRow(true)]
+    public async Task MonthlyPermissionRequiresAffirmativeScopeForEachPool(bool apiOrganization)
+    {
+        using var bus = new MetricBus(1);
+        var rows = new List<MetricSnapshot>();
+        using var tap = bus.Tap(rows.Add);
+        var body = apiOrganization ? WithApiMonth : UnmarkedBudget;
+        using var endpoint = new Endpoint(_ => Success(body));
+        using var provider = new MistralBillingProvider(new(), bus, () => FakeKey, endpoint, new Clock());
+        await provider.StepAsync(CancellationToken.None);
+        Assert.IsNull(rows.Single(s => s.MetricId == VibeReset).Value);
+        Assert.AreEqual(apiOrganization, rows.Single(s => s.MetricId == ApiUsed).Value.HasValue);
+        Assert.IsTrue(rows.Where(s => !s.Value.HasValue).All(s => s.State == MetricState.Unavailable &&
+            s.ErrorCode == "mistral_month_scope_unverified"));
+        Assert.AreEqual(1, endpoint.Calls);
     }
 
     [TestMethod]
@@ -165,9 +188,8 @@ public sealed class MistralBillingTests
 
     private static string WithWindows(string windows, bool addCustomerMonth = true)
     {
-        const string customerMonth = """{"name":"month","counts_for":"customer","amount":40,"usage_percentage":2.5,"resets_at":"2031-02-03T00:00:00Z"}""";
-        return Budget.Replace("\"payg_enabled\":false", "\"payg_enabled\":false,\"windows\":[" +
-            (addCustomerMonth ? customerMonth + "," : "") + windows + "]", StringComparison.Ordinal);
+        return WithApiMonth.Replace("\"payg_enabled\":false", "\"payg_enabled\":false,\"windows\":[" +
+            (addCustomerMonth ? VibeMonth + "," : "") + windows + "]", StringComparison.Ordinal);
     }
 
     [TestMethod]
@@ -262,7 +284,7 @@ public sealed class MistralBillingTests
         var seat = samples.Single(s => s.MetricId == VibeReset);
         Assert.IsNull(seat.Value);
         Assert.AreEqual(MetricState.Unavailable, seat.State);
-        Assert.IsNull(samples.Single(s => s.MetricId == ApiUsed).Value);
+        Assert.IsNotNull(samples.Single(s => s.MetricId == ApiUsed).Value);
         samples.Clear();
         body = WithWindows(month, addCustomerMonth: false);
         clock.Advance(TimeSpan.FromMinutes(1));

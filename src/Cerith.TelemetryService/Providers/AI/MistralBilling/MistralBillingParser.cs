@@ -27,12 +27,10 @@ internal static partial class MistralBillingParser
             throw Invalid();
         var apiOwner = MonthOwner(api);
         var vibeOwner = MonthOwner(vibe);
-        // Old responses omit both sets of windows; the existing monthly IDs do not assert an owner.
-        // Do not leak a member's seat month through the unmarked sibling pool of a newer response.
-        static bool Monthly(MistralMonthOwner own, MistralMonthOwner sibling) => own == MistralMonthOwner.Customer ||
-            (own == MistralMonthOwner.Unreported && sibling is MistralMonthOwner.Unreported or MistralMonthOwner.Customer);
-        var apiBudget = Monthly(apiOwner, vibeOwner) ? ReadBudget(api) : null;
-        var showVibe = Monthly(vibeOwner, apiOwner);
+        // A successful GET can return a member's private seat budget. The legacy grant is
+        // organizational: no membership proof from the sibling pool, a status code or an old shape.
+        var apiBudget = apiOwner == MistralMonthOwner.Customer ? ReadBudget(api) : null;
+        var showVibe = vibeOwner == MistralMonthOwner.Customer;
         var vibeBudget = showVibe || personalWindows ? ReadBudget(vibe) : null;
         return new(apiBudget, showVibe ? vibeBudget : null, !personalWindows || vibeBudget is null ? default : ReadPersonalWindow(vibe, "5h"),
             !personalWindows || vibeBudget is null ? default : ReadPersonalWindow(vibe, "week"), apiOwner, vibeOwner,

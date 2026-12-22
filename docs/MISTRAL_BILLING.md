@@ -50,11 +50,14 @@ service. Keep a backup of the layout, grants and history before upgrades.
 
 ### Personal Vibe windows (fixtures only)
 
-The current source permission covers the billing-period budgets above. A
-monthly row explicitly owned by a seat or a user is withheld, as is an ambiguous
-monthly row. An unlabeled sibling in that response is also withheld. If the
-older response omits both window lists, Cerith preserves its two reported
-budget percentages without claiming either belongs to an organization or a person.
+The current source permission covers organization billing-period budgets only.
+For **each** budget Cerith requires a single `name: "month"` row with
+`counts_for: "customer"`. A success response alone does not distinguish an
+organization's budget from a member's private seat month. A pool with a
+missing, ambiguous or non-organization owner is unavailable
+(`mistral_month_scope_unverified`); its value is not published or recorded.
+A labeled sibling cannot supply that proof. Older responses without the
+window lists, including the published minimal example, yield no monthly value.
 The shipping service does **not** register, publish or record personal five-hour
 or weekly metrics. A separate opt-in and its explanation must be added together
 in the host and service before these windows can be enabled in the app.
@@ -74,7 +77,7 @@ are errors for that window, not zero usage or a reason to clear its siblings.
 Typing a personal metric ID manually does not grant access.
 
 The provider's response may use numbers or quoted decimals. An omitted
-currency in the public example still allows a usable percentage. A currency
+currency is acceptable when organization ownership is independently reported. A currency
 code does not change how percentages are read or cause any conversion. Explicit null
 with a positive allocation is contradictory, and an unallocated pool shows
 no value. No currency amount, credit, pay-as-you-go implication or remaining
