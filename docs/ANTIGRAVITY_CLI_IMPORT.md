@@ -75,3 +75,11 @@ Synthetic **payload** before wrapping, not an actual measurement:
   preserve true 0 and 1 fractions. A partial fraction must be at least
   10⁻¹⁵ away from each endpoint. This is a local precision guard so neither
   percentage rounds to a false full or empty reading, not a Google rule.
+- **Precision limit:** CLI import, status-line import and the live callback publish
+  percentages as `Double`. For example, a synthetic `remaining_fraction` of
+  `0.1234567890123456789` gives `12.34567890123456789%` in decimal, but
+  the published number reads back as `12.34567890123457%`. The endpoint guard
+  does not prevent this loss of digits. Counts are separate integer readings.
+  Do not switch these metric IDs to `Decimal` in place: the history catalog
+  rejects a change of value kind for an existing series. Lossless percentages
+  need a compatible migration or versioned metric IDs.
