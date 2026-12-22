@@ -1,10 +1,12 @@
 #nullable enable
 
 using System;
+using System.IO;
 using System.Linq;
 using System.Text;
 using System.Text.Json;
 using Cerith.Core;
+using Cerith.TelemetryService;
 using Cerith.TelemetryService.Providers.AI.AntigravityStatusLine;
 using Microsoft.VisualStudio.TestTools.UnitTesting;
 using Relay = Cerith.TelemetryService.Providers.AI.AntigravityStatusLine.AntigravityStatusLineRelay;
@@ -45,6 +47,42 @@ public sealed class AntigravityStatusLineRelayTests
              "gemini-5h":{"remaining_amount":0,"disabled":false},
              "3p-5h":{"remaining_amount":9007199254740993}}}
             """));
+    }
+
+    [TestMethod]
+    public void AdditionalClientBucketsCannotEraseOrAlterSupportedReadings()
+    {
+        const string extra = """
+            "future-canary":{"remaining_fraction":0.8,"extra":{"private-canary":"private-canary"}},
+            "Gemini-5h":{"remaining_fraction":1},
+            """;
+        var expanded = Frame.Replace("\"quota\":{", "\"quota\":{" + extra, StringComparison.Ordinal);
+        using var stdin = new MemoryStream(Encoding.UTF8.GetBytes(expanded));
+        var actual = StatusLineRelay.Antigravity.ReadFrame(stdin, Received);
+        CollectionAssert.AreEqual(Filter(Frame), actual);
+    }
+
+    [TestMethod]
+    public void UnsupportedClientBucketsAloneWithdrawRatherThanInventValues()
+    {
+        using var input = new MemoryStream("""
+            {"product":"antigravity","version":"1.5.30","agent_state":"idle",
+             "quota":{"future-canary":{"remaining_amount":0}}}
+            """u8.ToArray());
+        var frame = StatusLineRelay.Antigravity.ReadFrame(input, Received);
+        CollectionAssert.AreEqual("{}"u8.ToArray(), frame);
+        using var reduced = JsonDocument.Parse(frame);
+        Assert.AreEqual(0, Relay.Project(reduced.RootElement, Received, Received, new()).Count);
+    }
+
+    [TestMethod]
+    public void DuplicateUnknownBucketKeysAreStillInvalidRawFrames()
+    {
+        using var input = new MemoryStream("""
+            {"product":"antigravity","version":"1.5.30","agent_state":"idle",
+             "quota":{"future":{},"\u0066uture":{},"gemini-5h":{"remaining_amount":0}}}
+            """u8.ToArray());
+        Assert.Throws<JsonException>(() => StatusLineRelay.Antigravity.ReadFrame(input, Received));
     }
 
     [TestMethod]
@@ -139,7 +177,6 @@ public sealed class AntigravityStatusLineRelayTests
     [DataRow("working", "private-canary")]
     [DataRow("1.5.30", "1.5.28")]
     [DataRow("antigravity", "other")]
-    [DataRow("3p-5h", "private-canary")]
     [DataRow("3p-5h", "3p-weekly")]
     [DataRow("\"quota\":", "\"qu\\u006fta\":{},\"quota\":")]
     [DataRow("0.2500", "0.5,\"window\":\"5h\"")]
