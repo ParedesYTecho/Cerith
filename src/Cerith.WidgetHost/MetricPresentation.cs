@@ -123,13 +123,13 @@ internal static class MetricPresentation
         else if (ManualQuota.IsCallback(snapshot.MetricId, snapshot.Source))
         {
             stateText = snapshot.State == MetricState.Stale
-                ? $"Status line · Stale · Received {snapshot.ObservedAt.UtcDateTime:HH:mm:ss} UTC"
+                ? $"CLI · Stale · Received {snapshot.ObservedAt.UtcDateTime:HH:mm:ss} UTC"
                 : snapshot.ErrorCode switch
                 {
-                    "callback_revoked" => "Status line · Disabled",
-                    "callback_expired" => "Status line · Expired",
-                    "callback_invalid" => "Status line · Invalid update",
-                    _ => "Status line · Waiting for a meter"
+                    "callback_revoked" => "CLI · Disabled",
+                    "callback_expired" => "CLI · Expired",
+                    "callback_invalid" => "CLI · Invalid update",
+                    _ => "CLI · Waiting for a meter"
                 };
         }
         else if (desktop)

@@ -10,8 +10,8 @@ namespace Cerith.WidgetHost;
 // A registered descriptor is a capability, not a reading from the user's CLI.
 internal readonly record struct AntigravityPreview(ImmutableArray<int> Rows, string? Notice)
 {
-    internal const string Waiting = "No current CLI quota reading. Desktop alone does not send one.";
-    internal const string Setup = "In an interactive Antigravity CLI (1.5.29 or later), configure the status line as shown in Sources. For Desktop, check Settings > Models.";
+    internal const string Waiting = "No current reading. Press Refresh on the Antigravity card in AI.";
+    internal const string Setup = "Press Refresh on the Antigravity card in AI, or set up the optional status line in Sources. Needs agy 1.5.29 or later.";
 
     internal static AntigravityPreview From(QuotaPreset page, Func<int, MetricDescriptor?> descriptor,
         Func<int, MetricSnapshot?> snapshot)

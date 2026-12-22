@@ -25,16 +25,22 @@
                 </VisualState>
             </VisualStateGroup>
         </VisualStateManager.VisualStateGroups>
-        <Grid ColumnDefinitions="Auto,*" RowDefinitions="Auto,Auto" ColumnSpacing="12">
+        <Grid ColumnDefinitions="Auto,*,Auto" RowDefinitions="Auto,Auto,Auto" ColumnSpacing="12">
             <TextBlock x:Name="Title" Style="{StaticResource CerithLabelTextStyle}" FontSize="14" FontWeight="SemiBold"
                        AutomationProperties.HeadingLevel="Level2" />
-            <Grid x:Name="Status" Grid.Column="1" HorizontalAlignment="Right" ColumnDefinitions="Auto,*" ColumnSpacing="7"
+            <Grid x:Name="Status" Grid.Column="1" Grid.ColumnSpan="2" HorizontalAlignment="Right" ColumnDefinitions="Auto,*" ColumnSpacing="7"
                   Margin="0,2,0,0">
                 <Ellipse x:Name="StateDot" Width="6" Height="6" Margin="0,5,0,0" VerticalAlignment="Top"
                          Fill="{ThemeResource CerithLiveBrush}" />
                 <TextBlock x:Name="StateText" Grid.Column="1" Style="{StaticResource CerithCaptionTextStyle}" FontSize="12" />
             </Grid>
-            <Grid x:Name="Meters" Grid.Row="1" Grid.ColumnSpan="2" Margin="0,5,0,0" ColumnSpacing="20" RowSpacing="8" />
+            <Button x:Name="Refresh" Grid.Column="2" Margin="0,-3,-6,-3" Padding="6" VerticalAlignment="Top" Visibility="Collapsed"
+                    Background="Transparent" BorderThickness="0">
+                <FontIcon Glyph="&#xE72C;" FontSize="12" />
+            </Button>
+            <Grid x:Name="Meters" Grid.Row="2" Grid.ColumnSpan="3" Margin="0,5,0,0" ColumnSpacing="20" RowSpacing="8" />
+            <TextBlock x:Name="RefreshText" Grid.Row="1" Grid.ColumnSpan="3" Margin="0,3,0,0" Visibility="Collapsed"
+                       AutomationProperties.LiveSetting="Polite" Style="{StaticResource CerithCaptionTextStyle}" FontSize="12" />
         </Grid>
     </Border>
 </UserControl>

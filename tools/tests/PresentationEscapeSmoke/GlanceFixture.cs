@@ -71,6 +71,14 @@ public sealed partial class MainWindow
                 .FindName("Meters");
             Require(codex.Children.Count == 2 && AutomationProperties.GetName(codex.Children[0]).Contains("resets in 2", StringComparison.Ordinal),
                 "accessible countdown");
+            Require(OverviewPanel.Children.Cast<QuotaCard>().Count(c => ((Button)c.FindName("Refresh")).Visibility == Visibility.Visible) == 2,
+                "only the two client sources can be refreshed by hand");
+            Require(OverviewPanel.Children.Cast<QuotaCard>().SelectMany(c => ((Grid)c.FindName("Meters")).Children.Cast<QuotaMeter>())
+                .Count(m => ((TextBlock)m.FindName("LabelText")).Text.EndsWith(" · low", StringComparison.Ordinal)) == 2, "low allowances are named");
+            // The longest message at the smallest size.
+            OverviewPanel.Children.Cast<QuotaCard>().Single(c => ((TextBlock)c.FindName("Title")).Text == "Antigravity CLI")
+                .Say(size.Width == 344 ? ClientReading.Explain(5, "Antigravity CLI") : null);
+            await Layout();
             Require(OverviewScroll.IsTabStop == OverviewScroll.ScrollableHeight > 0, "keyboard scrolling only when needed");
             if (output is not null) await capture(Root, Path.Combine(output, tag + ".png"));
             if (OverviewScroll.ScrollableHeight > 0)
@@ -130,7 +138,7 @@ public sealed partial class MainWindow
             "ai.claude-callback.quota.five_hour.remaining" => MetricValue.From(61.0),
             "ai.claude-callback.quota.seven_day.remaining" => MetricValue.From(8.0),
             "ai.antigravity-callback.quota.gemini-5h.remaining" => MetricValue.From(86.0),
-            "ai.antigravity-callback.quota.gemini-weekly.remaining" => MetricValue.From(93.0),
+            "ai.antigravity-callback.quota.gemini-weekly.remaining" => MetricValue.From(9.0),
             "ai.antigravity-callback.quota.3p-5h.remaining" => MetricValue.From(100.0),
             "ai.antigravity-callback.quota.3p-weekly.remaining_count" => MetricValue.From(12L),
             _ when id.EndsWith(".reset", StringComparison.Ordinal) => MetricValue.From(now + (weekly ? new TimeSpan(3, 4, 10, 30) : new TimeSpan(2, 14, 30))),

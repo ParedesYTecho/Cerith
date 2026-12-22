@@ -56,20 +56,18 @@ public sealed partial class SourceSelector : UserControl
     private static Expander ClaudeGuide() => SetupGuide("ClaudeGuide", "Claude: Desktop or Code?", """
         Desktop only? Select Claude Desktop cache and save. No reset times. Samples expire after 30 minutes.
 
-        Claude Code can report reset times. Leave its option off if your status line is in use, managed or blocked.
+        For reset times, select Claude Code and save. Then press Refresh on its card in AI. Needs Claude Code 2.1.273 or later on PATH, signed in from a terminal: the Desktop sign-in is separate.
 
-        If allowed, select Claude Code status line and save. In Claude Code settings, use a statusLine object of type "command". Use a trusted full path to Cerith.TelemetryService.exe (forward slashes, no spaces or shell symbols) followed by:
+        Optional automatic updates: only if your status line is free and not managed. In Claude Code settings, use a statusLine object of type "command". Use a trusted full path to Cerith.TelemetryService.exe (forward slashes, no spaces or shell symbols) followed by:
         --statusline claude-callback
 
         The command displays no text. Keep Cerith open. Updates can arrive after a response in a trusted project.
         """);
 
     private static Expander AntigravityGuide() => SetupGuide("AntigravityGuide", "Antigravity: setup and widget IDs", """
-        Desktop only? Open Settings > Models in Antigravity. Cerith cannot read that panel. Context and credits are not remaining quota.
+        Select Antigravity CLI and save. Then press Refresh on its card in AI. Needs agy 1.5.29 or later on PATH, signed in. Cerith cannot read the Desktop app's panel.
 
-        Interactive agy CLI 1.5.29+: keep any existing custom status line. If the slot is free, select the CLI status line here and save.
-
-        In CLI settings, use a statusLine object of type "command" with stack_with_default set to true. Use a trusted full path to Cerith.TelemetryService.exe without spaces or shell symbols followed by:
+        Optional automatic updates during interactive CLI sessions: keep any existing custom status line. If the slot is free, in CLI settings, use a statusLine object of type "command" with stack_with_default set to true. Use a trusted full path to Cerith.TelemetryService.exe without spaces or shell symbols followed by:
         --statusline antigravity-callback
 
         To keep a pool in your layout, add a Text row with its ID:
@@ -175,11 +173,11 @@ public sealed partial class SourceSelector : UserControl
         "history" => ("Record local history", "Open or upgrade the database. Save eligible readings. Turning this off keeps past data."),
         ClaudeDesktopUsage.Grant => ("Claude Desktop cache", "Read cached 5h and 7d remaining percentages. No CLI needed. Account unverified. No network or history."),
         "antigravity-cli" => ("Antigravity CLI import", "Read a local snapshot only. No CLI, account or network access."),
-        "claude-callback" => ("Claude Code status line", "Optional 5h and 7d updates with reset times. Separate setup, no account access. Leave off if your status line is in use."),
+        "claude-callback" => ("Claude Code", "5h and 7d plan limits with reset times. Refresh in AI asks your signed-in Claude Code once, and it contacts Anthropic. The status line is optional."),
         "claude-statusline" => ("Claude status line import", "Read a local snapshot only. No hook or account access."),
         "muse-import" => ("Muse Code import", "Read a local snapshot only. No CLI, account or network access."),
         "kimi-snapshot" => ("Kimi Code import", "Read a local snapshot only. No CLI, account or network access."),
-        "antigravity-callback" => ("Antigravity CLI status line", "Automatic updates during interactive CLI sessions only, not Desktop. Separate setup, no account access. Leave off if your custom slot is in use."),
+        "antigravity-callback" => ("Antigravity CLI", "Gemini and third-party limits. Refresh in AI asks your signed-in agy CLI once, and it contacts Google. The status line is optional."),
         "antigravity-statusline" => ("Antigravity status line import", "Read local group percentages or counts. No hook or account access."),
         "claude-usage-report" => ("Claude weekly report import", "Read a local shared or per-model quota snapshot. No account access."),
         "deepseek-balance-import" => ("DeepSeek API balance import", "Read private USD or CNY amounts locally. History can keep them. No account access."),
