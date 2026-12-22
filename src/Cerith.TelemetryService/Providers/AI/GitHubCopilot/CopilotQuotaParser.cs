@@ -132,7 +132,13 @@ internal static class CopilotQuotaParser
                 !remaining.TryGetProperty(name, out var count) || count.ValueKind != JsonValueKind.Number ||
                 !count.TryGetInt32(out var left) || left < 0 || left > limit)
                 continue;
-            percentages.Add(name, 100d * left / limit);
+            var percent = 100d * left / limit;
+            // An Int32 count and the percent's round-trip decimal (at most 17 digits)
+            // multiply exactly in Decimal. A recurring or over-precise ratio must stay absent.
+            var published = decimal.Parse(percent.ToString("R", CultureInfo.InvariantCulture),
+                NumberStyles.Float, CultureInfo.InvariantCulture);
+            if (published * limit == 100m * left)
+                percentages.Add(name, percent);
         }
         return percentages;
     }
