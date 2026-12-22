@@ -1,5 +1,8 @@
+#nullable enable
+
 using System;
 using Cerith.Core;
+using Cerith.Core.History;
 using Cerith.WidgetHost;
 using Microsoft.VisualStudio.TestTools.UnitTesting;
 
@@ -30,5 +33,25 @@ public sealed class MetricLabelsTests
             MetricLabels.For(new MetricId("ai.codex.quota.banked_resets.available"), "Codex Banked Resets Available",
                 TimeSpan.FromHours(5)));
         Assert.AreEqual("unknown.metric", MetricLabels.For(new MetricId("unknown.metric"), null, null));
+    }
+
+    [TestMethod]
+    public void HistoryNamesAreReadableAndUnique()
+    {
+        HistoryMetric Series(long id, string metric, string? source, string? unit, int windowMinutes = 0, bool legacy = false) =>
+            new(id, new MetricId(metric), MetricValueKind.Double, source, unit,
+                windowMinutes > 0 ? TimeSpan.FromMinutes(windowMinutes) : null, legacy);
+        var names = MetricLabels.ForSeries([
+            Series(156, "cpu.total.usage", "GetSystemTimes", "%"),
+            Series(7, "ai.codex.quota.primary.remaining", "Codex", "%", 300),
+            Series(8, "ram.usage", "GlobalMemoryStatusEx", "%"),
+            Series(9, "ram.usage", "LibreHardwareMonitor", "%"),
+            Series(10, "game.fps.display", null, null, legacy: true),
+            Series(11, "game.fps.display", null, null, legacy: true)]);
+        CollectionAssert.AreEqual(new[]
+        {
+            "CPU (%)", "Codex · 5\u00a0h left (%)", "RAM (%) · GlobalMemoryStatusEx", "RAM (%) · LibreHardwareMonitor",
+            "FPS (legacy) · older record · #10", "FPS (legacy) · older record · #11"
+        }, names);
     }
 }
