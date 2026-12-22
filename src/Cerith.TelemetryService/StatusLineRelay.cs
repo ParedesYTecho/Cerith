@@ -13,6 +13,7 @@ using System.Text.Json;
 using System.Threading;
 using System.Threading.Tasks;
 using Cerith.Core;
+using Cerith.TelemetryService.Providers.AI.AntigravityCli;
 using Cerith.TelemetryService.Providers.AI.AntigravityStatusLine;
 using Cerith.TelemetryService.Providers.AI.ClaudeStatusline;
 using Microsoft.Win32.SafeHandles;
@@ -309,7 +310,10 @@ internal sealed record StatusLineRelay(string Grant, string Source, IReadOnlyLis
             window.Rows.Select(row => new
             {
                 Id = row.MetricId.Value,
-                Bits = row.Value!.Value.Kind switch
+                // An AGY percentage can be present in the frame but not in the existing Double
+                // series. A null marker cannot collide with the bit pattern of a real zero.
+                Bits = row.Source == AntigravityStatusLineRelay.Source && AntigravityProjectionFields.HasPrecisionGap(row)
+                    ? (long?)null : row.Value!.Value.Kind switch
                 {
                     MetricValueKind.Double => row.Value.Value.AsDouble() == 0d ? 0L :
                         BitConverter.DoubleToInt64Bits(row.Value.Value.AsDouble()),
@@ -320,7 +324,7 @@ internal sealed record StatusLineRelay(string Grant, string Source, IReadOnlyLis
             })));
 
         private static string Slot(MetricSnapshot row) => row.MetricId.Value[..row.MetricId.Value.LastIndexOf('.')];
-        private static (MetricId, MetricValue?) Reading(MetricSnapshot row) => (row.MetricId, row.Value);
+        private static (MetricId, MetricValue?, string?) Reading(MetricSnapshot row) => (row.MetricId, row.Value, row.ErrorCode);
 
         internal MetricSnapshot[] Revoke(DateTimeOffset now)
         {
