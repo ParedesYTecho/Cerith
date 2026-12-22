@@ -33,11 +33,14 @@ or that marks the key as a provisioning key. This check is **after** the GET;
 the user must select the correct key beforehand.
 
 Only [free_model_daily_requests.remaining](https://openrouter.ai/docs/api_reference/limits)
-is published, as an integer in requests. Missing is not zero. Neither a reset
+is published, as an integer in requests. The endpoint also returns `limit` and `used` when available; the current grant does not publish or record those fields. They are distinct from the USD budget. Missing is not zero. Neither a reset
 time nor an allowance is calculated from spend, tier, usage, budget or cadence.
 The response is capped at 64 KiB with a five-second timeout. Successful
 polls are at least one minute apart. A 429 respects Retry-After, failures
-back off, and denied keys are not retried until replaced or restarted.
+back off. A 401 or 403 immediately withdraws the count. While the source remains
+enabled, it checks the same key again after an hour of elapsed time without
+trying another route or changing permissions. A response that explicitly identifies
+a management or provisioning key blocks that key until replacement or restart.
 
 The receipt keeps its observation time. At each three-second publication
 a new UTC date, an inconsistent clock or an age of two minutes invalidates
