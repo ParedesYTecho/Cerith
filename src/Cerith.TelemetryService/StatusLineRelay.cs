@@ -199,6 +199,8 @@ internal sealed record StatusLineRelay(string Grant, string Source, IReadOnlyLis
         private readonly TimeProvider _clock = clock ?? TimeProvider.System;
         private Dictionary<string, Window> _windows = new(StringComparer.Ordinal);
         private readonly Dictionary<string, byte[]> _withdrawn = new(StringComparer.Ordinal);
+        private readonly Dictionary<string, byte[]> _arrivedExpired = new(StringComparer.Ordinal);
+        private readonly HashSet<MetricId> _expiredRows = [];
         private string _missing = "callback_waiting";
 
         internal void Receive(ReadOnlyMemory<byte> frame, DateTimeOffset received)
@@ -213,6 +215,23 @@ internal sealed record StatusLineRelay(string Grant, string Source, IReadOnlyLis
                     g.OrderBy(p => p.MetricId.Value, StringComparer.Ordinal).ToArray(), started), StringComparer.Ordinal);
                 // A redraw is not a new account observation. Keep each unchanged window's original
                 // receipt and expiry independently, even when another window has changed.
+                _expiredRows.Clear();
+                if (ReferenceEquals(route, Claude))
+                {
+                    foreach (var (key, window) in next)
+                    {
+                        // A delayed callback must not supersede the latest usable receipt or its withdrawal marker.
+                        if (window.Rows.Any(row => row.Value is { Kind: MetricValueKind.DateTimeOffset } reset &&
+                            reset.AsDateTimeOffset() <= received))
+                            _arrivedExpired[key] = Fingerprint(window);
+                        else if (!_arrivedExpired.TryGetValue(key, out var prior) ||
+                            !prior.AsSpan().SequenceEqual(Fingerprint(window)))
+                            continue;
+
+                        foreach (var row in window.Rows) _expiredRows.Add(row.MetricId);
+                        next.Remove(key);
+                    }
+                }
                 RememberWithdrawals(next);
                 foreach (var (key, window) in next)
                 {
@@ -222,7 +241,10 @@ internal sealed record StatusLineRelay(string Grant, string Source, IReadOnlyLis
                     else if (_withdrawn.TryGetValue(key, out var prior) && prior.AsSpan().SequenceEqual(Fingerprint(window)))
                         next.Remove(key);
                     else
+                    {
                         _withdrawn.Remove(key);
+                        _arrivedExpired.Remove(key);
+                    }
                 }
                 _windows = next;
                 Expire(received);
@@ -232,6 +254,7 @@ internal sealed record StatusLineRelay(string Grant, string Source, IReadOnlyLis
             {
                 RememberWithdrawals(null);
                 _windows.Clear();
+                _expiredRows.Clear();
                 _missing = "callback_invalid";
             }
         }
@@ -266,6 +289,8 @@ internal sealed record StatusLineRelay(string Grant, string Source, IReadOnlyLis
         {
             _windows.Clear();
             _withdrawn.Clear();
+            _arrivedExpired.Clear();
+            _expiredRows.Clear();
             _missing = "callback_revoked";
             return Read(now);
         }
@@ -294,7 +319,8 @@ internal sealed record StatusLineRelay(string Grant, string Source, IReadOnlyLis
             foreach (var window in _windows.Values)
                 foreach (var row in window.Rows)
                     current[row.MetricId] = window.Expired ? Missing(row.MetricId, "callback_expired") : row;
-            return route.Descriptors.Select(d => current.GetValueOrDefault(d.Id) ?? Missing(d.Id, _missing)).ToArray();
+            return route.Descriptors.Select(d => current.GetValueOrDefault(d.Id) ??
+                Missing(d.Id, _expiredRows.Contains(d.Id) ? "callback_expired" : _missing)).ToArray();
 
             MetricSnapshot Missing(MetricId id, string code) => new(id, null, now,
                 code == "callback_invalid" ? MetricState.Error : MetricState.Unavailable, MetricConfidence.Unknown, route.Source, code);

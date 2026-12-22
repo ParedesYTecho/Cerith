@@ -101,7 +101,8 @@ removes expired values. If the first callback for a window arrives at or
 after its reported reset, Cerith marks that window expired, not waiting.
 An identical redraw cannot revive an expired or withdrawn window, even
 after a clock correction. Even after an empty or invalid update the receiver keeps
-one in-memory fingerprint of the last withdrawn scalar set per group until
+separate in-memory fingerprints of the last withdrawn usable reading and
+the last reading that arrived expired per group until
 a changed reading, revocation or shutdown. An unchanged value after signing
 back in may therefore stay hidden. A changed reading or a service restart
 can represent a new local receipt, not proof of freshness or account identity.

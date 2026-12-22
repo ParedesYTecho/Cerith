@@ -290,6 +290,31 @@ public sealed class ClaudeStatusLineRelayTests
     }
 
     [TestMethod]
+    [DataRow(false)]
+    [DataRow(true)]
+    public void ExpiredDeliveryDoesNotReplaceTheLastWithdrawnReading(bool explicitlyWithdraw)
+    {
+        var state = new StatusLineRelay.Receipts(Route, new MonotonicClock());
+        var valid = Frame(At, five: 35m);
+        var expired = Frame(At.AddMinutes(-10), five: 80m);
+        state.Receive(valid, At);
+        Assert.AreEqual(65d, state.Read(At).Single(row => row.MetricId == Five).Value!.Value.AsDouble());
+
+        if (explicitlyWithdraw)
+            state.Receive("""{"rate_limits":{}}"""u8.ToArray(), At.AddSeconds(1));
+        state.Receive(expired, At.AddSeconds(2));
+        state.Receive(valid, At.AddSeconds(3));
+        Assert.IsNull(state.Read(At.AddSeconds(3)).Single(row => row.MetricId == Five).Value,
+            "An expired delivery is not a newer usable window.");
+
+        state.Receive(expired, At.AddSeconds(-1));
+        Assert.IsNull(state.Read(At.AddSeconds(-1)).Single(row => row.MetricId == Five).Value,
+            "Replaying an expired delivery after a clock correction cannot revive it either.");
+        state.Receive(Frame(At.AddSeconds(-1), five: 20m), At.AddSeconds(-1));
+        Assert.AreEqual(80d, state.Read(At.AddSeconds(-1)).Single(row => row.MetricId == Five).Value!.Value.AsDouble());
+    }
+
+    [TestMethod]
     public void MissingOrInvalidFrameIsNotPermissionToRetimestampOldMeters()
     {
         var state = new StatusLineRelay.Receipts(Route);
