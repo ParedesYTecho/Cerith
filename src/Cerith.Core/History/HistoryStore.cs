@@ -181,7 +181,7 @@ public sealed partial class HistoryStore : IDisposable
                 if (compressed) latest = Math.Max(latest, at);
                 if (!changed) continue;
                 var previous = _sessionId;
-                TrackSession(snapshot, metric, minuteUntil);
+                TrackSession(snapshot, metric, minuteUntil, latest);
                 latest = previous != _sessionId ? at : Math.Max(latest, at);
                 TrackAiEvent(snapshot);
                 if (late)
