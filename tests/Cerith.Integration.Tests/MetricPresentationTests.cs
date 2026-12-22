@@ -41,9 +41,9 @@ public sealed class MetricPresentationTests
             await using var reader = client.ReadSnapshotsAsync(stop.Token).GetAsyncEnumerator();
             var scope = new MetricScope();
             var time = DateTimeOffset.UnixEpoch;
-            await Check(TimeSpan.FromHours(5), "Fresh · 5 h window", 1);
-            await Check(TimeSpan.FromHours(5), "Fresh · 5 h window", 2);
-            await Check(TimeSpan.FromDays(7), "Fresh · 7 d window", 1);
+            await Check(TimeSpan.FromHours(5), "Fresh · 5\u00a0h\u00a0window", 1);
+            await Check(TimeSpan.FromHours(5), "Fresh · 5\u00a0h\u00a0window", 2);
+            await Check(TimeSpan.FromDays(7), "Fresh · 7\u00a0d\u00a0window", 1);
             await Check(null, "Fresh", 1);
 
             async Task Check(TimeSpan? duration, string expected, int retained)
@@ -173,7 +173,7 @@ public sealed class MetricPresentationTests
             new MetricSnapshot(id, MetricValue.From(reset), reset.AddHours(-1), MetricState.Stale, MetricConfidence.Measured)
             { WindowDuration = TimeSpan.FromMinutes(90) });
         Assert.AreEqual(reset.ToLocalTime().ToString("d MMM yyyy HH:mm:ss zzz"), result.ValueText);
-        Assert.AreEqual("Stale · 90 min window", result.StateText);
+        Assert.AreEqual("Stale · 90\u00a0min\u00a0window", result.StateText);
         Assert.IsNull(result.ValueDetails, "Generic timestamps retain the default presentation.");
     }
 
@@ -195,7 +195,7 @@ public sealed class MetricPresentationTests
         var shortMonth = spanish.DateTimeFormat.AbbreviatedMonthGenitiveNames[0];
         Assert.AreEqual($"1 {shortMonth} 2027, 00:10:23", view.ValueText);
         Assert.AreEqual($"1 {month} 2027 00:10:23.0000123 UTC+01:00", view.ValueDetails);
-        Assert.AreEqual("Stale · 5 h window", view.StateText);
+        Assert.AreEqual("Stale · 5\u00a0h\u00a0window", view.StateText);
 
         var next = new MetricSnapshot(id, MetricValue.From(reset.AddTicks(1)), observed, MetricState.Stale, MetricConfidence.Measured)
             { WindowDuration = TimeSpan.FromHours(5) };

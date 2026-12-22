@@ -449,7 +449,7 @@ public sealed class MetricSubscriptionTests
             Assert.IsTrue(WidgetWorkspaceProjection.Create(composition, WidgetWorkspace.Ai).Details.IsEmpty);
             var rendered = MetricPresentation.Create(new MetricPresentationSpec(new MetricId(row.Id), row.Format), subscription);
             Assert.AreEqual("90.0 " + unit, rendered.ValueText);
-            StringAssert.Contains(rendered.StateText, "1 s window");
+            StringAssert.Contains(rendered.StateText, "1\u00a0s\u00a0window");
             var deadline = await clock.Next(stop.Token);
             Assert.AreEqual(TimeSpan.FromMilliseconds(1400), deadline.Due);
             clock.Advance(deadline.Due);

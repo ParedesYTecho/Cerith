@@ -162,7 +162,8 @@ internal static class MetricPresentation
                 };
         }
         if (snapshot.WindowDuration is { Ticks: > 0 } window && snapshot.Value?.Kind != MetricValueKind.TimeSpan)
-            stateText += $" · {FormatWindow(window)} window";
+            // No-break spaces keep "5 h window" on one line when the state text wraps.
+            stateText += $" · {FormatWindow(window)}\u00a0window";
 
         var confidence = snapshot.State == MetricState.Stale && (imported || desktop)
             ? "Unverified" : snapshot.Confidence.ToString();
@@ -171,10 +172,10 @@ internal static class MetricPresentation
 
     private static string FormatWindow(TimeSpan window)
     {
-        if (window.Ticks % TimeSpan.TicksPerDay == 0) return $"{window.Days} d";
-        if (window.Ticks % TimeSpan.TicksPerHour == 0) return $"{window.Ticks / TimeSpan.TicksPerHour} h";
-        if (window.Ticks % TimeSpan.TicksPerMinute == 0) return $"{window.Ticks / TimeSpan.TicksPerMinute} min";
-        return Seconds(window) + " s";
+        if (window.Ticks % TimeSpan.TicksPerDay == 0) return $"{window.Days}\u00a0d";
+        if (window.Ticks % TimeSpan.TicksPerHour == 0) return $"{window.Ticks / TimeSpan.TicksPerHour}\u00a0h";
+        if (window.Ticks % TimeSpan.TicksPerMinute == 0) return $"{window.Ticks / TimeSpan.TicksPerMinute}\u00a0min";
+        return Seconds(window) + "\u00a0s";
     }
 
     private static string Seconds(TimeSpan value) =>
