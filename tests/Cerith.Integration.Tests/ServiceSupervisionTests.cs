@@ -54,6 +54,26 @@ public sealed class ServiceSupervisionTests
     }
 
     [TestMethod]
+    public void OnlyAnOwnedChildThatNeverClaimsIsKilled()
+    {
+        using var child = Process.Start(new ProcessStartInfo(Path.Combine(Environment.SystemDirectory, "cmd.exe"))
+        {
+            ArgumentList = { "/d", "/k" }, UseShellExecute = false, CreateNoWindow = true, RedirectStandardInput = true
+        });
+        Assert.IsNotNull(child);
+        try
+        {
+            ServiceSupervisor.KillIfStalled(child, claimed: true, ServiceSupervisor.ClaimTimeout);
+            ServiceSupervisor.KillIfStalled(child, claimed: false, ServiceSupervisor.ClaimTimeout - TimeSpan.FromSeconds(1));
+            Assert.IsFalse(child.WaitForExit(500));
+            ServiceSupervisor.KillIfStalled(child, claimed: false, ServiceSupervisor.ClaimTimeout);
+            Assert.IsTrue(child.WaitForExit(5_000));
+            Assert.IsTrue(ServiceSupervisor.NeedsStart(child, claimed: false));
+        }
+        finally { if (!child.HasExited) child.Kill(); }
+    }
+
+    [TestMethod]
     public void ChildThatExitedBeforeClaimDoesNotDelayRecovery()
     {
         using var child = Process.Start(new ProcessStartInfo(Path.Combine(Environment.SystemDirectory, "cmd.exe"))

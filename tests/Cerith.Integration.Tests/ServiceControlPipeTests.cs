@@ -16,7 +16,7 @@ namespace Cerith.Integration.Tests;
 public sealed class ServiceControlPipeTests
 {
     [TestMethod]
-    public async Task QuitBeforeStartupQueuesAStopOnlyForTheOwnedChild()
+    public async Task QuitQueuesAStopOnTheOwnedPipeAndStillSignalsAnAdoptedService()
     {
         string name = "Cerith.Test.Control." + Guid.NewGuid().ToString("N");
         using var start = new EventWaitHandle(false, EventResetMode.ManualReset, name);
@@ -26,7 +26,8 @@ public sealed class ServiceControlPipeTests
         {
             int signals = 0;
             await ServiceSupervisor.StopServiceAsync(owned, () => signals++).WaitAsync(TimeSpan.FromSeconds(10));
-            Assert.AreEqual(0, signals);
+            // Another process may hold the claim; only the by-name signal reaches it.
+            Assert.AreEqual(1, signals);
         }
         finally
         {
