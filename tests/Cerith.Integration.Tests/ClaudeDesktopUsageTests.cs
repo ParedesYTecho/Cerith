@@ -264,6 +264,37 @@ public sealed class ClaudeDesktopUsageTests
     }
 
     [TestMethod]
+    public void CorrectedClockAcceptsANewerObservationButCannotReviveTheExpiredOne()
+    {
+        var clock = new Clock();
+        var reader = Granted(clock);
+        Put(Classic, Frame(Sample(At)));
+        Assert.IsNotNull(reader.Poll()[0].Value);
+
+        clock.Now = At.AddHours(1);
+        clock.Elapsed += TimeSpan.FromMinutes(1);
+        Absent(reader.Poll(), "desktop_expired");
+
+        clock.Now = At.AddMinutes(2);
+        clock.Elapsed += TimeSpan.FromMinutes(1);
+        Put(Classic, Frame(Sample(At, """{"fh":0,"sd":0}""")));
+        Absent(reader.Poll(), "desktop_expired"); // Different values are not a new timestamp.
+
+        var later = At.AddMinutes(1);
+        clock.Elapsed += TimeSpan.FromSeconds(30);
+        Put(Classic, Frame(Sample(later, """{"fh":100,"sd":7.125}""")));
+        var freshObservation = reader.Poll();
+        Assert.AreEqual(0d, freshObservation[0].Value?.AsDouble());
+        Assert.AreEqual(92.875d, freshObservation[1].Value?.AsDouble());
+        Assert.AreEqual(later, freshObservation[1].ObservedAt);
+        Assert.AreEqual(MetricState.Stale, freshObservation[1].State);
+
+        clock.Elapsed += TimeSpan.FromSeconds(30);
+        Put(Classic, Frame(Sample(At)));
+        Assert.IsTrue(reader.Poll().All(s => s.Value is null), "The previously expired sample must not return.");
+    }
+
+    [TestMethod]
     public void DoesNotFollowAnArbitraryRedirectedStoreRoot()
     {
         var link = Directory.CreateDirectory(Path.Combine(_local, "Claude-Data")).FullName;
