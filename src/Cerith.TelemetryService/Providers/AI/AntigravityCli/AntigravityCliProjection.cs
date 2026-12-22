@@ -68,10 +68,11 @@ internal static class AntigravityCliProjection
                     if (index < 0 || !seen.Add(index) || Text(bucket, "window") != Buckets[index].Window)
                         throw new JsonException();
                     var disabled = bucket.TryGetProperty("disabled", out var flag) && flag.GetBoolean();
-                    DateTimeOffset? reset = bucket.TryGetProperty("reset_time", out var stamp) ? ReadReset(stamp) : null;
+                    bool hasReset = bucket.TryGetProperty("reset_time", out var stamp);
+                    DateTimeOffset? reset = hasReset ? ReadReset(stamp) : null;
                     decimal? left = bucket.TryGetProperty("remaining_fraction", out var fraction)
                         ? ReadFraction(fraction) : null;
-                    if (disabled || reset <= now) continue;
+                    if (disabled || (hasReset && reset is null) || reset <= now) continue;
 
                     var duration = Buckets[index].Window == "5h" ? TimeSpan.FromHours(5) : TimeSpan.FromDays(7);
                     if (left is decimal value)

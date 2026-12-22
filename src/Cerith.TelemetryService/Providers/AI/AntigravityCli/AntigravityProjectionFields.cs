@@ -19,14 +19,18 @@ internal static class AntigravityProjectionFields
         }
     }
 
-    internal static DateTimeOffset ReadReset(JsonElement stamp)
+    internal static DateTimeOffset? ReadReset(JsonElement stamp)
     {
-        if (stamp.GetString() is not { Length: >= 20 and <= 35 } text ||
+        if (stamp.GetString() is not { Length: >= 20 and <= 42 } text ||
             text[10] != 'T' || text[16] != ':' ||
             (text[^1] != 'Z' && (text[^6] is not ('+' or '-') || text[^3] != ':')) ||
             !stamp.TryGetDateTimeOffset(out var reset))
             throw new JsonException();
-        return reset;
+        // System.Text.Json truncates fractional digits after 100 ns. Do not treat
+        // a real but unrepresentable reset as absent and keep its balance past expiry.
+        int zoneLength = text[^1] == 'Z' ? 1 : 6;
+        int clockEnd = text.Length - zoneLength;
+        return clockEnd > 27 && text.AsSpan(27, clockEnd - 27).ContainsAnyExcept('0') ? null : reset;
     }
 
     internal static decimal ReadFraction(JsonElement field)

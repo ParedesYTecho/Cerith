@@ -97,7 +97,11 @@ integer-zero countdown. No known reset date is inferred. This is an
 [observed convention](https://github.com/google-antigravity/antigravity-cli/issues/2140#issuecomment-7500225669),
 also represented in a [CodexBar statusLine fixture](https://github.com/steipete/CodexBar/blob/22b1303e53d924f72eeddfa9b2beb0185ab8565a/Tests/CodexBarTests/AntigravityStatusLineTests.swift#L63-L75),
 not a provider guarantee. An elapsed timestamp on a partial balance or
-count still suppresses the bucket. Manual snapshots are unchanged.
+count still suppresses the bucket. The marker rule does not apply to manual snapshots.
+
+The callback and both CLI snapshot projections omit a bucket if its reported
+reset cannot be represented exactly at 100 ns precision. They keep other
+buckets, and accept extra fractional zeros that do not change the instant.
 
 Only the reconstructed map (up to 2 KiB) enters a dedicated local,
 current-user/session pipe. The source `Antigravity.StatusLine.Callback.v1`

@@ -56,12 +56,13 @@ internal static class AntigravityStatusLineProjection
 
     internal static (decimal? Fraction, long? Count, DateTimeOffset? Reset) ReadBucket(JsonElement bucket)
     {
-        DateTimeOffset? reset = bucket.TryGetProperty("reset_time", out var stamp) ? ReadReset(stamp) : null;
+        bool hasReset = bucket.TryGetProperty("reset_time", out var stamp);
+        DateTimeOffset? reset = hasReset ? ReadReset(stamp) : null;
         decimal? fraction = bucket.TryGetProperty("remaining_fraction", out var n) ? ReadFraction(n) : null;
         long? count = bucket.TryGetProperty("remaining_amount", out var amount) ? amount.GetInt64() : null;
         if (count < 0 || (count is not null && fraction is not null)) throw new JsonException();
         if (bucket.TryGetProperty("disabled", out var flag) && flag.GetBoolean()) return default;
-        return (fraction, count, reset);
+        return hasReset && reset is null ? default : (fraction, count, reset);
     }
 
     internal static IReadOnlyList<MetricSnapshot> Project(JsonElement payload, DateTimeOffset observedAt,

@@ -86,6 +86,25 @@ public sealed class AntigravityStatusLineRelayTests
     }
 
     [TestMethod]
+    public void CallbackWithdrawsOnlyThePoolWithASubtickReset()
+    {
+        const string input = """
+            {"product":"antigravity","version":"1.5.30","agent_state":"idle","quota":{
+              "3p-5h":{"remaining_fraction":0.5,"reset_time":"2030-01-02T00:00:00.123456789Z"},
+              "3p-weekly":{"remaining_amount":0,"reset_time":"2030-01-02T01:00:00.123456700+01:00"}}}
+            """;
+        using var stdin = new MemoryStream(Encoding.UTF8.GetBytes(input));
+        var wire = StatusLineRelay.Antigravity.ReadFrame(stdin, Received);
+        Assert.AreEqual("""{"3p-weekly":{"remaining_amount":0,"reset_time":"2030-01-02T00:00:00.1234567Z"}}""",
+            Encoding.UTF8.GetString(wire));
+        using var doc = JsonDocument.Parse(wire);
+        var rows = Relay.Project(doc.RootElement, Received, Received, new());
+        Assert.AreEqual(2, rows.Count);
+        Assert.AreEqual(0L, rows.Single(r => r.MetricId.Value.EndsWith(".remaining_count", StringComparison.Ordinal))
+            .Value!.Value.AsInt64());
+    }
+
+    [TestMethod]
     public void FullPoolWithTheUnstartedMarkerHasNoResetAndDoesNotMaskOtherGroups()
     {
         var wire = Filter("""
