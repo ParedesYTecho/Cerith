@@ -53,7 +53,7 @@ internal static partial class MistralBillingParser
         // The published example omits currency. Explicit null, unlike omission, means no budget was derived.
         if (item.TryGetProperty("currency", out var currency) &&
             (currency.ValueKind == JsonValueKind.Null ? initial != 0 :
-                currency.ValueKind != JsonValueKind.String || currency.GetString() is not ("EUR" or "USD")))
+                currency.ValueKind != JsonValueKind.String || currency.GetString() is not string code || !CurrencyCode().IsMatch(code)))
             throw Invalid();
 
         return initial == 0 ? null : new(used, reset);
@@ -136,6 +136,9 @@ internal static partial class MistralBillingParser
     }
 
     private static JsonException Invalid() => new("Unsupported Mistral budget response.");
+
+    [GeneratedRegex(@"\A[A-Z]{3}\z", RegexOptions.CultureInvariant)]
+    private static partial Regex CurrencyCode();
 
     [GeneratedRegex(@"\A[0-9]{1,28}(?:\.[0-9]{1,27})?\z", RegexOptions.CultureInvariant)]
     private static partial Regex PlainDecimal();

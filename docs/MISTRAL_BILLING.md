@@ -32,10 +32,9 @@ a model request for this source.
 Cerith sends only GET requests to the fixed Mistral endpoint, with neither
 redirects, cookies nor alternate destinations. An unauthorized key is not retried.
 A forbidden budget can also mean that a seat has no applicable month yet.
-Cerith waits six hours before one recheck. A second denial stops further reads
-until the key changes or the source restarts. It never requests more permissions.
-A throttled
-response applies its retry delay. Removing the grant stops subsequent reads
+While the source is enabled, Cerith rechecks that same endpoint at most once
+per six elapsed hours after each forbidden reply. It never requests more
+permissions. A throttled response applies its retry delay. Removing the grant stops subsequent reads
 when the supervised service confirms the new configuration. Older versions
 do not know this grant: uncheck it before a planned rollback to an older
 service. Keep a backup of the layout, grants and history before upgrades.
@@ -56,8 +55,7 @@ monthly row explicitly owned by a seat or a user is withheld, as is an ambiguous
 monthly row. An unlabeled sibling in that response is also withheld. If the
 older response omits both window lists, Cerith preserves its two reported
 budget percentages without claiming either belongs to an organization or a person.
-In the
-shipping service it does **not** register, publish or record personal five-hour
+The shipping service does **not** register, publish or record personal five-hour
 or weekly metrics. A separate opt-in and its explanation must be added together
 in the host and service before these windows can be enabled in the app.
 The prepared reader, tested with an explicitly enabled fixture, uses
@@ -76,7 +74,8 @@ are errors for that window, not zero usage or a reason to clear its siblings.
 Typing a personal metric ID manually does not grant access.
 
 The provider's response may use numbers or quoted decimals. An omitted
-currency in the public example still allows a usable percentage. Explicit null
+currency in the public example still allows a usable percentage. A currency
+code does not change how percentages are read or cause any conversion. Explicit null
 with a positive allocation is contradictory, and an unallocated pool shows
 no value. No currency amount, credit, pay-as-you-go implication or remaining
 allowance is computed from the percentage. Reset time is used only when
@@ -85,9 +84,8 @@ its presence does not imply a known duration. Cached observations retain
 their original receipt time and do not resume after expiry without a new read.
 
 Only the two monthly numeric series are eligible for local History in the
-shipping app, and only if recording is
-enabled, with new opaque scopes after key or reader changes, or a change
-to the reported monthly owner category. The category alone does not identify
+shipping app, and only if recording is enabled. History uses a new opaque
+scope after key or reader changes, or a change to the reported monthly owner category. The category alone does not identify
 a particular person or seat. Neither keys nor
 provider responses go to IPC, history or logs. History uses a compatible
 opaque source identity. The widget shows reported times in local time.

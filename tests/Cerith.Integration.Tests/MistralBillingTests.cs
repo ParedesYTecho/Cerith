@@ -78,6 +78,18 @@ public sealed class MistralBillingTests
     }
 
     [TestMethod]
+    public void BudgetPercentagesDoNotDependOnAListOfLocalCurrencies()
+    {
+        var fixture = Budget.Replace("\"EUR\"", "\"GBP\"", StringComparison.Ordinal);
+        var reading = MistralBillingParser.Read(Encoding.UTF8.GetBytes(fixture));
+        Assert.AreEqual(42.5m, reading.Api!.Value.UsedPercent);
+        Assert.AreEqual(2.5m, reading.Vibe!.Value.UsedPercent);
+        Assert.AreEqual(At.AddMonths(1).AddDays(2), reading.Vibe.Value.ResetAt);
+    }
+
+    [TestMethod]
+    [DataRow("\"EUR\"", "\"GB2\"")]
+    [DataRow("\"EUR\"", "\"gbp\"")]
     [DataRow("\"300\",", "\"300\",\"currency\":null,")]
     [DataRow("\"300\",", "\"300\",\"currency\":\"EUR\",\"currency\":\"USD\",")]
     [DataRow("\"42.5\"", "100.0000000000000000000000001")]
@@ -366,34 +378,39 @@ public sealed class MistralBillingTests
     }
 
     [TestMethod]
-    [DataRow(false)]
-    [DataRow(true)]
-    public async Task AForbiddenSeatGetsOneDelayedCheckWithoutChangingKeys(bool seatNowActive)
+    [DataRow(1)]
+    [DataRow(2)]
+    public async Task AForbiddenSeatRechecksOnlyOncePerSixHoursUntilActive(int forbiddenReplies)
     {
         using var bus = new MetricBus(1);
         var clock = new Clock();
         var rows = new List<MetricSnapshot>();
         using var tap = bus.Tap(rows.Add);
-        bool subsequent = false;
-        using var endpoint = new Endpoint(_ => subsequent && seatNowActive ? Success(Budget) : new(HttpStatusCode.Forbidden));
+        var calls = 0;
+        using var endpoint = new Endpoint(_ => ++calls == 1 || calls > forbiddenReplies + 1
+            ? Success(Budget) : new(HttpStatusCode.Forbidden));
         using var provider = new MistralBillingProvider(new(), bus, () => FakeKey, endpoint, clock);
         await provider.StepAsync(CancellationToken.None);
-        Assert.IsTrue(rows.All(s => s.Value is null && s.ErrorCode == "mistral_budget_forbidden"));
-        subsequent = true;
-        clock.Advance(TimeSpan.FromHours(6) - TimeSpan.FromSeconds(1));
-        await provider.StepAsync(CancellationToken.None);
-        Assert.AreEqual(1, endpoint.Calls);
+        Assert.IsTrue(rows.Single(s => s.MetricId == ApiUsed).Value.HasValue);
         rows.Clear();
-        clock.Advance(TimeSpan.FromSeconds(1));
-        await provider.StepAsync(CancellationToken.None);
-        Assert.AreEqual(2, endpoint.Calls);
-        Assert.AreEqual(seatNowActive, rows.Single(s => s.MetricId == ApiUsed).Value.HasValue);
-        if (!seatNowActive)
+        clock.Advance(TimeSpan.FromMinutes(1));
+        await provider.StepAsync(CancellationToken.None); // First 403 withdraws the previous successful receipt.
+        for (var denial = 1; denial <= forbiddenReplies; denial++)
         {
-            clock.Advance(TimeSpan.FromDays(3));
+            Assert.IsTrue(rows.All(s => s.Value is null && s.ErrorCode == "mistral_budget_forbidden"));
+            Assert.AreEqual(denial + 1, endpoint.Calls);
+            rows.Clear();
+            clock.AdjustWallClock(TimeSpan.FromSeconds(5)); // Must not shorten the monotonic cooldown.
+            clock.Advance(TimeSpan.FromHours(6) - TimeSpan.FromSeconds(1));
             await provider.StepAsync(CancellationToken.None);
-            Assert.AreEqual(2, endpoint.Calls);
+            Assert.AreEqual(denial + 1, endpoint.Calls);
+            Assert.IsTrue(rows.All(s => s.Value is null));
+            rows.Clear();
+            clock.Advance(TimeSpan.FromSeconds(1));
+            await provider.StepAsync(CancellationToken.None);
         }
+        Assert.AreEqual(forbiddenReplies + 2, endpoint.Calls);
+        Assert.IsTrue(rows.Single(s => s.MetricId == ApiUsed).Value.HasValue);
     }
 
     [TestMethod]

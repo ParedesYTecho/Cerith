@@ -242,9 +242,8 @@ internal sealed class MistralBillingProvider : IDisposable
         _denied = reply.Code == "mistral_key_denied";
         if (reply.Code == "mistral_budget_forbidden")
         {
-            // A seat's billing month may not have started. Give it one delayed recheck,
-            // not an ongoing poll of a denied endpoint.
-            _denied = _forbiddenAt.HasValue;
+            // A seat's billing month may not have started. Recheck at most once per six
+            // monotonic hours while this reader is still authorized, using the same read-only GET.
             _forbiddenAt = now;
         }
     }
