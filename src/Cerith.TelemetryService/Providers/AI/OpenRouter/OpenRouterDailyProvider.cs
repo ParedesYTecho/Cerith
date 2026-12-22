@@ -42,6 +42,7 @@ internal sealed class OpenRouterDailyProvider : IDisposable
     private Observation? _cached;
     private string? _failure;
     private long? _lastPoll;
+    private static readonly TimeSpan MaxRetryAfter = TimeSpan.FromHours(1);
     private TimeSpan _delay = Interval;
     private int _failures;
     private int _running;
@@ -146,7 +147,8 @@ internal sealed class OpenRouterDailyProvider : IDisposable
             if (reply.RetryAfter is { } after && after > TimeSpan.Zero)
             {
                 _lastPoll = _clock.GetTimestamp();
-                if (after > _delay) _delay = after;
+                // A huge header (proxy or CDN) must not stop polling for the rest of the day.
+                if (after > _delay) _delay = after < MaxRetryAfter ? after : MaxRetryAfter;
             }
         }
         stop.ThrowIfCancellationRequested();

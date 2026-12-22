@@ -392,6 +392,23 @@ public sealed class OpenRouterDailyTests
     }
 
     [TestMethod]
+    public async Task AHugeRetryAfterWaitsAtMostAnHour()
+    {
+        using var sample = new Fixture();
+        sample.Endpoint.Respond = _ =>
+        {
+            var reply = new HttpResponseMessage(HttpStatusCode.TooManyRequests);
+            reply.Headers.RetryAfter = new RetryConditionHeaderValue(TimeSpan.FromDays(1));
+            return reply;
+        };
+        Assert.IsNull((await sample.Step()).Value);
+        sample.Endpoint.Respond = _ => Success(Body);
+        Assert.IsNull((await sample.Step(3599)).Value);
+        Assert.AreEqual(1, sample.Endpoint.Calls);
+        Assert.AreEqual(38L, (await sample.Step(1)).Value!.Value.AsInt64());
+    }
+
+    [TestMethod]
     [DataRow("redirect")]
     [DataRow("oversized")]
     [DataRow("stream")]
