@@ -152,6 +152,32 @@ public sealed class CopilotQuotaParserTests
         AssertParseError("response_invalid", "{\"id\":");
     }
 
+    [TestMethod]
+    [DataRow("1790812800.1234567", 1234567L)]
+    [DataRow("17908128001234567e-7", 1234567L)]
+    [DataRow("1790812800.0000001", 1L)]
+    public void BucketResetUsesTheReportedInstantWithoutRounding(string stamp, long fractionTicks)
+    {
+        var quota = Parse("""
+            {"id":8642,"quota_snapshots":{"chat":{"unlimited":false,"quota_reset_at":STAMP}}}
+            """.Replace("STAMP", stamp, StringComparison.Ordinal));
+        Assert.AreEqual(DateTimeOffset.FromUnixTimeSeconds(1790812800).AddTicks(fractionTicks),
+            quota.Buckets["chat"].ResetAt);
+    }
+
+    [TestMethod]
+    [DataRow("1790812800.00000001")]
+    [DataRow("1790812800.1234567000000000000000000000000000001")]
+    [DataRow("1e-100")]
+    public void UnrepresentableBucketResetIsNotInvented(string stamp)
+    {
+        var quota = Parse("""
+            {"id":8642,"quota_snapshots":{"chat":{"unlimited":false,"percent_remaining":25,"quota_reset_at":STAMP}}}
+            """.Replace("STAMP", stamp, StringComparison.Ordinal));
+        Assert.IsNull(quota.Buckets["chat"].ResetAt);
+        Assert.AreEqual(25d, quota.Buckets["chat"].PercentRemaining);
+    }
+
     private static CopilotQuotaReading Parse(string json) =>
         CopilotQuotaParser.Parse(Encoding.UTF8.GetBytes(json));
 

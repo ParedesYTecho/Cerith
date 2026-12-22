@@ -246,12 +246,18 @@ internal static class CopilotQuotaParser
     {
         if (!parent.TryGetProperty(name, out var value) || value.ValueKind == JsonValueKind.Null)
             return null;
-        if (value.ValueKind != JsonValueKind.Number || !value.TryGetDouble(out var seconds) ||
-            !double.IsFinite(seconds) || seconds < 0 || seconds > DateTimeOffset.MaxValue.ToUnixTimeMilliseconds() / 1000d)
+        if (value.ValueKind != JsonValueKind.Number || !value.TryGetDecimal(out var seconds) ||
+            seconds < 0 || seconds > (DateTimeOffset.MaxValue - DateTimeOffset.UnixEpoch).Ticks / (decimal)TimeSpan.TicksPerSecond)
             throw InvalidResponse();
         if (seconds == 0) return null;
 
-        return DateTimeOffset.FromUnixTimeMilliseconds(checked((long)Math.Round(seconds * 1000d)));
+        var ticks = seconds * TimeSpan.TicksPerSecond;
+        // Decimal parsing can itself round a long JSON number. Keep only instants that
+        // round-trip exactly from the wire, without suppressing a valid sibling quota.
+        if (ticks != decimal.Truncate(ticks) ||
+            !JsonElement.DeepEquals(value, JsonSerializer.SerializeToElement(seconds)))
+            return null;
+        return DateTimeOffset.UnixEpoch.AddTicks((long)ticks);
     }
 
     private static void EnsureUniqueProperties(JsonElement value)
