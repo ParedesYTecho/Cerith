@@ -18,7 +18,10 @@ compatible Desktop installation has already recorded. It cannot force a refresh.
   rechecking the grant and replaying the filtered result to widgets every five
   seconds. Revocation clears the meters and stops the reader. A bad or absent
   file clears the values at the next read. At 30 minutes the sample expires,
-  including when the wall clock rolls back during a run. If it says
+  including when the wall clock rolls back during a run. A clock correction
+  does not extend an existing observation, even if its percentages change at
+  the same timestamp. A strictly newer source timestamp gets its own expiry;
+  earlier timestamps are not replayed within the same reader session. If it says
   **Expired**, open Claude Desktop’s own tray menu and allow up to 30 seconds
   for Cerith to check again. This can prompt Desktop to update its cache;
   it does not guarantee a reading or require a model prompt.
@@ -31,6 +34,9 @@ compatible Desktop installation has already recorded. It cannot force a refresh.
   an error for that meter only. Neither hides the other valid window, falls
   back to an older sample or becomes zero. Ambiguous source, organization
   or timestamp still invalidates both readings.
+- For a live comparison, [Anthropic's usage settings](https://support.claude.com/en/articles/9797557-usage-limit-best-practices)
+  show used quota and the provider's reset information. A Desktop cache
+  percentage is a historical observation, not a way to read those reset times.
 - The [official status line](https://code.claude.com/docs/en/statusline) is
   separate: when configured and emitted by Claude Code it can include explicit
   reset times. The [CLI reference](https://code.claude.com/docs/en/cli-reference)

@@ -16,6 +16,7 @@ public sealed partial class MetricReadout : UserControl
     private readonly MetricPresentationSpec _spec;
     private readonly MetricSparklineSequence? _trend;
     private MetricPresentationResult? _lastPresentation;
+    private string? _fullName;
     private readonly bool _offerPreview;
     private bool _tightOverview;
     private Size _overviewRoom;
@@ -41,9 +42,17 @@ public sealed partial class MetricReadout : UserControl
             Grid.SetRowSpan(Reading, 2);
             Grid.SetColumnSpan(Status, 1);
             ConfidenceText.Visibility = Visibility.Collapsed;
-            ContentLayout.Padding = new Thickness(0, 15, 0, 16);
+            ContentLayout.Padding = new Thickness(14, 12, 14, 12);
+            // Overview rows are cards; the gap between cards replaces the separator line.
+            Separator.Visibility = Visibility.Collapsed;
+            ReadoutRoot.Background = (Microsoft.UI.Xaml.Media.Brush)Application.Current.Resources["CerithCardBrush"];
+            ReadoutRoot.BorderBrush = (Microsoft.UI.Xaml.Media.Brush)Application.Current.Resources["CerithCardStrokeBrush"];
+            ReadoutRoot.BorderThickness = new Thickness(1);
+            ReadoutRoot.CornerRadius = new CornerRadius(8);
+            Margin = new Thickness(0, 0, 0, 8);
             ValueText.MinWidth = 76;
-            ValueText.FontSize = 29;
+            ValueText.FontSize = 28;
+            ValueText.FontWeight = Microsoft.UI.Text.FontWeights.SemiBold;
             Loaded += (_, _) => DrawTrend();
         }
     }
@@ -67,7 +76,7 @@ public sealed partial class MetricReadout : UserControl
             _tightOverview = tight;
             ReadoutRoot.MinHeight = tight ? 48 : 64;
             ContentLayout.ColumnSpacing = tight ? 10 : 16;
-            ContentLayout.Padding = tight ? new Thickness(0, 3, 0, 1) : new Thickness(0, 15, 0, 16);
+            ContentLayout.Padding = tight ? new Thickness(12, 4, 12, 4) : new Thickness(14, 12, 14, 12);
         }
     }
 
@@ -88,7 +97,8 @@ public sealed partial class MetricReadout : UserControl
         var presentation = MetricPresentation.Create(_spec, subscription);
         var fullName = subscription.Descriptor?.DisplayName ?? _spec.MetricId.Value;
         var label = MetricLabels.For(_spec.MetricId, subscription.Descriptor?.DisplayName, subscription.Snapshot?.WindowDuration);
-        if (_lastPresentation == presentation && LabelText.Text == label) return;
+        if (_lastPresentation == presentation && LabelText.Text == label && _fullName == fullName) return;
+        _fullName = fullName;
         _lastPresentation = presentation;
         LabelText.Text = label;
         // The unit is shown smaller beside the number; the accessible name keeps the full text.
@@ -97,11 +107,15 @@ public sealed partial class MetricReadout : UserControl
         ValueRun.Text = hasUnit ? presentation.ValueText[..^(unit!.Length + 1)] : presentation.ValueText;
         UnitRun.Text = hasUnit ? " " + unit : "";
         var showConfidence = subscription.Snapshot is { Value: not null } or { Confidence: not MetricConfidence.Unknown };
+        // A measured reading is the norm; name the confidence only when it is something else.
+        // The accessible name below always includes it.
+        showConfidence &= presentation.ConfidenceText != nameof(MetricConfidence.Measured);
         StateText.Text = _trend is not null && showConfidence
             ? $"{presentation.StateText} · {presentation.ConfidenceText}" : presentation.StateText;
         ToolTipService.SetToolTip(StateText, subscription.Snapshot?.ErrorCode);
         if (_spec.Style == MetricPresentationStyle.QuotaReset)
             ToolTipService.SetToolTip(ValueText, presentation.ValueDetails);
+        ShowQuotaBar(subscription.Descriptor, subscription.Snapshot);
         if (_trend is null) ConfidenceText.Text = presentation.ConfidenceText;
         VisualStateManager.GoToState(this, presentation.State switch
         {
@@ -113,6 +127,19 @@ public sealed partial class MetricReadout : UserControl
         AutomationProperties.SetName(this,
             $"{fullName}, {presentation.ValueDetails ?? presentation.ValueText}, {presentation.StateText}, {presentation.ConfidenceText}");
         PresentationChanged?.Invoke();
+    }
+
+    // A bar only for an AI percentage the source actually reported; no value or an Error hides it.
+    private void ShowQuotaBar(MetricDescriptor? descriptor, MetricSnapshot? snapshot)
+    {
+        var show = descriptor is { Unit: "%" } && _spec.MetricId.Value.StartsWith("ai.", StringComparison.Ordinal)
+            && snapshot is { State: MetricState.Fresh or MetricState.Stale, Value: { Kind: MetricValueKind.Double } value }
+            && value.AsDouble() is >= 0 and <= 100;
+        QuotaBar.Visibility = show ? Visibility.Visible : Visibility.Collapsed;
+        if (!show) return;
+        var percent = snapshot!.Value!.Value.AsDouble();
+        QuotaFilled.Width = new GridLength(percent, GridUnitType.Star);
+        QuotaEmpty.Width = new GridLength(100 - percent, GridUnitType.Star);
     }
 
     // Keep the number next to the first line of a long label, before scrolling for its state.

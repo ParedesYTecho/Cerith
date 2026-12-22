@@ -264,6 +264,49 @@ public sealed class ClaudeDesktopUsageTests
     }
 
     [TestMethod]
+    public void CorrectedClockAcceptsANewerObservationButCannotReviveTheExpiredOne()
+    {
+        var clock = new Clock();
+        var reader = Granted(clock);
+        Put(Classic, Frame(Sample(At)));
+        Assert.IsNotNull(reader.Poll()[0].Value);
+
+        clock.Now = At.AddHours(1);
+        clock.Elapsed += TimeSpan.FromSeconds(1);
+        // The cached observation must expire before the next provider read. The writer
+        // deliberately excludes a concurrent read; a disk error is not proof of expiry.
+        using (var pendingWrite = File.Open(Classic, FileMode.Open, FileAccess.Write, FileShare.None))
+        {
+            var expired = reader.Poll();
+            foreach (var row in expired) Assert.AreEqual("desktop_expired", row.ErrorCode,
+                $"Synthetic clock: UTC {clock.Now:O}, elapsed {clock.Elapsed}, state {row.State}.");
+            Absent(expired, "desktop_expired");
+
+            // Once a read is due, report the actual I/O failure without exposing the old value.
+            clock.Elapsed += TimeSpan.FromSeconds(30);
+            Absent(reader.Poll(), "desktop_unreadable");
+        }
+
+        clock.Now = At.AddMinutes(2);
+        clock.Elapsed += TimeSpan.FromMinutes(1);
+        Put(Classic, Frame(Sample(At, """{"fh":0,"sd":0}""")));
+        Absent(reader.Poll(), "desktop_expired"); // Different values are not a new timestamp.
+
+        var later = At.AddMinutes(1);
+        clock.Elapsed += TimeSpan.FromSeconds(30);
+        Put(Classic, Frame(Sample(later, """{"fh":100,"sd":7.125}""")));
+        var freshObservation = reader.Poll();
+        Assert.AreEqual(0d, freshObservation[0].Value?.AsDouble());
+        Assert.AreEqual(92.875d, freshObservation[1].Value?.AsDouble());
+        Assert.AreEqual(later, freshObservation[1].ObservedAt);
+        Assert.AreEqual(MetricState.Stale, freshObservation[1].State);
+
+        clock.Elapsed += TimeSpan.FromSeconds(30);
+        Put(Classic, Frame(Sample(At)));
+        Assert.IsTrue(reader.Poll().All(s => s.Value is null), "The previously expired sample must not return.");
+    }
+
+    [TestMethod]
     public void DoesNotFollowAnArbitraryRedirectedStoreRoot()
     {
         var link = Directory.CreateDirectory(Path.Combine(_local, "Claude-Data")).FullName;
