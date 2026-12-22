@@ -139,7 +139,7 @@ internal sealed record StatusLineRelay(string Grant, string Source, IReadOnlyLis
                 }
                 if (incoming.IsCompleted)
                 {
-                    state.Receive(await incoming, now);
+                    if (await incoming is { } frame) state.Receive(frame, now);
                     incoming = ReceiveAsync(server, lease.Token);
                 }
                 // Bound publication and history traffic even if the command redraws rapidly.
@@ -159,22 +159,33 @@ internal sealed record StatusLineRelay(string Grant, string Source, IReadOnlyLis
         }
     }
 
-    private static async Task<ReadOnlyMemory<byte>> ReceiveAsync(NamedPipeServerStream server, CancellationToken stop)
+    private static async Task<ReadOnlyMemory<byte>?> ReceiveAsync(NamedPipeServerStream server, CancellationToken stop)
     {
         await server.WaitForConnectionAsync(stop);
         using var deadline = CancellationTokenSource.CreateLinkedTokenSource(stop);
         deadline.CancelAfter(TimeSpan.FromSeconds(1));
+        var count = 0;
         try
         {
             if (!GetNamedPipeClientSessionId(server.SafePipeHandle, out var session) || session != CurrentSession)
                 return default;
             await server.WriteAsync(new byte[] { 1 }, deadline.Token);
             var bytes = new byte[FrameLimit + 1];
-            var count = await server.ReadAtLeastAsync(bytes, bytes.Length, false, deadline.Token);
-            return count > FrameLimit ? default : bytes.AsMemory(0, count);
+            while (count < bytes.Length)
+            {
+                var read = await server.ReadAsync(bytes.AsMemory(count), deadline.Token);
+                if (read == 0) break;
+                count += read;
+            }
+            if (count == 0) return null;
+            return count > FrameLimit ? ReadOnlyMemory<byte>.Empty : bytes.AsMemory(0, count);
         }
-        catch (IOException) { return default; }
-        catch (OperationCanceledException) when (!stop.IsCancellationRequested) { return default; }
+        // No payload is no quota observation. Once a payload starts, an interrupted frame is invalid.
+        catch (Exception ex) when (ex is IOException || (ex is OperationCanceledException && !stop.IsCancellationRequested))
+        {
+            if (count == 0) return null;
+            return ReadOnlyMemory<byte>.Empty;
+        }
         finally { server.Disconnect(); }
     }
 
@@ -196,15 +207,37 @@ internal sealed record StatusLineRelay(string Grant, string Source, IReadOnlyLis
             internal bool Expired { get; set; }
         }
 
+        // Per Claude slot, not per host clock or account. Keep bounded evidence of which provider
+        // resets we actually crossed. Overflow trades availability for safety only for older instants.
+        private sealed class RetiredResets
+        {
+            private const int Capacity = 8;
+            private readonly SortedSet<DateTimeOffset> _recent = [];
+            private DateTimeOffset? _compactedThrough;
+
+            internal void Add(DateTimeOffset reset)
+            {
+                if (reset <= _compactedThrough || !_recent.Add(reset) || _recent.Count <= Capacity) return;
+                _compactedThrough = _recent.Min;
+                _recent.Remove(_recent.Min);
+            }
+
+            internal string? Reason(DateTimeOffset reset) => _recent.Contains(reset) ? "callback_expired" :
+                reset <= _compactedThrough ? "callback_reset_unverified" : null;
+        }
+
         private readonly TimeProvider _clock = clock ?? TimeProvider.System;
         private Dictionary<string, Window> _windows = new(StringComparer.Ordinal);
         private readonly Dictionary<string, byte[]> _withdrawn = new(StringComparer.Ordinal);
+        private readonly Dictionary<string, RetiredResets> _retiredResets = new(StringComparer.Ordinal);
+        private readonly Dictionary<MetricId, string> _windowErrors = [];
         private string _missing = "callback_waiting";
 
         internal void Receive(ReadOnlyMemory<byte> frame, DateTimeOffset received)
         {
             try
             {
+                if (ReferenceEquals(route, Claude)) Expire(received);
                 if (frame.Length is 0 or > FrameLimit) throw new InvalidDataException();
                 var started = _clock.GetTimestamp();
                 using var doc = JsonDocument.Parse(frame, Options);
@@ -213,6 +246,26 @@ internal sealed record StatusLineRelay(string Grant, string Source, IReadOnlyLis
                     g.OrderBy(p => p.MetricId.Value, StringComparer.Ordinal).ToArray(), started), StringComparer.Ordinal);
                 // A redraw is not a new account observation. Keep each unchanged window's original
                 // receipt and expiry independently, even when another window has changed.
+                _windowErrors.Clear();
+                if (ReferenceEquals(route, Claude))
+                {
+                    foreach (var (key, window) in next)
+                    {
+                        // The normalised Claude group always contains its amount and an explicit provider reset.
+                        var reset = window.Rows.Single(row => row.Value is { Kind: MetricValueKind.DateTimeOffset })
+                            .Value!.Value.AsDateTimeOffset();
+                        string? reason;
+                        if (reset <= received)
+                        {
+                            RememberReset(key, reset);
+                            reason = "callback_expired";
+                        }
+                        else reason = _retiredResets.GetValueOrDefault(key)?.Reason(reset);
+                        if (reason is null) continue;
+                        foreach (var row in window.Rows) _windowErrors[row.MetricId] = reason;
+                        next.Remove(key);
+                    }
+                }
                 RememberWithdrawals(next);
                 foreach (var (key, window) in next)
                 {
@@ -232,8 +285,15 @@ internal sealed record StatusLineRelay(string Grant, string Source, IReadOnlyLis
             {
                 RememberWithdrawals(null);
                 _windows.Clear();
+                _windowErrors.Clear();
                 _missing = "callback_invalid";
             }
+        }
+
+        private void RememberReset(string key, DateTimeOffset reset)
+        {
+            if (!_retiredResets.TryGetValue(key, out var retired)) _retiredResets[key] = retired = new();
+            retired.Add(reset);
         }
 
         // A reset may drop a group before the next timer tick. Keep only a replay marker
@@ -266,13 +326,15 @@ internal sealed record StatusLineRelay(string Grant, string Source, IReadOnlyLis
         {
             _windows.Clear();
             _withdrawn.Clear();
+            _retiredResets.Clear();
+            _windowErrors.Clear();
             _missing = "callback_revoked";
             return Read(now);
         }
 
         private void Expire(DateTimeOffset now)
         {
-            foreach (var window in _windows.Values)
+            foreach (var (key, window) in _windows)
             {
                 var rows = window.Rows;
                 var received = rows[0].ObservedAt;
@@ -280,10 +342,14 @@ internal sealed record StatusLineRelay(string Grant, string Source, IReadOnlyLis
                 var elapsed = _clock.GetElapsedTime(window.Started);
                 var age = elapsed > wall ? elapsed : wall;
                 // Either clock can expire a receipt. A clock correction cannot extend or restore it.
-                if (wall < TimeSpan.Zero || elapsed < TimeSpan.Zero || age >= TimeSpan.FromMinutes(15) ||
-                    rows.Any(r => r.Value is { Kind: MetricValueKind.DateTimeOffset } reset &&
-                        reset.AsDateTimeOffset() - received <= age))
+                if (wall < TimeSpan.Zero || elapsed < TimeSpan.Zero || age >= TimeSpan.FromMinutes(15))
                     window.Expired = true;
+                foreach (var row in rows)
+                    if (row.Value is { Kind: MetricValueKind.DateTimeOffset } reset && reset.AsDateTimeOffset() - received <= age)
+                    {
+                        window.Expired = true;
+                        if (ReferenceEquals(route, Claude)) RememberReset(key, reset.AsDateTimeOffset());
+                    }
             }
         }
 
@@ -294,7 +360,8 @@ internal sealed record StatusLineRelay(string Grant, string Source, IReadOnlyLis
             foreach (var window in _windows.Values)
                 foreach (var row in window.Rows)
                     current[row.MetricId] = window.Expired ? Missing(row.MetricId, "callback_expired") : row;
-            return route.Descriptors.Select(d => current.GetValueOrDefault(d.Id) ?? Missing(d.Id, _missing)).ToArray();
+            return route.Descriptors.Select(d => current.GetValueOrDefault(d.Id) ??
+                Missing(d.Id, _windowErrors.GetValueOrDefault(d.Id) ?? _missing)).ToArray();
 
             MetricSnapshot Missing(MetricId id, string code) => new(id, null, now,
                 code == "callback_invalid" ? MetricState.Error : MetricState.Unavailable, MetricConfidence.Unknown, route.Source, code);
