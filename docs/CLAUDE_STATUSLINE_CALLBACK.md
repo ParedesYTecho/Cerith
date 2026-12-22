@@ -17,8 +17,9 @@ the card except the explanation under it.
 
 The Claude Desktop sign-in is separate. If the terminal sign-in has expired, Claude Code still answers
 but without limits, and the card says so. After several requests Anthropic can refuse the limits for about an hour.
-On 2026-12-22 the command, the missing limits and the explanation were verified with an installed client.
-A successful live reading was not: the terminal sign-in on that PC had expired.
+On 2026-12-22 both cases were verified with an installed 2.1.308 client. With an expired sign-in the card explained
+the missing limits. After signing in, both windows and their countdowns appeared in the real widget and their
+percentages matched the client's own report. A first run after a pause took about 22 seconds, later ones about four.
 
 ## Automatic status line reception
 
