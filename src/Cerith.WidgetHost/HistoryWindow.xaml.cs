@@ -137,23 +137,13 @@ public sealed partial class HistoryWindow : Window
         HistorySessionSeries? Detail, bool RollingP1, string? Unit, string? Import = null, int? LongestIntervalIndex = null);
 
     private static string GameLabel(HistorySessionHeader game) =>
-        $"#{game.Id}  {game.Label}    ·    {game.Start.ToLocalTime():d MMM HH:mm:ss zzz}" +
-        (game.IsOpen ? "    ·    Open record" : "");
-
-    private static string Label(HistoryMetric metric)
-    {
-        var name = $"#{metric.SeriesId}  {metric.MetricId.Value}";
-        if (metric.IsLegacy) return name + "  (legacy: identity unknown)";
-        var unit = metric.Unit is null ? "  (unit unknown)" : $"  ({metric.Unit})";
-        var window = metric.WindowDuration is { } duration ? $"  [{duration:c}]" : "";
-        return $"{name}{unit}{window}  {metric.Source ?? "source unknown"}";
-    }
+        $"{game.Label}  ·  {game.Start.ToLocalTime():d MMM, HH:mm}" + (game.IsOpen ? "  ·  in progress" : "");
 
     private static ReportData Read(string path, string? selected, HistorySessionHeader? game, DateTimeOffset from, DateTimeOffset to)
     {
         using var store = HistoryStore.OpenReader(path);
         var catalog = store.ReadCatalog(numericOnly: true);
-        var names = catalog.Select(Label).ToArray();
+        var names = MetricLabels.ForSeries(catalog);
         var games = store.ReadRecentSessions(from, to, 5).ToArray();
         var index = Array.IndexOf(names, selected);
         if (selected is null) index = ImportedHistory.DefaultSeriesIndex(catalog);
