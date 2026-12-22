@@ -207,17 +207,37 @@ internal sealed record StatusLineRelay(string Grant, string Source, IReadOnlyLis
             internal bool Expired { get; set; }
         }
 
+        // Per Claude slot, not per host clock or account. Keep bounded evidence of which provider
+        // resets we actually crossed. Overflow trades availability for safety only for older instants.
+        private sealed class RetiredResets
+        {
+            private const int Capacity = 8;
+            private readonly SortedSet<DateTimeOffset> _recent = [];
+            private DateTimeOffset? _compactedThrough;
+
+            internal void Add(DateTimeOffset reset)
+            {
+                if (reset <= _compactedThrough || !_recent.Add(reset) || _recent.Count <= Capacity) return;
+                _compactedThrough = _recent.Min;
+                _recent.Remove(_recent.Min);
+            }
+
+            internal string? Reason(DateTimeOffset reset) => _recent.Contains(reset) ? "callback_expired" :
+                reset <= _compactedThrough ? "callback_reset_unverified" : null;
+        }
+
         private readonly TimeProvider _clock = clock ?? TimeProvider.System;
         private Dictionary<string, Window> _windows = new(StringComparer.Ordinal);
         private readonly Dictionary<string, byte[]> _withdrawn = new(StringComparer.Ordinal);
-        private readonly Dictionary<string, byte[]> _arrivedExpired = new(StringComparer.Ordinal);
-        private readonly HashSet<MetricId> _expiredRows = [];
+        private readonly Dictionary<string, RetiredResets> _retiredResets = new(StringComparer.Ordinal);
+        private readonly Dictionary<MetricId, string> _windowErrors = [];
         private string _missing = "callback_waiting";
 
         internal void Receive(ReadOnlyMemory<byte> frame, DateTimeOffset received)
         {
             try
             {
+                if (ReferenceEquals(route, Claude)) Expire(received);
                 if (frame.Length is 0 or > FrameLimit) throw new InvalidDataException();
                 var started = _clock.GetTimestamp();
                 using var doc = JsonDocument.Parse(frame, Options);
@@ -226,20 +246,23 @@ internal sealed record StatusLineRelay(string Grant, string Source, IReadOnlyLis
                     g.OrderBy(p => p.MetricId.Value, StringComparer.Ordinal).ToArray(), started), StringComparer.Ordinal);
                 // A redraw is not a new account observation. Keep each unchanged window's original
                 // receipt and expiry independently, even when another window has changed.
-                _expiredRows.Clear();
+                _windowErrors.Clear();
                 if (ReferenceEquals(route, Claude))
                 {
                     foreach (var (key, window) in next)
                     {
-                        // A delayed callback must not supersede the latest usable receipt or its withdrawal marker.
-                        if (window.Rows.Any(row => row.Value is { Kind: MetricValueKind.DateTimeOffset } reset &&
-                            reset.AsDateTimeOffset() <= received))
-                            _arrivedExpired[key] = Fingerprint(window);
-                        else if (!_arrivedExpired.TryGetValue(key, out var prior) ||
-                            !prior.AsSpan().SequenceEqual(Fingerprint(window)))
-                            continue;
-
-                        foreach (var row in window.Rows) _expiredRows.Add(row.MetricId);
+                        // The normalised Claude group always contains its amount and an explicit provider reset.
+                        var reset = window.Rows.Single(row => row.Value is { Kind: MetricValueKind.DateTimeOffset })
+                            .Value!.Value.AsDateTimeOffset();
+                        string? reason;
+                        if (reset <= received)
+                        {
+                            RememberReset(key, reset);
+                            reason = "callback_expired";
+                        }
+                        else reason = _retiredResets.GetValueOrDefault(key)?.Reason(reset);
+                        if (reason is null) continue;
+                        foreach (var row in window.Rows) _windowErrors[row.MetricId] = reason;
                         next.Remove(key);
                     }
                 }
@@ -252,10 +275,7 @@ internal sealed record StatusLineRelay(string Grant, string Source, IReadOnlyLis
                     else if (_withdrawn.TryGetValue(key, out var prior) && prior.AsSpan().SequenceEqual(Fingerprint(window)))
                         next.Remove(key);
                     else
-                    {
                         _withdrawn.Remove(key);
-                        _arrivedExpired.Remove(key);
-                    }
                 }
                 _windows = next;
                 Expire(received);
@@ -265,9 +285,15 @@ internal sealed record StatusLineRelay(string Grant, string Source, IReadOnlyLis
             {
                 RememberWithdrawals(null);
                 _windows.Clear();
-                _expiredRows.Clear();
+                _windowErrors.Clear();
                 _missing = "callback_invalid";
             }
+        }
+
+        private void RememberReset(string key, DateTimeOffset reset)
+        {
+            if (!_retiredResets.TryGetValue(key, out var retired)) _retiredResets[key] = retired = new();
+            retired.Add(reset);
         }
 
         // A reset may drop a group before the next timer tick. Keep only a replay marker
@@ -300,15 +326,15 @@ internal sealed record StatusLineRelay(string Grant, string Source, IReadOnlyLis
         {
             _windows.Clear();
             _withdrawn.Clear();
-            _arrivedExpired.Clear();
-            _expiredRows.Clear();
+            _retiredResets.Clear();
+            _windowErrors.Clear();
             _missing = "callback_revoked";
             return Read(now);
         }
 
         private void Expire(DateTimeOffset now)
         {
-            foreach (var window in _windows.Values)
+            foreach (var (key, window) in _windows)
             {
                 var rows = window.Rows;
                 var received = rows[0].ObservedAt;
@@ -316,10 +342,14 @@ internal sealed record StatusLineRelay(string Grant, string Source, IReadOnlyLis
                 var elapsed = _clock.GetElapsedTime(window.Started);
                 var age = elapsed > wall ? elapsed : wall;
                 // Either clock can expire a receipt. A clock correction cannot extend or restore it.
-                if (wall < TimeSpan.Zero || elapsed < TimeSpan.Zero || age >= TimeSpan.FromMinutes(15) ||
-                    rows.Any(r => r.Value is { Kind: MetricValueKind.DateTimeOffset } reset &&
-                        reset.AsDateTimeOffset() - received <= age))
+                if (wall < TimeSpan.Zero || elapsed < TimeSpan.Zero || age >= TimeSpan.FromMinutes(15))
                     window.Expired = true;
+                foreach (var row in rows)
+                    if (row.Value is { Kind: MetricValueKind.DateTimeOffset } reset && reset.AsDateTimeOffset() - received <= age)
+                    {
+                        window.Expired = true;
+                        if (ReferenceEquals(route, Claude)) RememberReset(key, reset.AsDateTimeOffset());
+                    }
             }
         }
 
@@ -331,7 +361,7 @@ internal sealed record StatusLineRelay(string Grant, string Source, IReadOnlyLis
                 foreach (var row in window.Rows)
                     current[row.MetricId] = window.Expired ? Missing(row.MetricId, "callback_expired") : row;
             return route.Descriptors.Select(d => current.GetValueOrDefault(d.Id) ??
-                Missing(d.Id, _expiredRows.Contains(d.Id) ? "callback_expired" : _missing)).ToArray();
+                Missing(d.Id, _windowErrors.GetValueOrDefault(d.Id) ?? _missing)).ToArray();
 
             MetricSnapshot Missing(MetricId id, string code) => new(id, null, now,
                 code == "callback_invalid" ? MetricState.Error : MetricState.Unavailable, MetricConfidence.Unknown, route.Source, code);

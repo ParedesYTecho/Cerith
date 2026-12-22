@@ -250,9 +250,10 @@ public sealed class ClaudeStatusLineRelayTests
         state.Receive(Frame(At), At.AddMinutes(9));
         Assert.IsNull(state.Read(At.AddMinutes(9)).Single(row => row.MetricId == Five).Value);
         Assert.IsNotNull(state.Read(At.AddMinutes(9)).Single(row => row.MetricId == Week).Value);
-        state.Receive(Frame(At, 49m), At.AddMinutes(9));
+        state.Receive(Frame(At, 49m), At.AddMinutes(9)); // Changed amount, same reset already crossed.
+        Assert.AreEqual("callback_expired", state.Read(At.AddMinutes(9)).Single(row => row.MetricId == Five).ErrorCode);
+        state.Receive(Frame(At.AddMinutes(9), 49m), At.AddMinutes(9)); // New explicit reset, now usable.
         Assert.AreEqual(51d, state.Read(At.AddMinutes(9)).Single(row => row.MetricId == Five).Value!.Value.AsDouble());
-        state.Receive(Frame(At.AddMinutes(9), 49m), At.AddMinutes(9));
         Assert.IsTrue(state.Read(At.AddMinutes(9)).All(row => row.Value is not null));
     }
 
@@ -312,6 +313,74 @@ public sealed class ClaudeStatusLineRelayTests
             "Replaying an expired delivery after a clock correction cannot revive it either.");
         state.Receive(Frame(At.AddSeconds(-1), five: 20m), At.AddSeconds(-1));
         Assert.AreEqual(80d, state.Read(At.AddSeconds(-1)).Single(row => row.MetricId == Five).Value!.Value.AsDouble());
+    }
+
+    [TestMethod]
+    [DataRow(false)]
+    [DataRow(true)]
+    public void AResetThatWasReachedCannotReviveWithADifferentPercentage(bool expireOnRead)
+    {
+        var state = new StatusLineRelay.Receipts(Route, new MonotonicClock());
+        var basis = At.AddMinutes(-10); // five-hour reset exactly at At
+        if (expireOnRead)
+        {
+            state.Receive(Frame(basis, five: 80), At.AddSeconds(-5));
+            Assert.IsNotNull(state.Read(At.AddSeconds(-5)).Single(r => r.MetricId == Five).Value);
+            Assert.IsNull(state.Read(At).Single(r => r.MetricId == Five).Value);
+        }
+        else
+        {
+            state.Receive(Frame(basis, five: 80), At);
+            state.Receive(Frame(basis, five: 81), At.AddSeconds(2));
+        }
+
+        var corrected = At.AddSeconds(-1);
+        // Same official reset, original or changed percentage. The other window is a new, usable report.
+        foreach (var used in new[] { 80m, 82m })
+        {
+            state.Receive(Frame(basis, five: used, week: 64), corrected);
+            var rows = state.Read(corrected);
+            Assert.AreEqual("callback_expired", rows.Single(r => r.MetricId == Five).ErrorCode);
+            Assert.IsNull(rows.Single(r => r.MetricId == Five).Value);
+            Assert.AreEqual(36d, rows.Single(r => r.MetricId == Week).Value!.Value.AsDouble());
+        }
+        state.Receive(Frame(corrected, five: 0), corrected);
+        Assert.AreEqual(100d, state.Read(corrected).Single(r => r.MetricId == Five).Value!.Value.AsDouble());
+        state.Receive(Frame(basis, five: 81), corrected);
+        Assert.IsNull(state.Read(corrected).Single(r => r.MetricId == Five).Value);
+    }
+
+    [TestMethod]
+    public void AClockCorrectionCanProduceAnEarlierDistinctFutureReset()
+    {
+        var state = new StatusLineRelay.Receipts(Route, new MonotonicClock());
+        var jump = At.AddDays(100);
+        state.Receive(Frame(jump.AddMinutes(-10), five: 80), jump);
+        Assert.IsNull(state.Read(jump).Single(r => r.MetricId == Five).Value);
+        state.Receive(Frame(At, five: 40), At);
+        Assert.AreEqual(60d, state.Read(At).Single(r => r.MetricId == Five).Value!.Value.AsDouble());
+    }
+
+    [TestMethod]
+    public void ManyDistinctExpiredResetsDoNotMakeAnEvictedWindowUsable()
+    {
+        var state = new StatusLineRelay.Receipts(Route, new MonotonicClock());
+        for (var n = 0; n < 32; n++)
+        {
+            var reset = At.AddSeconds(n);
+            state.Receive(Frame(reset.AddMinutes(-10)), reset);
+        }
+        var corrected = At.AddSeconds(-1);
+        state.Receive(Frame(At.AddMinutes(-10), five: 41, week: 24), corrected);
+        var rows = state.Read(corrected);
+        Assert.IsNull(rows.Single(r => r.MetricId == Five).Value);
+        Assert.AreEqual("callback_reset_unverified", rows.Single(r => r.MetricId == Five).ErrorCode);
+        Assert.AreEqual(76d, rows.Single(r => r.MetricId == Week).Value!.Value.AsDouble());
+        state.Receive(Frame(corrected, five: 40), corrected);
+        Assert.AreEqual(60d, state.Read(corrected).Single(r => r.MetricId == Five).Value!.Value.AsDouble());
+        state.Revoke(corrected);
+        state.Receive(Frame(At.AddMinutes(-10), five: 41), corrected);
+        Assert.AreEqual(59d, state.Read(corrected).Single(r => r.MetricId == Five).Value!.Value.AsDouble());
     }
 
     [TestMethod]

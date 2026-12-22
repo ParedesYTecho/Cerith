@@ -102,13 +102,22 @@ whichever comes first. Both elapsed time and UTC enforce these limits; moving
 the wall clock back cannot extend a retained receipt. The next publication
 removes expired values. If the first callback for a window arrives at or
 after its reported reset, Cerith marks that window expired, not waiting.
-An identical redraw cannot revive an expired or withdrawn window, even
-after a clock correction. Even after an empty or invalid update the receiver keeps
-separate in-memory fingerprints of the last withdrawn usable reading and
-the last reading that arrived expired per group until
-a changed reading, revocation or shutdown. An unchanged value after signing
-back in may therefore stay hidden. A changed reading or a service restart
-can represent a new local receipt, not proof of freshness or account identity.
+Changing a percentage cannot revive a window whose reset Cerith already saw pass,
+including after the clock moves back. The callback has no renewal or reset-event
+ID: even an extraordinary refill with the same already-reached `resets_at` cannot
+be distinguished from a redraw with a different percentage. It stays unavailable
+until a distinguishable future reset is reported. For each group, Cerith remembers
+the eight latest distinct expired reset instants until permission is revoked or the
+service stops. Older instants are compacted into a per-group cutoff: after a
+large clock correction, a report at or before that cutoff stays unavailable
+(`callback_reset_unverified`), rather than being presented as fresh. A genuinely
+new future reset above that cutoff is eligible even if it precedes a later
+reset remembered after a clock jump. The other group is unaffected.
+
+A missing or invalid callback also leaves a fingerprint of the last usable
+reading withdrawn from each group. An unchanged redraw cannot restore it;
+a changed percentage before the reset may be a new local receipt, but is
+not evidence of a fresh provider observation or account identity.
 
 The last callback wins, even across terminals; there is no authenticated
 identity in this protocol. Do not mix accounts. Changed windows receive
