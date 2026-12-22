@@ -42,4 +42,4 @@ Updated 2026-12-20. Direction and release gates are in [ROADMAP](../docs/ROADMAP
 
 ## Workflow
 
-AGENTS.md is canonical. Lead selection depends on risk and available capabilities. Any capable agent can plan and implement. Use one read-only independent review for high-risk changes. Use gh with the existing Protect Main ruleset, no bypass. No product dependency on a skill, graph, hook or MCP server.
+[AGENTS.md](../AGENTS.md) is canonical. [MODEL_ROUTING.md](MODEL_ROUTING.md) covers choosing a lead, a reviewer and optional tools.
