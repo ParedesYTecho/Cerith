@@ -27,6 +27,67 @@ public sealed class AntigravityCallbackTests
         """;
 
     [TestMethod]
+    public async Task PrecisionStateReplacesOldNumberAndSurvivesCallbackWithdrawal()
+    {
+        var clock = new Clock();
+        var receipts = new StatusLineRelay.Receipts(Route, clock);
+        var exact = """{"gemini-weekly":{"remaining_fraction":0.25},"3p-5h":{"remaining_amount":0}}"""u8.ToArray();
+        var precise = """{"gemini-weekly":{"remaining_fraction":0.1234567890123456789,"reset_time":"2026-12-17T00:00:00Z"},"3p-5h":{"remaining_amount":0}}"""u8.ToArray();
+        receipts.Receive(exact, At);
+        Assert.AreEqual(25d, receipts.Read(At).Single(s => s.MetricId == Weekly).Value!.Value.AsDouble());
+
+        receipts.Receive(precise, At.AddSeconds(1));
+        var current = receipts.Read(At.AddSeconds(1)).ToDictionary(s => s.MetricId);
+        var missing = current[Weekly];
+        Assert.AreEqual(MetricState.Unavailable, missing.State);
+        Assert.IsNull(missing.Value);
+        Assert.AreEqual("precision_unrepresentable", missing.ErrorCode);
+        Assert.AreEqual(0L, current[Count].Value!.Value.AsInt64());
+        Assert.AreEqual(new DateTimeOffset(2026, 12, 17, 0, 0, 0, TimeSpan.Zero),
+            current[new MetricId("ai.antigravity-callback.quota.gemini-weekly.reset")].Value!.Value.AsDateTimeOffset());
+
+        using var wire = new MemoryStream();
+        await MetricIpcProtocol.WriteSnapshotAsync(wire, missing, Route.Descriptors.Single(d => d.Id == Weekly));
+        wire.Position = 0;
+        var (decoded, metadata) = await MetricIpcProtocol.ReadSnapshotFrameAsync(wire);
+        Assert.IsNull(decoded.Value);
+        Assert.AreEqual("precision_unrepresentable", decoded.ErrorCode);
+        Assert.AreEqual(MetricValueKind.Double, metadata!.ValueKind);
+
+        receipts.Receive("{}"u8.ToArray(), At.AddSeconds(2));
+        receipts.Receive(precise, At.AddSeconds(3));
+        Assert.AreEqual("callback_waiting", receipts.Read(At.AddSeconds(3)).Single(s => s.MetricId == Weekly).ErrorCode);
+        receipts.Receive(exact, At.AddSeconds(4));
+        Assert.AreEqual(25d, receipts.Read(At.AddSeconds(4)).Single(s => s.MetricId == Weekly).Value!.Value.AsDouble());
+    }
+
+    [TestMethod]
+    [DataRow("antigravity-cli")]
+    [DataRow("antigravity-statusline")]
+    public void OptionalImportKeepsPrecisionStatusAndSiblingReset(string grant)
+    {
+        const string bucket = """{"remaining_fraction":0.1234567890123456789,"reset_time":"2026-12-17T00:00:00Z"}""";
+        var payload = grant == "antigravity-cli"
+            ? """{"version":"1.5.29","status":"SUCCESS","command":{"name":"usage","data":{"groups":[{"buckets":[{"id":"gemini-5h","window":"5h","remaining_fraction":0.1234567890123456789,"reset_time":"2026-12-17T00:00:00Z"}]}]}}}"""
+            : """{"product":"antigravity","version":"1.5.30","quota":{"gemini-5h":""" + bucket + "}}";
+        using var input = new MemoryStream(Encoding.UTF8.GetBytes(payload));
+        using var preview = new StringWriter();
+        Assert.AreEqual(0, QuotaImport.Command(["--import", grant, "2026-12-13T11:00:00Z"], input, preview, _local, At));
+        Directory.CreateDirectory(Path.Combine(_local, "Cerith"));
+        using var commit = new MemoryStream(Encoding.UTF8.GetBytes(preview.ToString()));
+        Assert.AreEqual(0, QuotaImport.Command(["--import", grant, "--commit"], commit, TextWriter.Null, _local, At));
+        var reader = new QuotaImport.Reader(QuotaImport.Routes.Single(r => r.Grant == grant), _local);
+        var rows = reader.Read(At);
+        var left = rows.Single(s => s.MetricId.Value.EndsWith("gemini-5h.remaining", StringComparison.Ordinal));
+        Assert.AreEqual(MetricState.Unavailable, left.State);
+        Assert.AreEqual("precision_unrepresentable", left.ErrorCode);
+        Assert.IsNull(left.Value);
+        var reset = rows.Single(s => s.MetricId.Value.EndsWith("gemini-5h.reset", StringComparison.Ordinal));
+        Assert.AreEqual(MetricState.Stale, reset.State);
+        Assert.AreEqual(new DateTimeOffset(2026, 12, 17, 0, 0, 0, TimeSpan.Zero), reset.Value!.Value.AsDateTimeOffset());
+    }
+
+    [TestMethod]
     public void PreviewWaitsForActualGroupsAndWithdrawsThemWithoutInventingPercentages()
     {
         var page = QuotaPreset.Added([], [Route.Grant]).Single();

@@ -3,6 +3,7 @@
 using System;
 using System.Globalization;
 using System.Text.Json;
+using Cerith.Core;
 
 namespace Cerith.TelemetryService.Providers.AI.AntigravityCli;
 
@@ -48,13 +49,20 @@ internal static class AntigravityProjectionFields
                     CultureInfo.InvariantCulture, out var exponent) || exponent < places - 28)
                 throw new JsonException();
         }
-        // Two binary64 percentages must both stay strictly inside (0,100) for a partial
-        // bucket. Normalize genuine endpoints first: even scaled 0e-23 or 1.000... can
-        // otherwise produce 100.00000000000001 after decimal arithmetic and conversion.
-        if (value == 0m) return 0m;
-        if (value == 1m) return 1m;
-        const decimal margin = 1e-15m;
-        if (value < margin || 1m - value < margin) throw new JsonException();
         return value;
+    }
+
+    internal const string PrecisionUnavailable = "precision_unrepresentable";
+
+    internal static MetricValue? ExactPercent(decimal percent)
+    {
+        // The existing history series and wire contract use Double. Parse the decimal's
+        // spelling to get the nearest double; a direct decimal cast can miss it by one ULP.
+        var text = percent.ToString("G29", CultureInfo.InvariantCulture);
+        var number = double.Parse(text, NumberStyles.Float, CultureInfo.InvariantCulture);
+        var wire = number.ToString("R", CultureInfo.InvariantCulture);
+        // Compare decimal digits without re-rounding the wire number into System.Decimal.
+        return text == wire || JsonElement.DeepEquals(JsonElement.Parse(text), JsonElement.Parse(wire))
+            ? MetricValue.From(number) : null;
     }
 }

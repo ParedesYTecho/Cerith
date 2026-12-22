@@ -77,14 +77,16 @@ internal static class AntigravityCliProjection
                     var duration = Buckets[index].Window == "5h" ? TimeSpan.FromHours(5) : TimeSpan.FromDays(7);
                     if (left is decimal value)
                     {
-                        Add(0, MetricValue.From((double)(value * 100m)));
-                        Add(1, MetricValue.From((double)((1m - value) * 100m)));
+                        Add(0, ExactPercent(value * 100m));
+                        Add(1, ExactPercent((1m - value) * 100m));
                     }
                     if (reset is DateTimeOffset instant) Add(2, MetricValue.From(instant));
 
-                    void Add(int offset, MetricValue value) => points.Add(new MetricSnapshot(
-                        Descriptors[3 * index + offset].Id, value, observedAt, MetricState.Stale,
-                        MetricConfidence.Measured, Source) { Scope = scope, WindowDuration = duration });
+                    void Add(int offset, MetricValue? value) => points.Add(new MetricSnapshot(
+                        Descriptors[3 * index + offset].Id, value, observedAt,
+                        value is null ? MetricState.Unavailable : MetricState.Stale,
+                        value is null ? MetricConfidence.Unknown : MetricConfidence.Measured,
+                        Source, value is null ? PrecisionUnavailable : null) { Scope = scope, WindowDuration = duration });
                 }
             }
             return points;

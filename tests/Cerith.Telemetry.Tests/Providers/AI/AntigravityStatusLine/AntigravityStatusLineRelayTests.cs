@@ -144,15 +144,21 @@ public sealed class AntigravityStatusLineRelayTests
     }
 
     [TestMethod]
-    [DataRow("123456789012345678901234e-28")]
-    [DataRow("1e-15")]
-    [DataRow("0.999999999999999")]
-    public void AllSupportedFractionsRemainReadableAfterNormalization(string value)
+    [DataRow("123456789012345678901234e-28", false)]
+    [DataRow("1e-15", true)]
+    [DataRow("0.999999999999999", true)]
+    public void RelayPreservesRepresentableFractionsAndFlagsOnlyUnsupportedPercentages(string value, bool exact)
     {
         using var doc = JsonDocument.Parse(Filter(Frame.Replace("0.2500", value, StringComparison.Ordinal)));
         var rows = Relay.Project(doc.RootElement, Received, Received, new());
-        Assert.IsTrue(rows.Single(s => s.MetricId.Value.EndsWith("weekly.remaining", StringComparison.Ordinal))
-            .Value!.Value.AsDouble() is > 0 and < 100);
+        var left = rows.Single(s => s.MetricId.Value.EndsWith("weekly.remaining", StringComparison.Ordinal));
+        if (exact) Assert.IsTrue(left.Value!.Value.AsDouble() is > 0 and < 100);
+        else
+        {
+            Assert.AreEqual(MetricState.Unavailable, left.State);
+            Assert.AreEqual("precision_unrepresentable", left.ErrorCode);
+            Assert.IsNull(left.Value);
+        }
     }
 
     [TestMethod]
@@ -202,7 +208,7 @@ public sealed class AntigravityStatusLineRelayTests
     [DataRow("0.2500", "0.5,\"id\":\"gemini-5h\"")]
     [DataRow("0.2500", "0.5,\"remaining_amount\":1")]
     [DataRow("0.2500", "0.5,\"remaining_fraction\":0.6")]
-    [DataRow("0.2500", "1e-28")]
+    [DataRow("0.2500", "1e-29")]
     [DataRow("9007199254740993", "-1")]
     [DataRow("9007199254740993", "9223372036854775808")]
     [DataRow("9007199254740993", "\"private-canary\"")]
