@@ -63,7 +63,7 @@ Verification is proportional to risk. It is not a ceremony.
 - **Code, project or build change:** the tests for what you changed, once; then the Release build and the full suite, once, before pushing.
 - **Logic change:** a test that fails without the change.
 - **UI change:** run the app, look at it (light and dark, default and minimum size), attach a screenshot to the PR. Run and drive it only on a secondary monitor when one exists: screenshots and mouse or keyboard automation are allowed there without asking, but never steal focus or touch the owner's other windows.
-- **Visible change** (UI, artwork, README or other user-facing text): get a working version first, have a new reviewer in a separate context critique it as a demanding expert, then make another full pass. Two rounds at most. List in the PR what is still weak or unverified.
+- **Visible change** (UI, artwork, README or other user-facing text): get a working version first, have a new reviewer in a separate context critique it as a demanding expert, then make another full pass. Two rounds at most. Show the owner before and after screenshots taken under the same conditions, and list in the PR what is still weak or unverified.
 - **High-risk change** (concurrency, IPC, persistence and migrations, security and permissions, provider semantics or identity): one independent read-only review in a separate context. Reproduce relevant findings and recheck fixes. The reviewer can use any capable model.
 - **Performance claim:** measure it and record the number in `docs/PERFORMANCE.md`.
 
