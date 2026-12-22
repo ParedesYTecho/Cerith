@@ -221,8 +221,10 @@ public sealed class CopilotQuotaAcquirerTests
     {
         var startInfo = CreatePowerShellStartInfo("[Console]::Out.Write('x' * 65536)");
 
+        // PowerShell can need more than five seconds to start on a busy machine. The size limit,
+        // not the deadline, is under test; the child ends by itself after writing.
         var exception = await Assert.ThrowsAsync<CopilotQuotaAcquisitionException>(async () =>
-            await CopilotQuotaAcquirer.RunProcessAsync(startInfo, 1024, TimeSpan.FromSeconds(5), CancellationToken.None));
+            await CopilotQuotaAcquirer.RunProcessAsync(startInfo, 1024, TimeSpan.FromMinutes(1), CancellationToken.None));
 
         Assert.AreEqual("response_too_large", exception.ErrorCode);
     }

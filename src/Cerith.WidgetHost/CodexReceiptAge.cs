@@ -13,6 +13,7 @@ internal sealed class CodexReceiptAge(TimeProvider clock, bool reset = false)
     private TimeSpan _initialAge;
     private bool _stale;
     private DateTimeOffset? _resetAt;
+    private MetricValue? _accepted;
 
     // Age is measured from the source observation, not the time the UI subscribes.
     private TimeSpan MaximumAge =>
@@ -49,13 +50,14 @@ internal sealed class CodexReceiptAge(TimeProvider clock, bool reset = false)
         if (reset)
         {
             boundary = frame.Value.Value.AsDateTimeOffset();
-            if (_observed == frame.ObservedAt && _resetAt != boundary) return null;
         }
         else
         {
             var percentage = frame.Value.Value.AsDouble();
             if (!double.IsFinite(percentage) || percentage is < 0 or > 100) return null;
         }
+        // One observation has one value. A conflict stays hidden until a later observation.
+        if (_observed == frame.ObservedAt && !Nullable.Equals(_accepted, frame.Value)) return null;
         var age = now - frame.ObservedAt;
         if (_observed == frame.ObservedAt)
         {
@@ -69,6 +71,7 @@ internal sealed class CodexReceiptAge(TimeProvider clock, bool reset = false)
         }
 
         _resetAt = boundary;
+        _accepted = frame.Value;
         _initialAge = age;
         _start = clock.GetTimestamp();
         _reading = frame;
