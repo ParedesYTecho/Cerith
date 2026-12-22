@@ -56,7 +56,7 @@ internal sealed class CodexReceiptAge(TimeProvider clock, bool reset = false)
             var percentage = frame.Value.Value.AsDouble();
             if (!double.IsFinite(percentage) || percentage is < 0 or > 100) return null;
         }
-        // One observation has one value. A conflict stays hidden until a later observation.
+        // One observation has one value. A frame that disagrees with the accepted one shows nothing.
         if (_observed == frame.ObservedAt && !Nullable.Equals(_accepted, frame.Value)) return null;
         var age = now - frame.ObservedAt;
         if (_observed == frame.ObservedAt)
