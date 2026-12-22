@@ -223,10 +223,27 @@ internal static class CopilotQuotaParser
 
     private static double? ReadOptionalPercent(JsonElement parent, string name)
     {
-        var value = ReadOptionalNonNegativeNumber(parent, name);
-        if (value is double percent && percent > 100)
-            throw InvalidResponse();
-        return value;
+        if (!parent.TryGetProperty(name, out var value) || value.ValueKind == JsonValueKind.Null)
+            return null;
+
+        if (value.ValueKind == JsonValueKind.String)
+        {
+            // Older clients can send invariant numeric strings, including +.5 or 005.
+            var text = value.GetString()!.Trim();
+            if (!double.TryParse(text, NumberStyles.Float, CultureInfo.InvariantCulture, out _))
+                throw InvalidResponse();
+            var sign = text.StartsWith('-') ? "-" : "";
+            var unsigned = text.TrimStart('+', '-');
+            var exp = unsigned.IndexOfAny(['e', 'E']);
+            var mantissa = (exp < 0 ? unsigned : unsigned[..exp]).TrimStart('0').TrimEnd('.');
+            if (mantissa.Length == 0 || mantissa[0] == '.') mantissa = "0" + mantissa;
+            value = JsonElement.Parse(sign + mantissa + (exp < 0 ? "" : unsigned[exp..]));
+        }
+        if (value.ValueKind != JsonValueKind.Number) throw InvalidResponse();
+        if (!value.TryGetDouble(out var percent) || !double.IsFinite(percent) || percent is < 0 or > 100)
+            return null;
+        // A wire value that would serialize as a different number must not become a measured percentage.
+        return JsonElement.DeepEquals(value, JsonSerializer.SerializeToElement(percent)) ? percent : null;
     }
 
     private static DateTimeOffset? ReadAccountReset(JsonElement root)

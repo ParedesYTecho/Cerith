@@ -136,7 +136,6 @@ public sealed class CopilotQuotaParserTests
     {
         AssertParseError("response_invalid", """{"id":8642,"token_based_billing":true,"quota_snapshots":{"chat":{"unlimited":false,"credits_used":-1}}}""");
         AssertParseError("response_invalid", """{"id":8642,"token_based_billing":true,"quota_snapshots":{"chat":{"unlimited":false,"entitlement":-1}}}""");
-        AssertParseError("response_invalid", """{"id":8642,"token_based_billing":true,"quota_snapshots":{"chat":{"unlimited":false,"percent_remaining":100.1}}}""");
         AssertParseError("response_invalid", """{"id":8642,"token_based_billing":true,"quota_snapshots":{"chat":{"token_based_billing":false,"unlimited":false}}}""");
         AssertParseError("unsupported_bucket", """{"id":8642,"token_based_billing":true,"quota_snapshots":{"future_bucket":{"unlimited":false}}}""");
         AssertParseError("response_invalid", """{"id":8642,"id":8643,"token_based_billing":true}""");
@@ -177,6 +176,41 @@ public sealed class CopilotQuotaParserTests
         Assert.IsNull(quota.Buckets["chat"].ResetAt);
         Assert.AreEqual(25d, quota.Buckets["chat"].PercentRemaining);
     }
+
+    [TestMethod]
+    [DataRow("100.000000000000000001")]
+    [DataRow("12.345678901234567891")]
+    [DataRow("1e-500")]
+    [DataRow("-1e-500")]
+    [DataRow("100.1")]
+    [DataRow("-0.01")]
+    [DataRow("\"12.345678901234567891\"")]
+    public void InexactOrOutOfRangePercentWithdrawsOnlyTheAffectedMeasure(string field)
+    {
+        var quota = ParsePercent(field);
+        Assert.IsNull(quota.Buckets["chat"].PercentRemaining);
+        Assert.AreEqual(true, quota.Buckets["chat"].HasQuota);
+        Assert.AreEqual(DateTimeOffset.FromUnixTimeSeconds(1790812800), quota.Buckets["chat"].ResetAt);
+        Assert.AreEqual(31.5d, quota.Buckets["completions"].PercentRemaining);
+    }
+
+    [TestMethod]
+    [DataRow("85.400000", 85.4)]
+    [DataRow("\" +000.375e2 \"", 37.5)]
+    [DataRow("\"+.5\"", 0.5)]
+    [DataRow("\"72.\"", 72.0)]
+    [DataRow("\"8.54000e+1\"", 85.4)]
+    [DataRow("1e-5", 0.00001)]
+    [DataRow("0", 0.0)]
+    [DataRow("1e2", 100.0)]
+    public void ExactlyRoundTrippingPercentRemainsAvailable(string field, double expected) =>
+        Assert.AreEqual(expected, ParsePercent(field).Buckets["chat"].PercentRemaining);
+
+    private static CopilotQuotaReading ParsePercent(string field) => Parse("""
+        {"id":8642,"quota_snapshots":{"chat":{"unlimited":false,"has_quota":true,
+         "quota_reset_at":1790812800,"percent_remaining":FIELD},
+         "completions":{"unlimited":false,"percent_remaining":31.5}}}
+        """.Replace("FIELD", field, StringComparison.Ordinal));
 
     private static CopilotQuotaReading Parse(string json) =>
         CopilotQuotaParser.Parse(Encoding.UTF8.GetBytes(json));
