@@ -33,6 +33,12 @@ internal static class Program
                 : 2;
             return;
         }
+        if (args is ["--refresh", ..])
+        {
+            Environment.ExitCode = await ClientRefresh.CommandAsync(args,
+                Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), Environment.GetEnvironmentVariable("PATH"));
+            return;
+        }
         if (args is ["--import", ..])
         {
             Environment.ExitCode = Console.IsInputRedirected

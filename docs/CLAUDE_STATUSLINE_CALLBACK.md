@@ -1,9 +1,31 @@
-# Claude Code: automatic status line reception
+# Claude Code: plan limits on request or from the status line
+
+## Refresh on request
+
+Enable **Claude Code** in Sources, then press **Refresh** on its AI card. Cerith runs the first `claude`
+2.1.273 or later found on `PATH`, once, with `-p /usage --output-format stream-json --safe-mode` and no saved
+session. Claude Code answers this command locally: a check on 2.1.354 reported zero turns and zero cost. It asks
+Anthropic for the plan limits with its own sign-in. Cerith never reads that sign-in and never repeats the
+command on a timer. Older versions are only asked for their version, because they could treat the text as a prompt.
+
+Only the shared `session` (5h) and `weekly_all` (7d) rows of the structured `usage_report` are kept, reduced to
+the same fields as a status line update and sent over the same local pipe. A row without a reset is left out.
+Per-model rows, spend and session activity are discarded. A requested reading counts as new even if its value did
+not change, and expires after 60 minutes or at its reset. A status line redraw of the value it replaced, or one
+without limits, does not remove it. A row missing from a new report is withdrawn. A failed read changes nothing on
+the card except the explanation under it.
+
+The Claude Desktop sign-in is separate. If the terminal sign-in has expired, Claude Code still answers
+but without limits, and the card says so. After several requests Anthropic can refuse the limits for about an hour.
+On 2026-12-22 the command, the missing limits and the explanation were verified with an installed client.
+A successful live reading was not: the terminal sign-in on that PC had expired.
+
+## Automatic status line reception
 
 **An optional local callback, not a subscription query.** Checked 2026-12-13.
 After the one-time setup below Claude Code can send each status line update
 to Cerith without a manual export. The Sources checkbox alone cannot set this up.
-Cerith does not start Claude Code, submit prompts, open sessions, read credentials,
+This route does not start Claude Code, submit prompts, open sessions, read credentials,
 call an API, change settings, install a hook or run another status line command.
 
 In **Sources**, expand **Claude: Desktop or Code?** to choose a route.
@@ -30,7 +52,7 @@ does not document a second status line listener, and the
 [hook reference](https://code.claude.com/docs/en/hooks) documents a rate-limit
 error, not both subscription meters.
 
-1. In Cerith **Sources**, opt in to **Claude Code status line**
+1. In Cerith **Sources**, opt in to **Claude Code**
    (`claude-callback`) and save. Recording is a separate choice. Do not
    select **Claude status line import** instead: it only reads a file.
 2. If the slot is free and local policy allows it, configure the official
@@ -53,7 +75,7 @@ error, not both subscription meters.
    user in the same login session, a compatible client can send updates
    following its own API responses. No test prompt is needed or recommended.
    Do not add a periodic redraw to simulate fresh readings.
-4. To stop, turn off **Claude Code status line** in Cerith and save. Also
+4. To stop, turn off **Claude Code** in Cerith and save. Also
    remove only the above command from the client if you configured it. A
    still-configured command can be invoked even after its grant is off;
    it checks for the grant and matching running policy before reading stdin.
@@ -84,7 +106,7 @@ They are [plan windows shared across Claude and Claude Code](https://support.cla
 not the remaining quota of the model selected in your session. Some plans
 also have a separate weekly Fable limit. For any model-specific windows your
 plan reports, check [`/usage` in Claude Code](https://github.com/anthropics/claude-code/blob/v2.1.346/CHANGELOG.md#L6969).
-Cerith does not run that command. A missing 5h row is not a zero balance or
+Refresh runs that command but discards per-model rows. A missing 5h row is not a zero balance or
 proof that the account has no 5h limit.
 
 | MetricId prefix | Fields | Meaning |
@@ -97,7 +119,7 @@ proof that the account has no 5h limit.
 **Received** is local UTC receipt time, **not** a provider observation
 timestamp. A redraw can repeat a cached value. Identical readings do not
 refresh a window's timestamp, including when another window changes.
-Readings expire at the reported reset or 15 minutes after first receipt,
+Status line readings expire at the reported reset or 15 minutes after first receipt,
 whichever comes first. Both elapsed time and UTC enforce these limits; moving
 the wall clock back cannot extend a retained receipt. The next publication
 removes expired values. If the first callback for a window arrives at or

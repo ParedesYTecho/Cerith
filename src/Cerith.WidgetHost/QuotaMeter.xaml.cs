@@ -11,7 +11,8 @@ public sealed partial class QuotaMeter : UserControl
 
     internal void Apply(GlanceMeter meter, bool showStatus)
     {
-        LabelText.Text = meter.Label;
+        LabelText.Text = meter.Low ? meter.Label + " · low" : meter.Label;
+        VisualStateManager.GoToState(this, meter.Low ? "Low" : "Enough", false);
         ValueRun.Text = meter.Value;
         UnitRun.Text = meter.Unit;
         // Without a reported percentage there is no bar: an empty one would look like zero.

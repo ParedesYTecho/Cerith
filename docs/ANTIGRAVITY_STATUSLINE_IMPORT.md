@@ -1,4 +1,23 @@
-# Antigravity statusLine: separate snapshot, no background account reads
+# Antigravity: limits on request, status line or snapshot
+
+## Refresh on request
+
+Enable **Antigravity CLI** in Sources, then press **Refresh** on its AI card. Cerith runs the first `agy` 1.5.29 or
+later found on `PATH`, once: `agy usage --json`. Google documents the command
+[for scripts](https://antigravity.google/docs/cli/commands/usage/). A collaborator describes it as read-only, without
+a model turn, and calls a manual refresh reasonable while
+[advising against unattended polling](https://github.com/google-antigravity/antigravity-cli/issues/2053), because each
+run asks Google's server. Cerith therefore never runs it on a timer or when a view opens. The client uses its own
+sign-in; Cerith does not read it.
+
+Only the four known pools are kept, through the same filter and local pipe as the status line. A requested
+reading counts as new even if its value did not change, and expires after 60 minutes or at its reset. A redraw of
+the value it replaced, or a state without quota such as signing in, does not remove it, so press Refresh again after
+switching accounts. A failed read withdraws nothing. On 2026-12-22 agy 1.6.2 delivered live Gemini 5h and weekly readings with resets to the
+widget in about four seconds. The same issue contains an unconfirmed user report that starting `agy` can
+resume a conversation another `agy` is running; Cerith could not check it.
+
+## Status line and manual snapshots
 
 On 2026-12-13, the [official statusLine interface](https://antigravity.google/docs/cli/statusline/)
 documents a local JSON frame with `product`, CLI `version` and a quota map.
@@ -48,7 +67,7 @@ live quota endpoint are necessary.
 
 If you control the client and the custom slot is free:
 
-1. Select **Antigravity CLI status line** in Cerith Sources, then save.
+1. Select **Antigravity CLI** in Cerith Sources, then save.
    Recording is optional and separate. The checkbox alone cannot configure
    the client.
 2. In your own interactive CLI settings, use this **fragment** only, not a
@@ -106,7 +125,7 @@ buckets, and accept extra fractional zeros that do not change the instant.
 Only the reconstructed map (up to 2 KiB) enters a dedicated local,
 current-user/session pipe. The source `Antigravity.StatusLine.Callback.v1`
 uses `ai.antigravity-callback.quota.<id>` with the fields below. Empty or
-inactive events withdraw readings. Each retained group expires after 15 min
+inactive events withdraw readings. Each group received from the status line expires after 15 min
 or at its explicit reset, whichever comes first, using elapsed and wall
 time independently. An unchanged redraw cannot extend that deadline.
 As with the [Claude callback](CLAUDE_STATUSLINE_CALLBACK.md), the receiver

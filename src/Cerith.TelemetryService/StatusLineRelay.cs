@@ -31,6 +31,8 @@ internal sealed record StatusLineRelay(string Grant, string Source, IReadOnlyLis
         ClaudeStatusLineRelay.Descriptors, ClaudeStatusLineRelay.Filter, ClaudeStatusLineRelay.Project);
 
     private const int FrameLimit = 2048;
+    // Prefix of a frame read from the client on request. Unlike a redraw, an equal value is a new observation.
+    private const byte Checked = (byte)'R';
     private static readonly JsonDocumentOptions Options = new() { AllowDuplicateProperties = false, MaxDepth = 16 };
     private string Endpoint => MetricIpcProtocol.LocalPipeName + ".StatusLine.v1." + Grant;
 
@@ -84,31 +86,50 @@ internal sealed record StatusLineRelay(string Grant, string Source, IReadOnlyLis
 
     internal async Task<int> ForwardAsync(Stream input, string endpoint)
     {
+        byte[] frame;
+        var status = 0;
+        try { frame = ReadFrame(input); }
+        catch (Exception ex) when (Invalid(ex))
+        {
+            // Clear a prior reading on bad input without sending any part of the offending event.
+            frame = "null"u8.ToArray();
+            status = 2;
+        }
+        catch (IOException) { return 2; }
+        return await SendAsync(frame, endpoint) ? status : 2;
+    }
+
+    internal Task<int> ForwardCheckedAsync(byte[] frame) => ForwardCheckedAsync(frame, Endpoint);
+
+    internal async Task<int> ForwardCheckedAsync(byte[] frame, string endpoint)
+    {
+        if (frame.Length >= FrameLimit) return 2;
+        // The provider was already asked; a pipe busy with a status line must not waste that answer.
+        for (var attempt = 0; attempt < 5; attempt++)
+        {
+            if (await SendAsync([Checked, .. frame], endpoint)) return 0;
+            await Task.Delay(200);
+        }
+        return 2;
+    }
+
+    private static async Task<bool> SendAsync(byte[] frame, string endpoint)
+    {
         try
         {
-            byte[] frame;
-            var status = 0;
-            try { frame = ReadFrame(input); }
-            catch (Exception ex) when (Invalid(ex))
-            {
-                // Clear a prior reading on bad input without sending any part of the offending event.
-                frame = "null"u8.ToArray();
-                status = 2;
-            }
-
             using var pipe = new NamedPipeClientStream(".", endpoint, PipeDirection.InOut,
                 PipeOptions.Asynchronous | PipeOptions.CurrentUserOnly, TokenImpersonationLevel.Anonymous);
             using var timeout = new CancellationTokenSource(TimeSpan.FromMilliseconds(200));
             await pipe.ConnectAsync(60, timeout.Token);
-            if (!GetNamedPipeServerSessionId(pipe.SafePipeHandle, out var session) || session != CurrentSession) return 2;
+            if (!GetNamedPipeServerSessionId(pipe.SafePipeHandle, out var session) || session != CurrentSession) return false;
             var ready = new byte[1];
             await pipe.ReadExactlyAsync(ready, timeout.Token);
-            if (ready[0] != 1) return 2;
+            if (ready[0] != 1) return false;
             await pipe.WriteAsync(frame, timeout.Token);
-            return status;
+            return true;
         }
         catch (Exception ex) when (Invalid(ex) || ex is IOException or UnauthorizedAccessException or
-            OperationCanceledException or TimeoutException) { return 2; }
+            OperationCanceledException or TimeoutException) { return false; }
     }
 
     internal async Task RunAsync(MetricRegistry registry, MetricBus bus, string local, CancellationToken stop, string? endpoint = null)
@@ -203,8 +224,10 @@ internal sealed record StatusLineRelay(string Grant, string Source, IReadOnlyLis
 
     internal sealed class Receipts(StatusLineRelay route, TimeProvider? clock = null)
     {
-        private sealed record Window(MetricSnapshot[] Rows, long Started)
+        private sealed record Window(MetricSnapshot[] Rows, long Started, bool Requested)
         {
+            // A person asked for a requested reading and the card shows its age, so it may stay longer than a redraw.
+            internal TimeSpan Lifetime => TimeSpan.FromMinutes(Requested ? 60 : 15);
             internal bool Expired { get; set; }
         }
 
@@ -240,11 +263,13 @@ internal sealed record StatusLineRelay(string Grant, string Source, IReadOnlyLis
             {
                 if (ReferenceEquals(route, Claude)) Expire(received);
                 if (frame.Length is 0 or > FrameLimit) throw new InvalidDataException();
+                var requested = frame.Span[0] == Checked;
+                if (requested) frame = frame[1..];
                 var started = _clock.GetTimestamp();
                 using var doc = JsonDocument.Parse(frame, Options);
                 var projected = route.Project(doc.RootElement, received, received, new());
                 var next = projected.GroupBy(Slot).ToDictionary(g => g.Key, g => new Window(
-                    g.OrderBy(p => p.MetricId.Value, StringComparer.Ordinal).ToArray(), started), StringComparer.Ordinal);
+                    g.OrderBy(p => p.MetricId.Value, StringComparer.Ordinal).ToArray(), started, requested), StringComparer.Ordinal);
                 // A redraw is not a new account observation. Keep each unchanged window's original
                 // receipt and expiry independently, even when another window has changed.
                 _windowErrors.Clear();
@@ -267,14 +292,28 @@ internal sealed record StatusLineRelay(string Grant, string Source, IReadOnlyLis
                         next.Remove(key);
                     }
                 }
+                // A status line omits limits before its first response. That says nothing about a reading a person asked for.
+                Expire(received);
+                if (!requested)
+                    foreach (var (key, window) in _windows)
+                        if (window is { Requested: true, Expired: false }) next.TryAdd(key, window);
                 RememberWithdrawals(next);
                 foreach (var (key, window) in next)
                 {
-                    if (_windows.TryGetValue(key, out var old) &&
-                        window.Rows.Select(Reading).SequenceEqual(old.Rows.Select(Reading)))
-                        next[key] = old;
+                    var old = _windows.GetValueOrDefault(key);
+                    var same = old is not null && window.Rows.Select(Reading).SequenceEqual(old.Rows.Select(Reading));
+                    if (requested)
+                    {
+                        // An idle session can still redraw the value this reading replaced.
+                        if (old is not null && !same) _withdrawn[key] = Fingerprint(old);
+                    }
+                    else if (same)
+                        next[key] = old!;
                     else if (_withdrawn.TryGetValue(key, out var prior) && prior.AsSpan().SequenceEqual(Fingerprint(window)))
-                        next.Remove(key);
+                    {
+                        if (old is { Requested: true, Expired: false }) next[key] = old;
+                        else next.Remove(key);
+                    }
                     else
                         _withdrawn.Remove(key);
                 }
@@ -346,7 +385,7 @@ internal sealed record StatusLineRelay(string Grant, string Source, IReadOnlyLis
                 var elapsed = _clock.GetElapsedTime(window.Started);
                 var age = elapsed > wall ? elapsed : wall;
                 // Either clock can expire a receipt. A clock correction cannot extend or restore it.
-                if (wall < TimeSpan.Zero || elapsed < TimeSpan.Zero || age >= TimeSpan.FromMinutes(15))
+                if (wall < TimeSpan.Zero || elapsed < TimeSpan.Zero || age >= window.Lifetime)
                     window.Expired = true;
                 foreach (var row in rows)
                     if (row.Value is { Kind: MetricValueKind.DateTimeOffset } reset && reset.AsDateTimeOffset() - received <= age)

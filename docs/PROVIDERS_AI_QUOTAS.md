@@ -21,7 +21,10 @@ free-model request allowance. It is not a credit or a model-availability check.
 The [Mistral API and Vibe Code](MISTRAL_BILLING.md) organization budget reader
 uses a separate grant, credential, header and endpoint. Neither enables the other.
 
-### Local status line updates
+### Claude Code and Antigravity CLI
+
+**Refresh** on an AI card asks the signed-in client once; see [Claude Code](CLAUDE_STATUSLINE_CALLBACK.md#refresh-on-request),
+[Antigravity](ANTIGRAVITY_STATUSLINE_IMPORT.md#refresh-on-request) and D-040. The status line is a second, optional way in.
 
 The optional [Claude Code callback](CLAUDE_STATUSLINE_CALLBACK.md) accepts
 shared 5h and 7d windows after separate setup. It timestamps receipt, not

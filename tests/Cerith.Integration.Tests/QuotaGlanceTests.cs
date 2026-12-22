@@ -103,7 +103,7 @@ public sealed class QuotaGlanceTests
         Percent("ai.codex.quota.secondary.remaining", null, MetricState.Error, code: "rate_limited");
         var card = Card("codex");
         Assert.AreEqual((MetricState.Error, "Error · Rate limit reached", 0), (card.State, card.Status, card.Meters.Length));
-        Assert.AreEqual(AntigravityPreview.Waiting, Card("antigravity-callback").Status);
+        Assert.AreEqual("No reading yet", Card("antigravity-callback").Status);
     }
 
     [TestMethod]
@@ -114,7 +114,20 @@ public sealed class QuotaGlanceTests
         Percent(quota + "gemini-5h.remaining", null, MetricState.Unavailable, source: agy, code: "callback_expired");
         var card = Card("antigravity-callback");
         Assert.AreEqual("93", card.Meters.Single().Value);
-        Assert.AreEqual("Stale · 4\u00a0min ago", card.Status);
+        Assert.AreEqual("Received 4\u00a0min ago", card.Status);
+    }
+
+    [TestMethod]
+    [DataRow("codex", "ai.codex.quota.primary.remaining", 10d, true)]
+    [DataRow("codex", "ai.codex.quota.primary.remaining", 10.1, false)]
+    [DataRow("command-code", "ai.commandcode.quota.5h.used_percent", 90d, true)]
+    [DataRow("command-code", "ai.commandcode.quota.5h.used_percent", 8d, false)]
+    public void AnAllowanceIsLowFromTenPercentLeft(string grant, string id, double value, bool low)
+    {
+        Percent(id, value);
+        var meter = Card(grant).Meters.Single();
+        Assert.AreEqual(low, meter.Low);
+        Assert.AreEqual(low, meter.AccessibleName.Contains(", low,", StringComparison.Ordinal));
     }
 
     [TestMethod]

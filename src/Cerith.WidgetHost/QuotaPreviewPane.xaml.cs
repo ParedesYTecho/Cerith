@@ -38,7 +38,7 @@ public sealed partial class QuotaPreviewPane : UserControl
                 Scroll.ChangeView(null, 0, null, true);
                 var antigravity = preset.Grant == "antigravity-callback";
                 Hint.Text = antigravity ? AntigravityPreview.Setup : ManualQuota.IsCallbackGrant(preset.Grant)
-                    ? "The CLI status line needs separate setup. This preview does not change your layout."
+                    ? "Press Refresh on the Claude Code card in AI, or set up the optional status line in Sources. Needs Claude Code 2.1.273 or later."
                     : "Temporary preview. Your widget layout stays unchanged.";
                 Waiting.Text = antigravity ? AntigravityPreview.Waiting : "Waiting for readings.";
                 Waiting.Visibility = Visibility.Visible;

@@ -9,11 +9,16 @@ using Cerith.Core;
 namespace Cerith.WidgetHost;
 
 internal sealed record GlanceMeter(string Label, string Value, string Unit, double? Percent, string? Reset, string? ResetExact,
-    MetricState State, string Status, string AccessibleName);
+    MetricState State, string Status, string AccessibleName, bool Low = false);
 
 // One enabled source as the AI overview shows it. Status is set when it applies to every meter.
 internal sealed record GlanceCard(string Title, MetricState State, string? Status, ImmutableArray<GlanceMeter> Meters)
 {
+    internal DateTimeOffset? Newest { get; private init; }
+
+    // At or below this share an allowance is about to run out. The bar and the label both say so.
+    private const double LowPercent = 10;
+
     internal static GlanceCard Waiting(string title, string status = "Waiting for readings") =>
         new(title, MetricState.Unavailable, status, []);
 
@@ -27,6 +32,7 @@ internal sealed record GlanceCard(string Title, MetricState State, string? Statu
             : (AntigravityPreview?)null;
         var rows = callback?.Rows ?? page.VisibleRows(i => snapshot(i)?.Value is not null);
         var meters = ImmutableArray.CreateBuilder<GlanceMeter>();
+        DateTimeOffset? newest = null;
         foreach (var row in rows)
         {
             // A registered descriptor is needed for the unit; until it arrives the source is still waiting.
@@ -34,15 +40,21 @@ internal sealed record GlanceCard(string Title, MetricState State, string? Statu
             var reset = ResetFor(row) is { } date && page.CanDisplay(date, descriptor(date)) && snapshot(date) is { } reported
                 ? Reset(descriptor(date), reported) : null;
             meters.Add(Meter(descriptor(row)!, reading, reset));
+            if (reading.Value is not null && !(reading.ObservedAt <= newest)) newest = reading.ObservedAt;
         }
-        if (callback?.Notice is { } notice && meters.Count == 0) return Waiting(page.Label, notice);
-        if (meters.Count == 0) return Waiting(page.Label);
+        if (meters.Count == 0)
+        {
+            if (!ManualQuota.IsCallbackGrant(page.Grant)) return Waiting(page.Label);
+            var codes = Enumerable.Range(0, page.Composition.Rows.Length).Select(i => snapshot(i)?.ErrorCode).ToArray();
+            return Waiting(page.Label, codes.Contains("callback_invalid") ? "The last update was not valid"
+                : codes.Contains("callback_revoked") ? "Disabled" : codes.Contains("callback_expired") ? "Reading expired" : "No reading yet");
+        }
         var first = meters[0];
         var shared = meters.All(m => m.State == first.State && m.Status == first.Status);
         // Several empty meters with one explanation say no more than the explanation itself.
         var empty = shared && meters.All(m => m.State is not (MetricState.Fresh or MetricState.Stale or MetricState.Unlimited));
         return new(page.Label, first.State, shared ? first.Status : null,
-            empty ? [] : meters.ToImmutable());
+            empty ? [] : meters.ToImmutable()) { Newest = newest };
 
         // Only the date the source reports for this same allowance; never another window's.
         int? ResetFor(int row)
@@ -71,7 +83,8 @@ internal sealed record GlanceCard(string Title, MetricState State, string? Statu
             var spec = new MetricPresentationSpec(meter.Id, meter.Unit == "%" ? "0" : "0.##", MetricPresentationStyle.Glance);
             var shown = MetricPresentation.Create(spec, meter, reading, timeZone, culture);
             var status = shown.StateText;
-            if (reading.State == MetricState.Stale) status = $"Stale · {Age(now - reading.ObservedAt)}";
+            var received = reading.State == MetricState.Stale && ManualQuota.IsCallback(meter.Id, reading.Source);
+            if (reading.State == MetricState.Stale) status = (received ? "Received " : "Stale · ") + Age(now - reading.ObservedAt);
             if (shown.ConfidenceText == nameof(MetricConfidence.Estimated)) status += " · Estimated";
             var number = shown.ValueText;
             var unit = "";
@@ -83,10 +96,17 @@ internal sealed record GlanceCard(string Title, MetricState State, string? Statu
             }
             // An older date must not borrow the freshness of the amount above it.
             if (reset is { } old && old.Stale && reading.State == MetricState.Fresh) reset = old with { Text = old.Text + " · stale" };
-            var name = $"{page.Label}, {meter.DisplayName}, {number}{unit}, " +
-                (reset is { } date ? $"{date.Text}, {date.Exact}, " : "") + $"{status}, {shown.ConfidenceText}";
+            var percent = MetricPresentation.ReportedPercent(meter, reading);
+            var low = MetricLabels.Balance(meter.Id) switch
+            {
+                "left" => percent <= LowPercent,
+                "used" => percent >= 100 - LowPercent,
+                _ => false
+            };
+            var name = $"{page.Label}, {meter.DisplayName}, {number}{unit}, {(low ? "low, " : "")}" +
+                (reset is { } date ? $"{date.Text}, {date.Exact}, " : "") + $"{status}, {(received ? "Stale, " : "")}{shown.ConfidenceText}";
             return new(MetricLabels.Meter(meter.Id, meter.DisplayName, reading.WindowDuration), number, unit,
-                MetricPresentation.ReportedPercent(meter, reading), reset?.Text, reset?.Exact, reading.State, status, name);
+                percent, reset?.Text, reset?.Exact, reading.State, status, name, low);
         }
     }
 

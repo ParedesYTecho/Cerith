@@ -295,7 +295,13 @@ public sealed partial class MainWindow : Window
         if (!_glanceCards.Select(c => c.Page).SequenceEqual(pages))
         {
             _glanceCards.Clear();
-            foreach (var page in pages) _glanceCards.Add((page, new QuotaCard()));
+            foreach (var page in pages)
+            {
+                var card = new QuotaCard();
+                if (ClientReading.Name(page.Grant) is { } client)
+                    card.AllowRefresh(client, () => ClientReading.RequestAsync(_supervisor.ServicePath, page.Grant, client));
+                _glanceCards.Add((page, card));
+            }
             ClearGlance("Waiting for readings");
         }
         // Layout rows the cards do not cover, such as activity or an import, keep their own readout below.
