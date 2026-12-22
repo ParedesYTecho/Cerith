@@ -11,10 +11,10 @@
                 <ResourceDictionary x:Key="Light">
                     <SolidColorBrush x:Key="CerithSurfaceBrush" Color="#F3F3F3" />
                     <SolidColorBrush x:Key="CerithCardBrush" Color="#FFFFFF" />
-                    <SolidColorBrush x:Key="CerithCardStrokeBrush" Color="#E3E3E3" />
+                    <SolidColorBrush x:Key="CerithCardStrokeBrush" Color="#D6D6D6" />
                     <SolidColorBrush x:Key="CerithTextBrush" Color="#1A1A1A" />
-                    <SolidColorBrush x:Key="CerithMutedTextBrush" Color="#5C5C5C" />
-                    <SolidColorBrush x:Key="CerithSeparatorBrush" Color="#E3E3E3" />
+                    <SolidColorBrush x:Key="CerithMutedTextBrush" Color="#5D5D5D" />
+                    <SolidColorBrush x:Key="CerithSeparatorBrush" Color="#D1D1D1" />
                     <SolidColorBrush x:Key="CerithAccentBrush" Color="#005FB8" />
                     <SolidColorBrush x:Key="CerithLiveBrush" Color="#0F7B0F" />
                     <SolidColorBrush x:Key="CerithStaleBrush" Color="#9D5D00" />
@@ -29,8 +29,8 @@
                     <SolidColorBrush x:Key="CerithSeparatorBrush" Color="#363636" />
                     <SolidColorBrush x:Key="CerithAccentBrush" Color="#60CDFF" />
                     <SolidColorBrush x:Key="CerithLiveBrush" Color="#6CCB5F" />
-                    <SolidColorBrush x:Key="CerithStaleBrush" Color="#F2B544" />
-                    <SolidColorBrush x:Key="CerithErrorBrush" Color="#FF6B6B" />
+                    <SolidColorBrush x:Key="CerithStaleBrush" Color="#FCB840" />
+                    <SolidColorBrush x:Key="CerithErrorBrush" Color="#FF99A4" />
                 </ResourceDictionary>
             </ResourceDictionary.ThemeDictionaries>
 

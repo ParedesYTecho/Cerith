@@ -24,6 +24,7 @@
                     <VisualState.Setters>
                         <Setter Target="StateDot.Fill" Value="{ThemeResource CerithSeparatorBrush}" />
                         <Setter Target="ValueText.Foreground" Value="{ThemeResource CerithMutedTextBrush}" />
+                        <Setter Target="LabelText.Opacity" Value="0.7" />
                     </VisualState.Setters>
                 </VisualState>
             </VisualStateGroup>

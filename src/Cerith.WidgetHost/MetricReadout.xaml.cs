@@ -16,6 +16,7 @@ public sealed partial class MetricReadout : UserControl
     private readonly MetricPresentationSpec _spec;
     private readonly MetricSparklineSequence? _trend;
     private MetricPresentationResult? _lastPresentation;
+    private string? _fullName;
     private readonly bool _offerPreview;
     private bool _tightOverview;
     private Size _overviewRoom;
@@ -50,7 +51,7 @@ public sealed partial class MetricReadout : UserControl
             ReadoutRoot.CornerRadius = new CornerRadius(8);
             Margin = new Thickness(0, 0, 0, 8);
             ValueText.MinWidth = 76;
-            ValueText.FontSize = 26;
+            ValueText.FontSize = 28;
             ValueText.FontWeight = Microsoft.UI.Text.FontWeights.SemiBold;
             Loaded += (_, _) => DrawTrend();
         }
@@ -96,7 +97,8 @@ public sealed partial class MetricReadout : UserControl
         var presentation = MetricPresentation.Create(_spec, subscription);
         var fullName = subscription.Descriptor?.DisplayName ?? _spec.MetricId.Value;
         var label = MetricLabels.For(_spec.MetricId, subscription.Descriptor?.DisplayName, subscription.Snapshot?.WindowDuration);
-        if (_lastPresentation == presentation && LabelText.Text == label) return;
+        if (_lastPresentation == presentation && LabelText.Text == label && _fullName == fullName) return;
+        _fullName = fullName;
         _lastPresentation = presentation;
         LabelText.Text = label;
         // The unit is shown smaller beside the number; the accessible name keeps the full text.
@@ -105,6 +107,9 @@ public sealed partial class MetricReadout : UserControl
         ValueRun.Text = hasUnit ? presentation.ValueText[..^(unit!.Length + 1)] : presentation.ValueText;
         UnitRun.Text = hasUnit ? " " + unit : "";
         var showConfidence = subscription.Snapshot is { Value: not null } or { Confidence: not MetricConfidence.Unknown };
+        // A measured reading is the norm; name the confidence only when it is something else.
+        // The accessible name below always includes it.
+        showConfidence &= presentation.ConfidenceText != nameof(MetricConfidence.Measured);
         StateText.Text = _trend is not null && showConfidence
             ? $"{presentation.StateText} · {presentation.ConfidenceText}" : presentation.StateText;
         ToolTipService.SetToolTip(StateText, subscription.Snapshot?.ErrorCode);
