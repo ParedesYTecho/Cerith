@@ -3,6 +3,7 @@
 using System;
 using System.Buffers.Binary;
 using System.IO;
+using System.Linq;
 using System.Text;
 using System.Threading;
 using System.Threading.Tasks;
@@ -40,9 +41,9 @@ public sealed class MetricPresentationTests
             await using var reader = client.ReadSnapshotsAsync(stop.Token).GetAsyncEnumerator();
             var scope = new MetricScope();
             var time = DateTimeOffset.UnixEpoch;
-            await Check(TimeSpan.FromHours(5), "Fresh · 5 h window", 1);
-            await Check(TimeSpan.FromHours(5), "Fresh · 5 h window", 2);
-            await Check(TimeSpan.FromDays(7), "Fresh · 7 d window", 1);
+            await Check(TimeSpan.FromHours(5), "Fresh · 5\u00a0h\u00a0window", 1);
+            await Check(TimeSpan.FromHours(5), "Fresh · 5\u00a0h\u00a0window", 2);
+            await Check(TimeSpan.FromDays(7), "Fresh · 7\u00a0d\u00a0window", 1);
             await Check(null, "Fresh", 1);
 
             async Task Check(TimeSpan? duration, string expected, int retained)
@@ -99,7 +100,7 @@ public sealed class MetricPresentationTests
 
     [TestMethod]
     [DataRow("route_unsupported", "Error · Unsupported connection")]
-    [DataRow("history_disabled", "Error · History is disabled")]
+    [DataRow("history_disabled", "Error · Could not open history")]
     [DataRow("rate_limited", "Error · Rate limit reached")]
     public void ExplainCommonFailuresWithoutInventingValues(string code, string expected)
     {
@@ -107,6 +108,60 @@ public sealed class MetricPresentationTests
             Snapshot(MetricState.Error, MetricConfidence.Unknown, null, "source", code));
         Assert.AreEqual(expected, result.StateText);
         Assert.AreEqual("—", result.ValueText);
+    }
+
+    [TestMethod]
+    [DataRow("cache_expired", "Cached reading expired")]
+    [DataRow("reset_elapsed", "Reported reset time passed")]
+    public void ValidCodexWithdrawalExplainsWhyButNeverDisplaysAValue(string code, string expected)
+    {
+        foreach (var idValue in new[]
+        {
+            "ai.codex.quota.primary.remaining", "ai.codex.quota.secondary.remaining",
+            "ai.codex.quota.primary.reset", "ai.codex.quota.secondary.reset"
+        })
+        {
+            var id = new MetricId(idValue);
+            var view = MetricPresentation.Create(new(id, "0.0"), null,
+                new(id, null, DateTimeOffset.UnixEpoch, MetricState.Unavailable, MetricConfidence.Unknown,
+                    "Codex.Usage.ReadOnly.v1", code));
+
+            Assert.AreEqual(expected, view.StateText, idValue);
+            Assert.AreEqual("—", view.ValueText);
+            Assert.AreEqual(MetricState.Unavailable, view.State);
+            Assert.AreEqual("Unknown", view.ConfidenceText);
+        }
+    }
+
+    [TestMethod]
+    [DataRow("ai.codex.quota.primary.remaining", "Codex.Usage.ReadOnly.v1", null, MetricState.Unavailable, "Unavailable")]
+    [DataRow("ai.codex.quota.primary.remaining", "Codex.Usage.ReadOnly.v1", "reset_elapsed_extra", MetricState.Unavailable, "Unavailable")]
+    [DataRow("ai.codex.quota.primary.remaining", "Codex.Usage.Other.v1", "reset_elapsed", MetricState.Unavailable, "Unavailable")]
+    [DataRow("ai.codex.quota.primary.remaining.other", "Codex.Usage.ReadOnly.v1", "cache_expired", MetricState.Unavailable, "Unavailable")]
+    [DataRow("ai.codex.quota.ordinary_usage_allowed", "Codex.Usage.ReadOnly.v1", "reset_elapsed", MetricState.Unavailable, "Unavailable")]
+    [DataRow("ai.codex.quota.banked_resets.available", "Codex.Usage.ReadOnly.v1", "cache_expired", MetricState.Unavailable, "Unavailable")]
+    [DataRow("ai.codex.quota.primary.remaining", "Codex.Usage.ReadOnly.v1", "reset_elapsed", MetricState.Error, "Error · reset_elapsed")]
+    [DataRow("ai.codex.quota.secondary.reset", "Codex.Usage.ReadOnly.v1", "source_disagreement", MetricState.Fresh, "Fresh")]
+    [DataRow("ai.codex.quota.primary.remaining", "Codex.Usage.ReadOnly.v1", "offline", MetricState.Stale, "Stale")]
+    public void UnrelatedCodexStatusesKeepTheirOwnMeaning(string idValue, string source, string? code,
+        MetricState state, string expected)
+    {
+        var id = new MetricId(idValue);
+        MetricValue? value = state switch
+        {
+            MetricState.Fresh => MetricValue.From(DateTimeOffset.UnixEpoch.AddDays(1)),
+            MetricState.Stale => MetricValue.From(0d),
+            _ => null
+        };
+        var view = MetricPresentation.Create(new(id, "0.0"), null,
+            new(id, value, DateTimeOffset.UnixEpoch, state,
+                value.HasValue ? MetricConfidence.Measured : MetricConfidence.Unknown, source, code));
+
+        Assert.AreEqual(expected, view.StateText);
+        Assert.AreEqual(state, view.State);
+        if (!value.HasValue) Assert.AreEqual("—", view.ValueText);
+        if (state == MetricState.Stale) Assert.AreEqual("0.0", view.ValueText);
+        if (state == MetricState.Fresh) Assert.AreNotEqual("—", view.ValueText);
     }
 
     [TestMethod]
@@ -118,7 +173,69 @@ public sealed class MetricPresentationTests
             new MetricSnapshot(id, MetricValue.From(reset), reset.AddHours(-1), MetricState.Stale, MetricConfidence.Measured)
             { WindowDuration = TimeSpan.FromMinutes(90) });
         Assert.AreEqual(reset.ToLocalTime().ToString("d MMM yyyy HH:mm:ss zzz"), result.ValueText);
-        Assert.AreEqual("Stale · 90 min window", result.StateText);
+        Assert.AreEqual("Stale · 90\u00a0min\u00a0window", result.StateText);
+        Assert.IsNull(result.ValueDetails, "Generic timestamps retain the default presentation.");
+    }
+
+    [TestMethod]
+    public void ReportedResetUsesLocalDayAndKeepsExactTimeSeparateFromReceiptAge()
+    {
+        var zone = TimeZoneInfo.FindSystemTimeZoneById("Romance Standard Time");
+        var spanish = System.Globalization.CultureInfo.GetCultureInfo("es-ES");
+        var observed = new DateTimeOffset(2026, 12, 31, 22, 59, 0, TimeSpan.Zero);
+        var reset = new DateTimeOffset(2026, 12, 31, 23, 10, 23, TimeSpan.Zero).AddTicks(123);
+        var id = new MetricId("ai.codex.quota.primary.reset");
+        var descriptor = new MetricDescriptor(id, "Codex reset", "timestamp", MetricValueKind.DateTimeOffset);
+        var spec = new MetricPresentationSpec(id, "0.00", MetricPresentationStyle.QuotaReset);
+        var sample = new MetricSnapshot(id, MetricValue.From(reset), observed, MetricState.Stale, MetricConfidence.Measured)
+            { WindowDuration = TimeSpan.FromHours(5) };
+
+        var view = MetricPresentation.Create(spec, descriptor, sample, zone, spanish);
+        var month = spanish.DateTimeFormat.MonthGenitiveNames[0];
+        var shortMonth = spanish.DateTimeFormat.AbbreviatedMonthGenitiveNames[0];
+        Assert.AreEqual($"1 {shortMonth} 2027, 00:10:23", view.ValueText);
+        Assert.AreEqual($"1 {month} 2027 00:10:23.0000123 UTC+01:00", view.ValueDetails);
+        Assert.AreEqual("Stale · 5\u00a0h\u00a0window", view.StateText);
+
+        var next = new MetricSnapshot(id, MetricValue.From(reset.AddTicks(1)), observed, MetricState.Stale, MetricConfidence.Measured)
+            { WindowDuration = TimeSpan.FromHours(5) };
+        var changed = MetricPresentation.Create(spec, descriptor, next, zone, spanish);
+        Assert.AreEqual(view.ValueText, changed.ValueText);
+        Assert.AreNotEqual(view, changed, "The accessible exact time must not be skipped when the short text is unchanged.");
+
+        var withdrawn = MetricPresentation.Create(spec, descriptor,
+            new(id, null, observed, MetricState.Unavailable, MetricConfidence.Unknown), zone, spanish);
+        Assert.AreEqual("—", withdrawn.ValueText);
+        Assert.IsNull(withdrawn.ValueDetails);
+    }
+
+    [TestMethod]
+    [DataRow(0, "+02:00", "ai.claude-callback.quota.five_hour.reset")]
+    [DataRow(1, "+01:00", "ai.antigravity-callback.quota.gemini-weekly.reset")]
+    public void ReportedResetDisambiguatesRepeatedLocalHour(int utcHour, string offset, string metricId)
+    {
+        var zone = TimeZoneInfo.FindSystemTimeZoneById("Romance Standard Time");
+        var english = System.Globalization.CultureInfo.GetCultureInfo("en-US");
+        var reset = new DateTimeOffset(2026, 10, 25, utcHour, 15, 0, TimeSpan.Zero);
+        var id = new MetricId(metricId);
+        var descriptor = new MetricDescriptor(id, "Reset", "timestamp", MetricValueKind.DateTimeOffset);
+        var snapshot = new MetricSnapshot(id, MetricValue.From(reset), reset.AddHours(-1),
+            MetricState.Fresh, MetricConfidence.Measured);
+        var view = MetricPresentation.Create(new(id, "0.00", MetricPresentationStyle.QuotaReset),
+            descriptor, snapshot, zone, english);
+        Assert.AreEqual($"25 Oct, 02:15 {offset}", view.ValueText);
+        Assert.AreEqual($"25 October 2026 02:15:00 UTC{offset}", view.ValueDetails);
+    }
+
+    [TestMethod]
+    public void OnlyDeclaredQuotaResetRowsOptIntoCompactFormatting()
+    {
+        var codex = QuotaPreset.Added([], ["codex"]).Single();
+        var cursor = QuotaPreset.Added([], ["cursor"]).Single();
+        var qoder = QuotaPreset.Added([], ["qoder-cn"]).Single();
+        Assert.AreEqual(2, Enumerable.Range(0, codex.Composition.Rows.Length).Count(codex.IsResetRow));
+        Assert.AreEqual(1, Enumerable.Range(0, cursor.Composition.Rows.Length).Count(cursor.IsResetRow));
+        Assert.IsFalse(Enumerable.Range(0, qoder.Composition.Rows.Length).Any(qoder.IsResetRow));
     }
 
     [TestMethod]

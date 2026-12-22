@@ -20,11 +20,11 @@ using Microsoft.Win32.SafeHandles;
 namespace Cerith.TelemetryService;
 
 internal sealed record StatusLineRelay(string Grant, string Source, IReadOnlyList<MetricDescriptor> Descriptors,
-    Func<JsonElement, byte[]> Filter,
+    Func<JsonElement, DateTimeOffset, byte[]> Filter,
     Func<JsonElement, DateTimeOffset, DateTimeOffset, MetricScope, IReadOnlyList<MetricSnapshot>> Project)
 {
     internal static readonly StatusLineRelay Antigravity = new("antigravity-callback", AntigravityStatusLineRelay.Source,
-        AntigravityStatusLineRelay.Descriptors, AntigravityStatusLineRelay.Filter, AntigravityStatusLineRelay.Project);
+        AntigravityStatusLineRelay.Descriptors, static (raw, _) => AntigravityStatusLineRelay.Filter(raw), AntigravityStatusLineRelay.Project);
 
     internal static readonly StatusLineRelay Claude = new("claude-callback", ClaudeStatusLineRelay.Source,
         ClaudeStatusLineRelay.Descriptors, ClaudeStatusLineRelay.Filter, ClaudeStatusLineRelay.Project);
@@ -66,7 +66,7 @@ internal sealed record StatusLineRelay(string Grant, string Source, IReadOnlyLis
         return ReferenceEquals(this, Antigravity) && !claimed() ? 0 : 2;
     }
 
-    internal byte[] ReadFrame(Stream input)
+    internal byte[] ReadFrame(Stream input, DateTimeOffset? observedAt = null)
     {
         var bytes = new byte[256 * 1024 + 1];
         try
@@ -74,7 +74,7 @@ internal sealed record StatusLineRelay(string Grant, string Source, IReadOnlyLis
             var count = input.ReadAtLeast(bytes, bytes.Length, throwOnEndOfStream: false);
             if (count == bytes.Length) throw new InvalidDataException();
             using var doc = JsonDocument.Parse(bytes.AsMemory(0, count), Options);
-            var frame = Filter(doc.RootElement);
+            var frame = Filter(doc.RootElement, observedAt ?? DateTimeOffset.UtcNow);
             if (frame.Length is 0 or > FrameLimit) throw new InvalidDataException();
             return frame;
         }

@@ -6,13 +6,15 @@ using Cerith.Core;
 
 namespace Cerith.TelemetryService;
 
+internal readonly record struct PresentMonDisplayBounds(long StartQpc, long EndQpc);
+
 internal sealed class PresentMonIntervalWindow(long frequency, int capacity)
 {
     internal const string Unverified = "display_interval_window_unverified";
     internal const string Unsupported = "display_interval_source_unsupported";
     internal const double MaxIntervalMilliseconds = 2000;
 
-    private readonly Queue<(long End, double Milliseconds)> _intervals = new();
+    private readonly Queue<(long Start, long End, double Milliseconds)> _intervals = new();
     private readonly long _recent = checked(2 * frequency);
     private readonly long _fresh = frequency * 3 / 4;
     private ulong _chain;
@@ -90,6 +92,7 @@ internal sealed class PresentMonIntervalWindow(long frequency, int capacity)
             Reject(Unverified);
             return;
         }
+        var previousScreen = _last;
         _last = screen;
         while (_intervals.TryPeek(out var oldest) && oldest.End <= screen - frequency) _intervals.Dequeue();
         if (_intervals.Count >= capacity)
@@ -97,16 +100,16 @@ internal sealed class PresentMonIntervalWindow(long frequency, int capacity)
             Reject(Unverified);
             return;
         }
-        _intervals.Enqueue((screen, interval));
+        _intervals.Enqueue((previousScreen, screen, interval));
         _added = true;
     }
 
-    internal (MetricState State, double? Rate, double? Mean, double? Maximum, string? Code, TimeSpan? Age) Read(long completedAt)
+    internal (MetricState State, double? Rate, double? Mean, double? Maximum, string? Code, TimeSpan? Age, PresentMonDisplayBounds? Bounds) Read(long completedAt)
     {
-        if (_rejected is string reason) return (MetricState.Unavailable, null, null, null, reason, null);
+        if (_rejected is string reason) return (MetricState.Unavailable, null, null, null, reason, null, null);
         if (!_added || _intervals.Count < 2 || _last - _left < frequency ||
             completedAt < _last || completedAt - _last > _fresh)
-            return (MetricState.Unavailable, null, null, null, Unverified, null);
+            return (MetricState.Unavailable, null, null, null, Unverified, null, null);
 
         var sum = 0d;
         var maximum = 0d;
@@ -118,9 +121,15 @@ internal sealed class PresentMonIntervalWindow(long frequency, int capacity)
         var mean = sum / _intervals.Count;
         var rate = 1000d / mean;
         return double.IsFinite(rate) && rate > 0
-            ? (MetricState.Fresh, rate, mean, maximum, null, TimeSpan.FromSeconds((completedAt - _last) / (double)frequency))
-            : (MetricState.Unavailable, null, null, null, Unverified, null);
+            ? (MetricState.Fresh, rate, mean, maximum, null,
+                Age(completedAt - _last),
+                new PresentMonDisplayBounds(_intervals.Peek().Start, _last))
+            : (MetricState.Unavailable, null, null, null, Unverified, null, null);
     }
+
+    // Round ages upward to the next UTC tick, never moving a source boundary later.
+    private TimeSpan Age(long qpcTicks) => TimeSpan.FromTicks(
+        (long)(((Int128)qpcTicks * TimeSpan.TicksPerSecond + frequency - 1) / frequency));
 
     private bool TryTicks(double milliseconds, out long ticks)
     {

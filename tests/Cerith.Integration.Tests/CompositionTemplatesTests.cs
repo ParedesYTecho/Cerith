@@ -15,6 +15,52 @@ namespace Cerith.Integration.Tests;
 public sealed class CompositionTemplatesTests
 {
     [TestMethod]
+    public void BatteryShortcutAppendsOnlyToTheDraftAndOnlyAppearsInGaming()
+    {
+        var saved = new MetricComposition((CompositionRow[])[
+            new(CompositionKind.Text, "ai.codex.quota.primary.remaining", "0.0"),
+            new(CompositionKind.Text, "game.fps.display.p01", "0.00")]);
+        var before = saved.Serialize();
+        var draft = saved.Rows.ToList();
+        var templates = new CompositionTemplates(draft);
+
+        Assert.AreEqual(2, templates.AddBattery());
+
+        CollectionAssert.AreEqual(saved.Rows.ToArray(), draft.Take(2).ToArray());
+        Assert.AreEqual(new CompositionRow(CompositionKind.Text, "system.battery.charge", "0"), draft[2]);
+        var preview = new MetricComposition(draft);
+        Assert.AreEqual(draft[2], WidgetWorkspaceProjection.Create(preview, WidgetWorkspace.Game).Details[^1]);
+        CollectionAssert.AreEqual(new[] { draft[0] },
+            WidgetWorkspaceProjection.Create(preview, WidgetWorkspace.Ai).Details.ToArray());
+        Assert.AreEqual(before, saved.Serialize());
+    }
+
+    [TestMethod]
+    public void BatteryShortcutAtCapacitySelectsAnExistingCustomRowWithoutChangingOrderOrStyle()
+    {
+        var draft = Enumerable.Range(0, 15).Select(i =>
+            new CompositionRow(CompositionKind.Text, $"fixture.{i}", "0")).ToList();
+        var custom = new CompositionRow(CompositionKind.Bar, "system.battery.charge", "0.00", 0, 100);
+        draft.Insert(3, custom);
+        var original = draft.ToArray();
+        var templates = new CompositionTemplates(draft);
+
+        Assert.AreEqual(3, templates.AddBattery());
+        CollectionAssert.AreEqual(original, draft.ToArray());
+    }
+
+    [TestMethod]
+    public void BatteryShortcutAtCapacityWithoutBatteryLeavesTheDraftUnchanged()
+    {
+        var original = Enumerable.Range(0, 16).Select(i =>
+            new CompositionRow(CompositionKind.Text, $"fixture.{i}", "0")).ToArray();
+        var draft = original.ToList();
+
+        Assert.IsNull(new CompositionTemplates(draft).AddBattery());
+        CollectionAssert.AreEqual(original, draft.ToArray());
+    }
+
+    [TestMethod]
     public void FocusedLayoutsUseKnownReadingsAndRoundTripThroughTheExistingFormat()
     {
         var pc = CompositionTemplates.Pc;

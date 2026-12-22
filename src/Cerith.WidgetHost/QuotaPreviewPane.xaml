@@ -11,8 +11,8 @@
                            Foreground="{ThemeResource CerithTextBrush}" AutomationProperties.HeadingLevel="Level1" />
                 <ComboBox x:Name="Picker" AutomationProperties.Name="Quota source" HorizontalAlignment="Stretch"
                           SelectionChanged="OnSourceChanged" />
-                <TextBlock x:Name="Hint" Style="{StaticResource CerithCaptionTextStyle}" FontSize="12" />
-                <TextBlock x:Name="Waiting" Text="Waiting for readings…" Style="{StaticResource CerithLabelTextStyle}"
+                <TextBlock x:Name="Hint" TextWrapping="Wrap" Style="{StaticResource CerithCaptionTextStyle}" FontSize="12" />
+                <TextBlock x:Name="Waiting" TextWrapping="Wrap" Text="Waiting for readings…" Style="{StaticResource CerithLabelTextStyle}"
                            AutomationProperties.LiveSetting="Polite" />
                 <StackPanel x:Name="Readings" />
             </StackPanel>

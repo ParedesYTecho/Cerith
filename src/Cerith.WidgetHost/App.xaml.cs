@@ -30,30 +30,23 @@ public partial class App : Application
             RequestedTheme = ApplicationTheme.Dark;
     }
 
+    // Index, never enumerate: LINQ over the projected FindAll list throws InvalidCastException at launch.
+    private static DisplayArea? FindSecondaryDisplay()
+    {
+        var displays = DisplayArea.FindAll();
+        for (var index = 0; index < displays.Count; index++)
+            if (!displays[index].IsPrimary) return displays[index];
+        return null;
+    }
+
     protected override void OnLaunched(LaunchActivatedEventArgs args)
     {
         var dispatcher = DispatcherQueue.GetForCurrentThread();
-        _instance = SingleInstance.TryAcquire(SingleInstance.AppName,
-            () => dispatcher.TryEnqueue(() => _window?.BringForward()));
-        if (_instance is null)
-        {
-            SingleInstance.Signal(SingleInstance.AppName);
-            Exit();
-            return;
-        }
         var secondaryOnly = Environment.GetCommandLineArgs().Skip(1).Contains("--secondary-display", StringComparer.Ordinal);
-        DisplayArea? display = null;
-        if (secondaryOnly)
-        {
-            var displays = DisplayArea.FindAll();
-            for (var index = 0; index < displays.Count; index++)
-                if (!displays[index].IsPrimary)
-                {
-                    display = displays[index];
-                    break;
-                }
-        }
-        if (secondaryOnly && display is null)
+        if (!WidgetLaunchGate.TryStart(secondaryOnly, FindSecondaryDisplay,
+            () => (_instance = SingleInstance.TryAcquire(SingleInstance.AppName,
+                () => dispatcher.TryEnqueue(() => _window?.BringForward()))) is not null,
+            () => SingleInstance.Signal(SingleInstance.AppName), out DisplayArea? display))
         {
             Exit();
             return;
@@ -63,6 +56,8 @@ public partial class App : Application
             _window.AppWindow.MoveAndResize(new RectInt32(display.WorkArea.X, display.WorkArea.Y,
                 Math.Min(_window.AppWindow.Size.Width, display.WorkArea.Width),
                 Math.Min(_window.AppWindow.Size.Height, display.WorkArea.Height)));
-        _window.Activate();
+        // A secondary-display launch must not take focus from the user's work on the primary screen.
+        if (display is not null) _window.AppWindow.Show(activateWindow: false);
+        else _window.Activate();
     }
 }

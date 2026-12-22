@@ -152,7 +152,8 @@ internal sealed class ClaudeDesktopUsageReader(string local, string roaming, Tim
         {
             if (!meters.TryGetProperty(key, out var value) || value.ValueKind == JsonValueKind.Null)
                 return Missing(id, "desktop_missing_meter", MetricState.Unavailable);
-            if (!ClaudeProjectionFields.TryPercentage(value, out var used)) throw new InvalidDataException();
+            if (!ClaudeProjectionFields.TryPercentage(value, out var used))
+                return Missing(id, "desktop_invalid_meter", MetricState.Error);
             return new(id, MetricValue.From((double)(100m - used)), observed, MetricState.Stale,
                 MetricConfidence.Unknown, ClaudeDesktopUsage.Source) { WindowDuration = window };
         }

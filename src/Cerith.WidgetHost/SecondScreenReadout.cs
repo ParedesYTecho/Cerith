@@ -8,6 +8,8 @@ namespace Cerith.WidgetHost;
 // These are separate overview readouts; the widget keeps its page and original geometry.
 public sealed partial class MetricReadout
 {
+    internal string ScreenLabel => LabelText.Text;
+
     internal void UseSecondScreenLayout()
     {
         ContentLayout.ColumnDefinitions.RemoveAt(1);

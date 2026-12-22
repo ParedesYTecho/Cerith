@@ -606,7 +606,8 @@ public sealed class HistoryStoreTests
         try { Assert.ThrowsExactly<IOException>(() => store.Append([Fresh(Cpu, MetricValue.From(80d), T0.AddSeconds(1))])); }
         finally { db.Execute("DROP VIEW temp.session_stat"); }
 
-        store.Append([Fresh(Cpu, MetricValue.From(30d), T0.AddSeconds(2))]);
+        store.Append([Fresh(Cpu, MetricValue.From(200d), T0.AddMilliseconds(-1)),
+            Fresh(Cpu, MetricValue.From(30d), T0.AddSeconds(2))]);
         var stats = store.ReadSessions(T0, T0.AddMinutes(1)).Single().Stats.Single();
         Assert.AreEqual((2L, 10d, 30d, 20d), (stats.Count, stats.Min, stats.Max, stats.Average));
     }

@@ -22,6 +22,10 @@
                                             AutomationProperties.HelpText="Compare FPS with the longest sampled display interval in Compact." />
                             <MenuFlyoutItem Text="Default gaming rows" Click="OnDefaultLayout"
                                             AutomationProperties.AutomationId="CompositionDefaultLayout" />
+                            <MenuFlyoutSeparator />
+                            <MenuFlyoutItem Text="Add battery charge" Click="OnAddBattery"
+                                            AutomationProperties.AutomationId="CompositionAddBattery"
+                                            AutomationProperties.HelpText="Add or select the battery row in this draft without enabling Hardware." />
                         </MenuFlyout>
                     </DropDownButton.Flyout>
                     <TextBlock Text="Gaming layouts" TextWrapping="Wrap" TextAlignment="Center" />

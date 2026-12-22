@@ -119,6 +119,30 @@ public sealed class HistorySessionTests
     }
 
     [TestMethod]
+    public void LateObservationPredatingTheGameRemainsRawButDoesNotSkewSessionStatistics()
+    {
+        using var store = HistoryStore.OpenWriter(DbPath);
+        var start = T0.AddSeconds(10);
+        store.Append([App("game", start), Fresh(Fps, MetricValue.From(60d), start)]);
+        store.Append([Fresh(Fps, MetricValue.From(1d), start.AddMilliseconds(-1)),
+            Fresh(Fps, MetricValue.From(90d), start.AddSeconds(2)), AppStopped(start.AddSeconds(3))]);
+
+        var to = start.AddMinutes(1);
+        var raw = store.ReadRaw(Fps, T0, to);
+        Assert.AreEqual(3, raw.Count);
+        Assert.AreEqual(1d, raw[0].Value!.Value.AsDouble());
+
+        var metric = store.ReadCatalog(numericOnly: true).Single();
+        var session = store.ReadRecentSessions(T0, to, 1).Single();
+        var series = store.ReadSessionSeries(session, metric, T0, to);
+        Assert.IsNotNull(series);
+        CollectionAssert.AreEqual(new[] { 60d, 90d }, series.Series.Points.Select(p => p.Average).ToArray());
+
+        var stats = store.ReadSessions(T0, to).Single().Stats.Single();
+        Assert.AreEqual((2L, 60d, 90d, 75d), (stats.Count, stats.Min, stats.Max, stats.Average));
+    }
+
+    [TestMethod]
     public void NewSessionAfterClockCorrectionEndsAtLastCompressedObservation()
     {
         using (var store = HistoryStore.OpenWriter(DbPath))

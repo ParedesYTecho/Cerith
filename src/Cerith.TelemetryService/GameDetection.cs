@@ -9,8 +9,17 @@ using Microsoft.Win32.SafeHandles;
 
 namespace Cerith.TelemetryService;
 
-internal readonly record struct ForegroundWindow(nint Handle, uint ThreadId, int ProcessId, bool CoversMonitor)
+internal readonly record struct MonitorCoverage(nint Handle, int Left, int Top, int Right, int Bottom)
 {
+    internal bool IsValid => Handle != 0 && Right > Left && Bottom > Top;
+
+    public override string ToString() => nameof(MonitorCoverage);
+}
+
+internal readonly record struct ForegroundWindow(nint Handle, uint ThreadId, int ProcessId, MonitorCoverage Monitor)
+{
+    internal bool IsEligible => Handle != 0 && ThreadId > 0 && ProcessId > 0 && Monitor.IsValid;
+
     public override string ToString() => nameof(ForegroundWindow);
 }
 
@@ -19,7 +28,7 @@ internal readonly record struct ForegroundSample(ForegroundWindow Window, string
     internal int ProcessId => Window.ProcessId;
 
     internal bool StillForeground(ForegroundSample? after, int target, long createdAt) =>
-        Window is { Handle: not 0, ThreadId: > 0, ProcessId: > 0, CoversMonitor: true } &&
+        Window.IsEligible &&
         ProcessId == target && CreatedAt > 0 && CreatedAt == createdAt && this == after;
 
     public override string ToString() => nameof(ForegroundSample);
@@ -71,7 +80,7 @@ internal sealed class GameTargetSelector
             (sample is { } current && current.ProcessId == target && current.CreatedAt != _createdAt)))
             Release(target, now);
 
-        ForegroundSample? candidate = sample is { Window.CoversMonitor: true, CreatedAt: > 0 } seen &&
+        ForegroundSample? candidate = sample is { Window.IsEligible: true, CreatedAt: > 0 } seen &&
             seen.ProcessId != _target && !NotGames.Contains(seen.ProcessName) &&
             !(_rejected.TryGetValue(seen.ProcessId, out var prior) && prior.CreatedAt == seen.CreatedAt)
             ? seen : null;
@@ -174,7 +183,7 @@ internal sealed class ForegroundProbe
         _cached = null;
         try
         {
-            if (readWindow() is not { CoversMonitor: true } window) return null;
+            if (readWindow() is not { IsEligible: true } window) return null;
             var pid = window.ProcessId;
             var started = creation(pid);
             if (started <= 0) return null;
@@ -200,10 +209,13 @@ internal sealed class ForegroundProbe
         if (window == IntPtr.Zero) return null;
         var thread = GetWindowThreadProcessId(window, out var processId);
         if (thread == 0 || processId <= 0) return null;
+        if (!GetWindowRect(window, out var bounds)) return null;
+        var display = MonitorFromWindow(window, 2);
         var monitor = new MonitorInfo { Size = Marshal.SizeOf<MonitorInfo>() };
-        if (!GetWindowRect(window, out var bounds) ||
-            !GetMonitorInfoW(MonitorFromWindow(window, 2), ref monitor)) return null;
-        return new(window, thread, processId, bounds.Equals(monitor.Monitor));
+        if (display == IntPtr.Zero || !GetMonitorInfoW(display, ref monitor) || !bounds.Equals(monitor.Monitor))
+            return null;
+        var rect = monitor.Monitor;
+        return new(window, thread, processId, new(display, rect.Left, rect.Top, rect.Right, rect.Bottom));
     }
 
     [StructLayout(LayoutKind.Sequential)]

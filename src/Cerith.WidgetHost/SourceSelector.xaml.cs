@@ -49,6 +49,7 @@ public sealed partial class SourceSelector : UserControl
             group.Children.Add(box);
             if (id == "claude-callback") group.Children.Add(ClaudeGuide());
             if (id == "antigravity-callback") group.Children.Add(AntigravityGuide());
+            if (id == OpenRouterDaily.Grant) group.Children.Add(OpenRouterGuide());
         }
     }
 
@@ -79,6 +80,21 @@ public sealed partial class SourceSelector : UserControl
         ai.antigravity-callback.quota.3p-weekly.remaining
 
         For counts or reset times, replace .remaining with .remaining_count or .reset. Missing values are not zero.
+        """);
+
+    private static Expander OpenRouterGuide() => SetupGuide("OpenRouterGuide", "OpenRouter: one-time setup", $"""
+        In Windows Credential Manager > Windows Credentials, add a generic credential:
+
+        Address: {OpenRouterDaily.CredentialTarget}
+        User name: Cerith
+        Password: a regular OpenRouter API key, never a management key.
+
+        Select OpenRouter and save. Cerith checks openrouter.ai at most once a minute. It never runs a model.
+
+        See AI > Quotas. To keep it in your layout, add a Text row:
+        {OpenRouterDaily.Remaining.Value}
+
+        This daily allowance is not credit or guaranteed access. Some accounts and endpoints are exempt.
         """);
 
     private static Expander SetupGuide(string id, string title, string instructions)
@@ -151,9 +167,9 @@ public sealed partial class SourceSelector : UserControl
 
     private static (string Name, string Detail) Describe(string id) => id switch
     {
-        "hardware" => ("Hardware", "Read sensors, memory, disks, network counters and Windows uptime.\n" +
-            $"In Configure metrics, add a {MetricComposition.UptimeExample.Kind} row for uptime: " +
-            $"{MetricComposition.UptimeExample.Id} (format {MetricComposition.UptimeExample.Format})."),
+        "hardware" => ("Hardware", "Read sensors, memory, disks, network counters, system battery charge and Windows uptime.\n" +
+            "For battery charge, use Configure metrics > Gaming layouts > Add battery charge. " +
+            $"For uptime, add a {MetricComposition.UptimeExample.Kind} row with MetricId {MetricComposition.UptimeExample.Id} and format {MetricComposition.UptimeExample.Format}."),
         "gaming" => ("Gaming", "PresentMon can identify non-game foreground apps."),
         "opencode-activity" => ("OpenCode activity", "Read local model, provider, time and token counts."),
         "history" => ("Record local history", "Open or upgrade the database. Save eligible readings. Turning this off keeps past data."),
@@ -179,6 +195,7 @@ public sealed partial class SourceSelector : UserControl
         "command-code" => ("Command Code", "Use an API key from the environment or CLI auth file to request quota and plan details from Command Code."),
         "qoder-cn" => ("Qoder CN", "Run the signed Qoder CN CLI on PATH, not Qoder International. It may contact Qoder."),
         "mistral-billing" => ("Mistral API and Vibe Code", "Uses the Cerith/Mistral/Billing generic credential from Windows Credential Manager. The API key needs organization usage permission. Reads budgets, never runs a model."),
+        OpenRouterDaily.Grant => ("OpenRouter free models", "Check daily requests left (UTC) with OpenRouter using a dedicated Windows credential. Not credits or guaranteed access."),
         _ => throw new InvalidOperationException("Missing source disclosure.")
     };
 }

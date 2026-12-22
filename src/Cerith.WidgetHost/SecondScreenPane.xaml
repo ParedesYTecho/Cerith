@@ -30,17 +30,26 @@
     </UserControl.Resources>
     <ScrollViewer x:Name="Viewport" IsTabStop="True" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled"
                   VerticalContentAlignment="Center" HorizontalContentAlignment="Center"
-                  AutomationProperties.Name="Second screen. Select a reading to feature it. Escape returns to the widget.">
+                  AutomationProperties.Name="Second screen" AutomationProperties.LiveSetting="Off">
         <Grid x:Name="Board" RowDefinitions="Auto,Auto" ColumnDefinitions="Auto,Auto" Margin="0,4"
               HorizontalAlignment="Center" VerticalAlignment="Center">
             <Grid x:Name="LeadColumn" VerticalAlignment="Top">
                 <StackPanel VerticalAlignment="Center">
-                    <Border Background="{ThemeResource CerithAccentBrush}" Width="56" Height="3"
-                            HorizontalAlignment="Left" />
+                    <Grid ColumnDefinitions="Auto,*" ColumnSpacing="8">
+                        <Border x:Name="LeadRule" Background="{ThemeResource CerithAccentBrush}" Width="56" Height="3"
+                                HorizontalAlignment="Left" VerticalAlignment="Center" />
+                        <TextBlock x:Name="LeadCaption" Grid.Column="1" Text="Main reading"
+                                   Style="{StaticResource CerithCaptionTextStyle}" FontSize="13" FontWeight="SemiBold"
+                                   Foreground="{ThemeResource CerithAccentBrush}" />
+                    </Grid>
                     <Border x:Name="Featured" AutomationProperties.LiveSetting="Off" />
                 </StackPanel>
             </Grid>
-            <Grid x:Name="Shelf" VerticalAlignment="Center" />
+            <Grid x:Name="ShelfGroup" RowDefinitions="Auto,Auto" VerticalAlignment="Center" RowSpacing="6">
+                <TextBlock x:Name="FeaturePrompt" Text="Select a reading to feature"
+                           Style="{StaticResource CerithCaptionTextStyle}" FontSize="13" />
+                <Grid x:Name="Shelf" Grid.Row="1" />
+            </Grid>
         </Grid>
     </ScrollViewer>
 </UserControl>

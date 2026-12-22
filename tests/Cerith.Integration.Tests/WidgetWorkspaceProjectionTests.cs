@@ -91,6 +91,42 @@ public sealed class WidgetWorkspaceProjectionTests
     }
 
     [TestMethod]
+    [DataRow("claude-desktop")]
+    [DataRow("antigravity-callback")]
+    public void DefaultCodexRowsDoNotStandInForAnotherConfirmedQuotaSource(string grant)
+    {
+        var layout = MetricComposition.Default;
+        var saved = layout.Serialize();
+        var ai = WidgetWorkspaceProjection.Create(layout, WidgetWorkspace.Ai);
+        var enabled = Grants(grant);
+
+        var state = ai.State(SourcePolicyState.Valid, enabled, true);
+        Assert.AreEqual(WorkspaceViewState.ConfigureMetrics, state);
+        Assert.IsNull(WidgetWorkspaceProjection.CompactStartup(WidgetWorkspace.Ai, WorkspaceViewState.ChooseSources, state));
+        CollectionAssert.AreEqual(new[] { grant }, WidgetWorkspaceProjection
+            .QuotaPages(WidgetWorkspace.Ai, SourcePolicyState.Valid, enabled, true).Select(p => p.Grant).ToArray());
+        Assert.AreEqual(saved, layout.Serialize());
+        CollectionAssert.AreEqual(new[] { grant }, enabled.ToArray());
+        Assert.AreEqual(WorkspaceViewState.ConfirmSources, ai.State(SourcePolicyState.Valid, enabled, false));
+        Assert.AreEqual(WorkspaceViewState.Configured, ai.State(SourcePolicyState.Valid, Grants("codex", grant), true));
+    }
+
+    [TestMethod]
+    public void KnownMixedOrUnrecognizedRowsAreNotHiddenByTheQuotaSourceCheck()
+    {
+        var codex = Text("ai.codex.quota.primary.reset");
+        var claude = Text(ClaudeDesktopUsage.SevenDay.Value);
+        var unknown = Text("ai.codex.quota.primary.reset.custom");
+        var ai = WidgetWorkspaceProjection.Create(new MetricComposition([codex, claude]), WidgetWorkspace.Ai);
+        Assert.AreEqual(WorkspaceViewState.Configured, ai.State(SourcePolicyState.Valid, Grants("claude-desktop"), true));
+        Assert.AreEqual(WorkspaceViewState.ConfigureMetrics,
+            ai.State(SourcePolicyState.Valid, Grants("antigravity-callback"), true));
+
+        ai = WidgetWorkspaceProjection.Create(new MetricComposition([codex, unknown]), WidgetWorkspace.Ai);
+        Assert.AreEqual(WorkspaceViewState.Configured, ai.State(SourcePolicyState.Valid, Grants("claude-desktop"), true));
+    }
+
+    [TestMethod]
     public void CompactStartupOnlyChoosesAWorkspaceWithBothRowsAndConfirmedSources()
     {
         var layout = new MetricComposition([Text("ai.codex.quota.primary.remaining")]);
@@ -139,7 +175,7 @@ public sealed class WidgetWorkspaceProjectionTests
         CollectionAssert.AreEquivalent(new[]
         {
             "codex", "cursor", "ark-coding-plan", "ark-agent-plan", "zcode", "github-copilot",
-            "opencode-go", "kiro", "command-code", "qoder-cn", "mistral-billing", "claude-desktop", "opencode-activity",
+            "opencode-go", "kiro", "command-code", "qoder-cn", "mistral-billing", "openrouter-daily", "claude-desktop", "opencode-activity",
             "claude-callback", "antigravity-callback", "antigravity-cli", "claude-statusline",
             "muse-import", "kimi-snapshot", "antigravity-statusline", "claude-usage-report", "deepseek-balance-import"
         }, owned[WidgetWorkspace.Ai].ToArray());

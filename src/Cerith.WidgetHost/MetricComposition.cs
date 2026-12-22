@@ -104,10 +104,20 @@ internal sealed record QuotaPreset(string Grant, string Label, MetricComposition
             "ai.mistral.billing.vibe.used_percent"),
         Page("opencode-go", "OpenCode Go", "ai.opencode-go.quota.rolling.used",
             "ai.opencode-go.quota.weekly.used", "ai.opencode-go.quota.monthly.used"),
+        new(OpenRouterDaily.Grant, "OpenRouter free models",
+            new((CompositionRow[])[new CompositionRow(CompositionKind.Text, OpenRouterDaily.Remaining.Value, "0")])),
         Page("qoder-cn", "Qoder CN", "ai.qoder-cn.quota.included.remaining"),
         Page("zcode", "ZCode", "ai.zcode.coding_plan.five_hour.remaining_percent",
             "ai.zcode.coding_plan.weekly.remaining_percent", "ai.zcode.coding_plan.tools.remaining_percent")
     ];
+
+    private static readonly ILookup<string, string> GrantsByRow = Presets
+        .SelectMany(page => page.Composition.Rows.Select(row => (row.Id, page.Grant)))
+        .ToLookup(entry => entry.Id, entry => entry.Grant, StringComparer.Ordinal);
+
+    // Unknown rows may belong to a custom source. Never hide them based on an ID prefix.
+    internal static bool MayMatchSource(string id, IReadOnlySet<string> enabled) =>
+        !GrantsByRow.Contains(id) || GrantsByRow[id].Any(enabled.Contains);
 
     private static QuotaPreset Page(string grant, string label, params string[] ids)
     {
@@ -128,9 +138,13 @@ internal sealed record QuotaPreset(string Grant, string Label, MetricComposition
         return Presets.Where(p => added.Contains(p.Grant)).ToImmutableArray();
     }
 
+    internal bool IsResetRow(int index) => ResetOwner(Composition.Rows[index].Id) == Grant;
+
     internal bool CanDisplay(int index, MetricDescriptor? descriptor)
     {
         if (descriptor is null || descriptor.Id.Value != Composition.Rows[index].Id) return false;
+        if (descriptor.Id == OpenRouterDaily.Remaining)
+            return Grant == OpenRouterDaily.Grant && OpenRouterDaily.MatchesDescriptor(descriptor);
         if (ResetOwner(descriptor.Id.Value) is { } owner)
             return Grant == owner && descriptor is { ValueKind: MetricValueKind.DateTimeOffset, Unit: null } &&
                 descriptor.SemanticType == (owner is "command-code" or "cursor" ? "quota_reset" : "timestamp");

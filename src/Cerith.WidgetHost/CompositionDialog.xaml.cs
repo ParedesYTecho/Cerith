@@ -79,6 +79,23 @@ public sealed partial class CompositionDialog : ContentDialog
     private void OnDefaultLayout(object sender, RoutedEventArgs args) =>
         PreviewLayout(CompositionTemplates.DefaultGaming, "Cerith's starting rows for Gaming.");
 
+    private void OnAddBattery(object sender, RoutedEventArgs args)
+    {
+        if (!Capture())
+        {
+            EditorScroll.UpdateLayout();
+            EditorScroll.ChangeView(null, EditorScroll.ScrollableHeight, null, disableAnimation: true);
+            return;
+        }
+        if (_templates.AddBattery() is int index)
+        {
+            Refresh(index);
+            LayoutNotice.Text = "Battery charge is in this draft. Readings require Hardware; Sources are unchanged.";
+        }
+        else LayoutNotice.Text = "Battery charge cannot fit in this draft (16 rows total).";
+        LayoutNotice.Visibility = Visibility.Visible;
+    }
+
     private void PreviewLayout(MetricComposition template, string description)
     {
         if (!Capture())

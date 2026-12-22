@@ -1,0 +1,21 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType>
+    <TargetFramework>net10.0-windows10.0.19041.0</TargetFramework>
+    <RuntimeIdentifier>win-x64</RuntimeIdentifier>
+    <UseWinUI>true</UseWinUI>
+    <WindowsPackageType>None</WindowsPackageType>
+    <RootNamespace>Cerith.WidgetHost</RootNamespace>
+    <Widget>..\..\..\src\Cerith.WidgetHost</Widget>
+    <ApplicationManifest>$(Widget)\app.manifest</ApplicationManifest>
+  </PropertyGroup>
+  <ItemGroup>
+    <PackageReference Include="Microsoft.WindowsAppSDK.WinUI" Version="2.7.2" />
+    <PackageReference Include="Microsoft.WindowsAppSDK.Runtime" Version="2.7.2" />
+    <ProjectReference Include="..\..\..\src\Cerith.Core\Cerith.Core.csproj" />
+    <Compile Include="..\..\..\src\Cerith.TelemetryService\NamedPipeMetricServer.cs" Link="FixturePipeServer.cs" />
+    <ApplicationDefinition Include="$(Widget)\App.xaml" Link="App.xaml" />
+    <Page Include="$(Widget)\*.xaml" Exclude="$(Widget)\App.xaml" Link="%(Filename)%(Extension)" />
+    <Compile Include="$(Widget)\*.cs" Exclude="$(Widget)\App.xaml.cs" Link="%(Filename)%(Extension)" />
+  </ItemGroup>
+</Project>

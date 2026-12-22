@@ -92,6 +92,15 @@ public sealed partial class HistoryStore : IDisposable
                        "n INTEGER NOT NULL, min REAL NOT NULL, max REAL NOT NULL, sum REAL NOT NULL, PRIMARY KEY(bucket, metric, start)) WITHOUT ROWID");
             db.Execute("CREATE TABLE IF NOT EXISTS meta(key TEXT PRIMARY KEY, value INTEGER NOT NULL) WITHOUT ROWID");
             db.Execute("CREATE TABLE IF NOT EXISTS session(id INTEGER PRIMARY KEY, label TEXT NOT NULL, start INTEGER NOT NULL, \"end\" INTEGER)");
+            // v5 writers unaware of occupied start keys still execute this on pruning. Without
+            // it SQLite could recycle the id at the same UTC instant, attaching an orphan key.
+            db.Execute($"""
+                CREATE TRIGGER IF NOT EXISTS session_edge_v2_delete AFTER DELETE ON session
+                BEGIN
+                    DELETE FROM meta WHERE key>='{OccupiedStartPrefix}'||OLD.id||'/'
+                        AND key<'{OccupiedStartPrefix}'||OLD.id||'/~';
+                END
+                """);
             db.Execute("CREATE TABLE IF NOT EXISTS session_stat(session INTEGER NOT NULL, metric INTEGER NOT NULL, " +
                        "n INTEGER NOT NULL, min REAL NOT NULL, max REAL NOT NULL, sum REAL NOT NULL, PRIMARY KEY(session, metric)) WITHOUT ROWID");
             db.Execute("CREATE TABLE IF NOT EXISTS ai_event(source TEXT NOT NULL, at INTEGER NOT NULL, model TEXT NOT NULL, provider TEXT NOT NULL, " +
@@ -172,7 +181,7 @@ public sealed partial class HistoryStore : IDisposable
                 if (compressed) latest = Math.Max(latest, at);
                 if (!changed) continue;
                 var previous = _sessionId;
-                TrackSession(snapshot, metric);
+                TrackSession(snapshot, metric, minuteUntil);
                 latest = previous != _sessionId ? at : Math.Max(latest, at);
                 TrackAiEvent(snapshot);
                 if (late)

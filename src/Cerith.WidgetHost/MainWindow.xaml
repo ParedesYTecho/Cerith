@@ -51,7 +51,7 @@
                               AutomationProperties.Name="Keep Cerith on top" ToolTipService.ToolTip="Keep on top"
                               Click="OnTogglePin" />
                 <Button x:Name="ExpandButton" Style="{StaticResource CerithIconButtonStyle}" Content="&#xE740;"
-                        AutomationProperties.Name="Expand" ToolTipService.ToolTip="Expand"
+                        AutomationProperties.Name="Expand" ToolTipService.ToolTip="Expand (Escape)"
                         Click="OnToggleCompact" />
             </StackPanel>
         </Grid>
@@ -98,7 +98,8 @@
             </Grid>
             <Grid Grid.Row="1">
                 <ScrollViewer x:Name="SourceIntro" Visibility="Collapsed" VerticalContentAlignment="Center"
-                              VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+                              VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled"
+                              IsTabStop="True" AutomationProperties.Name="Workspace guidance">
                     <StackPanel Spacing="8">
                         <TextBlock x:Name="WorkspaceTitle" FontSize="20" FontWeight="SemiBold"
                                    TextWrapping="Wrap" AutomationProperties.HeadingLevel="Level1"
@@ -112,10 +113,11 @@
                         <RowDefinition Height="Auto" />
                     </Grid.RowDefinitions>
                     <Grid x:Name="OverviewViewport">
-                        <StackPanel x:Name="OverviewPanel" VerticalAlignment="Top" />
-                        <TextBlock x:Name="OverviewSizeWarning" Visibility="Collapsed"
-                                   Style="{StaticResource CerithCaptionTextStyle}"
-                                   Text="This metric needs more space. Enlarge the window or open Composition details." />
+                        <ScrollViewer x:Name="OverviewScroll" IsTabStop="False"
+                                      HorizontalScrollBarVisibility="Disabled" VerticalScrollBarVisibility="Disabled"
+                                      AutomationProperties.Name="Current overview readings">
+                            <StackPanel x:Name="OverviewPanel" VerticalAlignment="Top" />
+                        </ScrollViewer>
                     </Grid>
                     <Grid x:Name="OverviewNavigation" Grid.Row="1" Margin="0,8,0,0" ColumnSpacing="8">
                         <Grid.ColumnDefinitions>
@@ -148,7 +150,9 @@
         <local:SourceSelector x:Name="Selector" Grid.Row="1" Visibility="Collapsed" />
         <local:QuotaPreviewPane x:Name="QuotaPreview" Grid.Row="1" Visibility="Collapsed" />
         <ScrollViewer x:Name="CompactShell" Grid.Row="1" Visibility="Collapsed" Padding="16,0,16,8"
-                      HorizontalScrollBarVisibility="Disabled" VerticalScrollBarVisibility="Auto">
+                      HorizontalScrollBarVisibility="Disabled" VerticalScrollBarVisibility="Auto"
+                      IsTabStop="False" UseSystemFocusVisuals="True" AutomationProperties.Name="Compact readings"
+                      AutomationProperties.HelpText="Escape returns to the widget.">
             <StackPanel>
                 <TextBlock x:Name="CompactWorkspace" Style="{StaticResource CerithLabelTextStyle}" />
                 <StackPanel x:Name="CompactPanel" />

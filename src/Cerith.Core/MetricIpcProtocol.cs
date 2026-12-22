@@ -19,6 +19,8 @@ public static class MetricIpcProtocol
     public static string LaunchArgument => FormattableString.Invariant($"--ipc-version={Version}");
     public const int Version = 2;
     public const string ConsentArgument = "--explicit-sources";
+    public const string WidgetControlArgument = "--widget-control=stdin-v1";
+    public const byte WidgetStopByte = 1;
     public const int MaxFrameSize = 64 * 1024;
 
     public static Task WriteSubscribeAsync(Stream stream, MetricId id, CancellationToken cancellationToken = default) =>

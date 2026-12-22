@@ -40,8 +40,8 @@ internal sealed record WidgetWorkspaceProjection(
     {
         "hardware" or "gaming" => WidgetWorkspace.Game,
         "codex" or "cursor" or "ark-coding-plan" or "ark-agent-plan" or "zcode" or "github-copilot" or
-        "opencode-go" or "kiro" or "command-code" or "qoder-cn" or "mistral-billing" or ClaudeDesktopUsage.Grant or "opencode-activity"
-            => WidgetWorkspace.Ai,
+        "opencode-go" or "kiro" or "command-code" or "qoder-cn" or "mistral-billing" or OpenRouterDaily.Grant or
+        ClaudeDesktopUsage.Grant or "opencode-activity" => WidgetWorkspace.Ai,
         _ when ManualQuota.IsGrant(grant) || ManualQuota.IsCallbackGrant(grant) => WidgetWorkspace.Ai,
         _ => null
     };
@@ -53,7 +53,10 @@ internal sealed record WidgetWorkspaceProjection(
             return WorkspaceViewState.ChooseSources;
         if (!runningConfirmsPolicy) return WorkspaceViewState.ConfirmSources;
         // Configured does not imply Fresh or even available. Keep the readout's own state.
-        return Details.IsEmpty ? WorkspaceViewState.ConfigureMetrics : WorkspaceViewState.Configured;
+        if (Details.IsEmpty || Workspace == WidgetWorkspace.Ai &&
+            !Overview.Any(row => QuotaPreset.MayMatchSource(row.Id, enabled)))
+            return WorkspaceViewState.ConfigureMetrics;
+        return WorkspaceViewState.Configured;
     }
 
     internal static WidgetWorkspace? CompactStartup(

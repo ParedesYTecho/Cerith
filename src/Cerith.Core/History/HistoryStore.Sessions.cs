@@ -24,6 +24,7 @@ public sealed partial class HistoryStore
     }
 
     private long? _sessionId;
+    private long _sessionStartMs;
     private string? _sessionLabel;
     private readonly Dictionary<long, Aggregate> _stats = new();
     private readonly HashSet<long> _dirtyStats = new();
@@ -66,7 +67,7 @@ public sealed partial class HistoryStore
         }
     }
 
-    private void TrackSession(MetricSnapshot snapshot, long metric)
+    private void TrackSession(MetricSnapshot snapshot, long metric, long? minuteUntil)
     {
         var at = snapshot.ObservedAt.ToUnixTimeMilliseconds();
         if (snapshot.MetricId == SessionMetric)
@@ -74,11 +75,12 @@ public sealed partial class HistoryStore
             var label = snapshot.State == MetricState.Fresh && snapshot.Value is { Kind: MetricValueKind.String } value ? value.AsString() : null;
             if (_sessionId is not null && label == _sessionLabel) return;
             if (_sessionId is not null) CloseSession(at);
-            if (label is not null) OpenSession(label, at);
+            if (label is not null) OpenSession(label, at, at < minuteUntil);
             return;
         }
 
-        if (_sessionId is null || snapshot.State != MetricState.Fresh || snapshot.Value is not { } numeric) return;
+        // Independent providers can deliver a retained observation after the game starts.
+        if (_sessionId is null || at < _sessionStartMs || snapshot.State != MetricState.Fresh || snapshot.Value is not { } numeric) return;
         if (!IsNumeric(numeric.Kind)) return;
         if (!_stats.TryGetValue(metric, out var aggregate)) _stats[metric] = aggregate = new Aggregate();
         var number = Number(numeric);
@@ -89,7 +91,7 @@ public sealed partial class HistoryStore
         _dirtyStats.Add(metric);
     }
 
-    private void OpenSession(string label, long at)
+    private void OpenSession(string label, long at, bool behindRollup)
     {
         using var statement = _db.Prepare("INSERT INTO session(label, start) VALUES(?1, ?2)");
         statement.Bind(1, label);
@@ -97,6 +99,37 @@ public sealed partial class HistoryStore
         statement.StepDone();
         _sessionId = _db.ScalarInt64("SELECT last_insert_rowid()");
         _sessionLabel = label;
+        _sessionStartMs = at;
+        RecordOccupiedStart(_sessionId!.Value, at, behindRollup);
+    }
+
+    // Unlike the provisional prefix, these keys are covered by the database's delete trigger.
+    private const string OccupiedStartPrefix = "session_edge_v2/";
+
+    private static string OccupiedStartKey(long id, long at, long series) =>
+        FormattableString.Invariant($"{OccupiedStartPrefix}{id}/{at}/{series}");
+
+    // A Fresh row already stored at this millisecond wins over any later replay. Only mark
+    // series for which the new game cannot own that first row, or prior retained buckets hide it.
+    private void RecordOccupiedStart(long id, long at, bool behindRollup)
+    {
+        using var rows = _db.Prepare($"""
+            SELECT m.id, EXISTS (SELECT 1 FROM sample WHERE metric=m.id AND at=?1 AND state=?2
+                AND num IS NOT NULL) AS occupied FROM metric m WHERE m.kind IN ({NumericKinds})
+                AND (occupied OR (?3 AND EXISTS (SELECT 1 FROM rollup WHERE metric=m.id AND
+                    ((bucket={MinuteMs} AND start=?4) OR (bucket={HourMs} AND start=?5)))))
+            """);
+        rows.Bind(1, at);
+        rows.Bind(2, (long)MetricState.Fresh);
+        rows.Bind(3, behindRollup ? 1L : 0L);
+        rows.Bind(4, at / MinuteMs * MinuteMs);
+        rows.Bind(5, at / HourMs * HourMs);
+        while (rows.Step())
+        {
+            var series = rows.Int64(0);
+            if (rows.Int64(1) != 0 || HasPrunedDetail(series, at))
+                SetMeta(OccupiedStartKey(id, at, series), id);
+        }
     }
 
     private void CloseSession(long at)
@@ -165,11 +198,12 @@ public sealed partial class HistoryStore
     private void RestoreSession()
     {
         ClearSession();
-        using (var statement = _db.Prepare("SELECT id, label FROM session WHERE \"end\" IS NULL ORDER BY id DESC LIMIT 1"))
+        using (var statement = _db.Prepare("SELECT id, label, start FROM session WHERE \"end\" IS NULL ORDER BY id DESC LIMIT 1"))
         {
             if (!statement.Step()) return;
             _sessionId = statement.Int64(0);
             _sessionLabel = statement.Text(1);
+            _sessionStartMs = statement.Int64(2);
         }
 
         using var stats = _db.Prepare("SELECT metric, n, min, max, sum FROM session_stat WHERE session=?1");
@@ -181,6 +215,7 @@ public sealed partial class HistoryStore
     private void ClearSession()
     {
         _sessionId = null;
+        _sessionStartMs = 0;
         _sessionLabel = null;
         _stats.Clear();
         _dirtyStats.Clear();
