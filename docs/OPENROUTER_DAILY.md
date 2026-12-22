@@ -37,6 +37,13 @@ is published, as an integer in requests. The endpoint also returns `limit` and
 `used` when available; the current grant does not publish or record those fields.
 They are distinct from the USD budget. Missing is not zero. Neither a reset time
 nor an allowance is calculated from spend, tier, usage, budget or cadence.
+
+The same reply can report a key credit allowance (`limit_remaining`) and
+its cadence (`limit_reset`), as well as an effective USD budget with its own
+`resets_at`. That instant applies only to the budget, not the key allowance
+or the free-request count. These monetary fields are available only in the
+[offline projection](API_BALANCE_PROJECTIONS.md), not through this runtime grant.
+
 The response is capped at 64 KiB with a five-second timeout. Successful
 polls are at least one minute apart. For [429 and 503 responses](https://openrouter.ai/docs/api_reference/errors-and-debugging),
 Cerith waits at least as long as a valid `Retry-After` specifies, even if the

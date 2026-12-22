@@ -28,8 +28,8 @@ public sealed class OpenRouterDailyTests
     private const string OtherKey = "fixture-only-router-B";
     private const string Body = """
         {"data":{"label":"private-label","creator_user_id":"private-account","is_management_key":false,
-          "is_provisioning_key":false,"limit_remaining":75.21,"usage_daily":22,"limit_reset":"weekly",
-          "effective_budget":{"resets_at":"2031-02-01T00:00:00Z","remaining_usd":47},
+          "is_provisioning_key":false,"limit_remaining":74.5,"usage_daily":22,"limit_reset":"monthly",
+          "effective_budget":{"reset_interval":"weekly","resets_at":"2031-02-03T00:00:00Z","remaining_usd":17.50},
           "free_model_daily_requests":{"limit":50,"used":12,"remaining":38}}}
         """;
     private static readonly MetricId Id = new("ai.openrouter.quota.free_utc_day.requests.remaining");
