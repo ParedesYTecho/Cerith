@@ -73,7 +73,10 @@ timestamp, or its reset lies beyond its own 5-hour or 7-day window, only
 that pair is withdrawn; the other keeps its original reading and observation
 time. No good pair in a malformed input is an invalid callback, not a 0%
 or 100% reading. The service still rejects invalid
-wire frames and implausible future resets. Context usage, model names,
+wire frames and implausible future resets. A connection that ends or times
+out without sending any payload is not a reading: it neither withdraws nor
+refreshes existing meters. An incomplete or invalid payload still clears them.
+Context usage, model names,
 gateway spend and all other fields are excluded.
 
 The AI preview names these readings **Claude Plan 5h** and **Claude Plan 7d**.

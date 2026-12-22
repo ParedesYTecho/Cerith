@@ -139,7 +139,7 @@ internal sealed record StatusLineRelay(string Grant, string Source, IReadOnlyLis
                 }
                 if (incoming.IsCompleted)
                 {
-                    state.Receive(await incoming, now);
+                    if (await incoming is { } frame) state.Receive(frame, now);
                     incoming = ReceiveAsync(server, lease.Token);
                 }
                 // Bound publication and history traffic even if the command redraws rapidly.
@@ -159,22 +159,33 @@ internal sealed record StatusLineRelay(string Grant, string Source, IReadOnlyLis
         }
     }
 
-    private static async Task<ReadOnlyMemory<byte>> ReceiveAsync(NamedPipeServerStream server, CancellationToken stop)
+    private static async Task<ReadOnlyMemory<byte>?> ReceiveAsync(NamedPipeServerStream server, CancellationToken stop)
     {
         await server.WaitForConnectionAsync(stop);
         using var deadline = CancellationTokenSource.CreateLinkedTokenSource(stop);
         deadline.CancelAfter(TimeSpan.FromSeconds(1));
+        var count = 0;
         try
         {
             if (!GetNamedPipeClientSessionId(server.SafePipeHandle, out var session) || session != CurrentSession)
                 return default;
             await server.WriteAsync(new byte[] { 1 }, deadline.Token);
             var bytes = new byte[FrameLimit + 1];
-            var count = await server.ReadAtLeastAsync(bytes, bytes.Length, false, deadline.Token);
-            return count > FrameLimit ? default : bytes.AsMemory(0, count);
+            while (count < bytes.Length)
+            {
+                var read = await server.ReadAsync(bytes.AsMemory(count), deadline.Token);
+                if (read == 0) break;
+                count += read;
+            }
+            if (count == 0) return null;
+            return count > FrameLimit ? ReadOnlyMemory<byte>.Empty : bytes.AsMemory(0, count);
         }
-        catch (IOException) { return default; }
-        catch (OperationCanceledException) when (!stop.IsCancellationRequested) { return default; }
+        // No payload is no quota observation. Once a payload starts, an interrupted frame is invalid.
+        catch (Exception ex) when (ex is IOException || (ex is OperationCanceledException && !stop.IsCancellationRequested))
+        {
+            if (count == 0) return null;
+            return ReadOnlyMemory<byte>.Empty;
+        }
         finally { server.Disconnect(); }
     }
 
