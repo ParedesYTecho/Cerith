@@ -64,6 +64,19 @@ public sealed partial class MainWindow : Window
         internal WidgetWorkspaceProjection View(WidgetWorkspace workspace) => workspace == WidgetWorkspace.Game ? Game : Ai;
     }
 
+    private double _wordmarkWidth;
+
+    // Show the wordmark only whole: a narrow window clipped it to "Ceritl". The mark (16 margin, 20 icon, 9 spacing) stays.
+    private void FitWordmark(double available)
+    {
+        if (_wordmarkWidth == 0)
+        {
+            Wordmark.Measure(new Size(double.PositiveInfinity, double.PositiveInfinity));
+            _wordmarkWidth = Wordmark.DesiredSize.Width;
+        }
+        Wordmark.Visibility = available >= 45 + _wordmarkWidth ? Visibility.Visible : Visibility.Collapsed;
+    }
+
     public MainWindow(DisplayArea? startupDisplay = null)
     {
         _startupDisplay = startupDisplay;
@@ -78,6 +91,7 @@ public sealed partial class MainWindow : Window
         Title = "Cerith";
         ExtendsContentIntoTitleBar = true;
         SetTitleBar(TitleDrag);
+        TitleDrag.SizeChanged += (_, e) => FitWordmark(e.NewSize.Width);
         ApplyCaptionTheme(this);
         Install(Prepare(_active));
         Root.Loaded += OnLoaded;
