@@ -77,6 +77,37 @@ public sealed class HardwareTelemetryProviderTests
     }
 
     [TestMethod]
+    public async Task BatteryDropsPreviousChargeOnRemovalUnknownAndFailureThenRecovers()
+    {
+        using var bus = new MetricBus(1);
+        var step = 0;
+        using var provider = new HardwareTelemetryProvider(new MetricRegistry(), bus, () => [], () => null,
+            readMemory: Memory, readUptimeMs: UptimeMs, readBattery: () => (step++) switch
+            {
+                0 => (8, 100),
+                1 => (128, 100),
+                2 => (255, 40),
+                3 => (0, 255),
+                4 => (0, 101),
+                5 => null,
+                6 => throw new InvalidOperationException("private-test-value"),
+                _ => (4, 0)
+            });
+        var samples = new List<MetricSnapshot>();
+        using var tap = bus.Tap(s => { if (s.MetricId.Value == "system.battery.charge") samples.Add(s); });
+        for (var i = 0; i < 8; i++) await provider.PublishNextAsync();
+        CollectionAssert.AreEqual(new[] { MetricState.Fresh, MetricState.Unavailable, MetricState.Unavailable,
+            MetricState.Unavailable, MetricState.Error, MetricState.Error, MetricState.Error, MetricState.Fresh },
+            samples.Select(s => s.State).ToArray());
+        Assert.AreEqual(100d, samples[0].Value!.Value.AsDouble());
+        Assert.IsTrue(samples.Skip(1).Take(6).All(s => s.Value == null && s.Confidence == MetricConfidence.Unknown));
+        Assert.AreEqual("invalid_battery_status", samples[4].ErrorCode);
+        Assert.AreEqual("battery_read_failed", samples[5].ErrorCode);
+        Assert.AreEqual("battery_read_failed", samples[6].ErrorCode);
+        Assert.AreEqual(0d, samples[^1].Value!.Value.AsDouble());
+    }
+
+    [TestMethod]
     public async Task FrequencyLimitPublishesWindowsMHzWithoutRepeatingAValueAfterFailure()
     {
         const string id = "cpu.clock.limit.windows.min";

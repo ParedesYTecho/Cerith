@@ -26,7 +26,17 @@ internal sealed class CompositionTemplates(List<CompositionRow> rows)
     internal static MetricComposition DefaultGaming { get; } =
         new(MetricComposition.Default.Rows.Where(IsGaming));
 
+    private static readonly CompositionRow Battery = new(CompositionKind.Text, "system.battery.charge", "0");
     private (MetricComposition Layout, int Selected)? _original;
+
+    internal int? AddBattery()
+    {
+        var existing = rows.FindIndex(row => row.Id == Battery.Id);
+        if (existing >= 0) return existing;
+        if (rows.Count >= 16) return null;
+        rows.Add(Battery);
+        return rows.Count - 1;
+    }
 
     internal int? PreviewGaming(MetricComposition template, int selected)
     {

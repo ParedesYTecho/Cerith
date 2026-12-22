@@ -22,7 +22,7 @@ internal static class ClaudeStatusLineRelay
     ]);
 
     // stdin can contain paths, transcript names, prompt IDs and account metadata. Never forward a subtree.
-    internal static byte[] Filter(JsonElement raw)
+    internal static byte[] Filter(JsonElement raw, DateTimeOffset observedAt)
     {
         if (raw.ValueKind != JsonValueKind.Object) throw new JsonException();
         using var buffer = new MemoryStream();
@@ -33,6 +33,7 @@ internal static class ClaudeStatusLineRelay
             if (raw.TryGetProperty("rate_limits", out var limits))
             {
                 if (limits.ValueKind != JsonValueKind.Object) throw new JsonException();
+                bool malformed = false, emitted = false;
                 foreach (var key in new[] { "five_hour", "seven_day" })
                 {
                     if (!limits.TryGetProperty(key, out var window)) continue;
@@ -40,13 +41,22 @@ internal static class ClaudeStatusLineRelay
                         !window.TryGetProperty("used_percentage", out var percent) ||
                         !ClaudeProjectionFields.TryPercentage(percent, out var used) ||
                         !window.TryGetProperty("resets_at", out var reset) || reset.ValueKind != JsonValueKind.Number ||
-                        !reset.TryGetInt64(out long seconds) || seconds is < 0 or > 253402300799)
-                        throw new JsonException();
+                        !reset.TryGetInt64(out long seconds) || seconds is < 0 or > 253402300799 ||
+                        DateTimeOffset.FromUnixTimeSeconds(seconds) - observedAt >
+                            (key == "five_hour" ? TimeSpan.FromHours(5) : TimeSpan.FromDays(7)))
+                    {
+                        malformed = true;
+                        continue;
+                    }
+                    emitted = true;
                     json.WriteStartObject(key);
                     json.WriteNumber("used_percentage", used);
                     json.WriteNumber("resets_at", seconds);
                     json.WriteEndObject();
                 }
+                // Omission withdraws the bad pair; never relay its data or discard a good sibling.
+                // Keep all-malformed input distinct from a genuinely empty status-line redraw.
+                if (malformed && !emitted) throw new JsonException();
             }
             json.WriteEndObject();
             json.WriteEndObject();

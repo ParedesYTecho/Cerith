@@ -67,9 +67,14 @@ error, not both subscription meters.
 response. The status line fields were [introduced in 2.1.80](https://github.com/anthropics/claude-code/blob/2c55fe5e315d38e9e8c85c6858621949471dbddf/CHANGELOG.md#L11029).
 Each supplied window needs an explicit 0–100 `used_percentage` (up to 12
 fractional places) and a Unix-second `resets_at`. Cerith computes the
-percentage remaining, not tokens remaining. A missing window clears that
-pair. Context usage, model names, gateway spend and all other fields are
-excluded.
+percentage remaining, not tokens remaining. A missing window clears its
+pair. If just one window has a missing or malformed percentage or Unix
+timestamp, or its reset lies beyond its own 5-hour or 7-day window, only
+that pair is withdrawn; the other keeps its original reading and observation
+time. No good pair in a malformed input is an invalid callback, not a 0%
+or 100% reading. The service still rejects invalid
+wire frames and implausible future resets. Context usage, model names,
+gateway spend and all other fields are excluded.
 
 The AI preview names these readings **Claude Plan 5h** and **Claude Plan 7d**.
 They are [plan windows shared across Claude and Claude Code](https://support.claude.com/en/articles/11145838-use-claude-code-with-your-pro-max-or-ultra-plan),

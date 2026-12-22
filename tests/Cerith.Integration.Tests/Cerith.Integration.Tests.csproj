@@ -15,13 +15,16 @@
     <Compile Include="..\..\src\Cerith.WidgetHost\ChartCsvConfirmation.cs" Link="ChartCsvConfirmation.cs" />
     <Compile Include="..\..\src\Cerith.WidgetHost\NamedPipeMetricClient.cs" Link="NamedPipeMetricClient.cs" />
     <Compile Include="..\..\src\Cerith.WidgetHost\MetricPresentation.cs" Link="MetricPresentation.cs" />
+    <Compile Include="..\..\src\Cerith.WidgetHost\CodexReceiptAge.cs" Link="CodexReceiptAge.cs" />
     <Compile Include="..\..\src\Cerith.WidgetHost\MetricSubscription.cs" Link="MetricSubscription.cs" />
+    <Compile Include="..\..\src\Cerith.WidgetHost\AntigravityPreview.cs" Link="AntigravityPreview.cs" />
     <Compile Include="..\..\src\Cerith.WidgetHost\MetricComposition.cs" Link="MetricComposition.cs" />
     <Compile Include="..\..\src\Cerith.WidgetHost\WidgetWorkspaceProjection.cs" Link="WidgetWorkspaceProjection.cs" />
     <Compile Include="..\..\src\Cerith.WidgetHost\CompositionTemplates.cs" Link="CompositionTemplates.cs" />
     <Compile Include="..\..\src\Cerith.WidgetHost\MetricSparklineSequence.cs" Link="MetricSparklineSequence.cs" />
     <Compile Include="..\..\src\Cerith.WidgetHost\SecondScreenLayout.cs" Link="SecondScreenLayout.cs" />
     <Compile Include="..\..\src\Cerith.WidgetHost\MetricCompositionStore.cs" Link="MetricCompositionStore.cs" />
+    <Compile Include="..\..\src\Cerith.WidgetHost\WidgetLaunchGate.cs" Link="WidgetLaunchGate.cs" />
     <Compile Include="..\..\src\Cerith.WidgetHost\WidgetThemeArguments.cs" Link="WidgetThemeArguments.cs" />
     <Compile Include="..\..\src\Cerith.WidgetHost\WindowStateStore.cs" Link="WindowStateStore.cs" />
     <Compile Include="..\..\src\Cerith.WidgetHost\ServiceSupervisor.cs" Link="ServiceSupervisor.cs" />

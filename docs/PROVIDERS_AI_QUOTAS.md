@@ -14,6 +14,13 @@ Default setup policy: first reuse a safe existing official local authorization w
 
 This broader policy does **not** retroactively change CER-M3-002 Codex: its accepted production path remains read-only and non-renewing. A provider-specific reconnect after genuine expiration/revocation is different from asking the user to repeat configuration on every Cerith startup.
 
+### Dedicated Windows credentials
+
+[OpenRouter free models](OPENROUTER_DAILY.md) reads just the reported daily
+free-model request allowance. It is not a credit or a model-availability check.
+The [Mistral API and Vibe Code](MISTRAL_BILLING.md) organization budget reader
+uses a separate grant, credential, header and endpoint. Neither enables the other.
+
 ### Local status line updates
 
 The optional [Claude Code callback](CLAUDE_STATUSLINE_CALLBACK.md) accepts
@@ -261,6 +268,12 @@ The [raw summary](https://github.com/openai/codex/blob/50c90d2e9294930c2a5ee77eb
 | Credits and spend controls | [Credit balance](https://github.com/openai/codex/blob/50c90d2e9294930c2a5ee77eb106498f1e2a096e/codex-rs/app-server-protocol/schema/typescript/v2/CreditsSnapshot.ts) is nullable text. [Member spend caps](https://github.com/openai/codex/blob/50c90d2e9294930c2a5ee77eb106498f1e2a096e/codex-rs/app-server-protocol/schema/typescript/v2/SpendControlLimitSnapshot.ts) require their own units; unlimited can carry a compatibility percentage. Neither is mapped to remaining. No validated same-workspace live comparison for these separate signals. |
 
 ### Refresh, state and cache policy
+
+On a connected but silent pipe, the widget enforces the same observation-age bounds for the ordinary primary and secondary remaining percentages. At two minutes it labels the last observation stale; at fifteen minutes it no longer shows a value. A repeated receipt does not renew either deadline. A standalone percentage frame carries no reset timestamp; earlier reset or owner invalidation still requires the collector notification.
+
+A received withdrawal clears the percentage immediately, even if its timestamp is now in the future (for example, if it was queued before a backward UTC correction). The widget keeps only a timestamp fence for that connection: a replacement must postdate the last accepted reading and any withdrawal that was not future-dated when received. A future-dated withdrawal cannot advance the fence. A new measured reading can therefore appear before UTC catches up with that withdrawal, but not until its timestamp is strictly beyond the fence and no later than current UTC. Reconnecting starts a new fence.
+
+The collector serializes publications and clears invalidated readings from its cache. The pipe preserves the order of the frames it delivers. The widget's check is for this stream, not a replay guarantee for forged timestamps. This is display-side protection, not polling or a new quota reading. The local pipe tests use a virtual clock and no account.
 
 These are Cerith design defaults, **not upstream polling guarantees**. One request feeds all metrics. Poll once per 60 seconds while enabled; deadline 10 seconds; no immediate retry loop. Record successful acquisition time once for the response. Freshness TTL 120 seconds; hard expiry 15 minutes or known reset, whichever comes first. Both are measured from original acquisition. Use monotonic elapsed time for cadence/TTL/deadline; retain UTC observed_at/reset_at for source instants and age display. Test wall-clock jumps and conservatively invalidate if a clock correction makes reset/age uncertain. Cache key includes provider, private identity, source version, ordinary bucket, slot and reported duration. Only normalized in-memory values are cached; no raw payload, token or private identity is persisted.
 

@@ -19,6 +19,7 @@ internal sealed class PresentMonTelemetryProvider : IDisposable
     private readonly Func<ForegroundSample?>? _readForeground;
     private readonly Func<TimeSpan> _clock;
     private readonly Func<DateTimeOffset> _receiptClock;
+    private readonly Func<long> _qpcClock;
     private readonly GameTargetSelector _selector = new();
     private int? _processId;
     private long _createdAt;
@@ -57,7 +58,7 @@ internal sealed class PresentMonTelemetryProvider : IDisposable
     private string? _applicationName;
     private string? _applicationErrorCode;
     private DateTimeOffset _retryAt;
-    private DateTimeOffset? _confirmedSessionAt;
+    private long? _confirmedSessionQpc;
     private bool _targetStopped;
     private bool _targetIdentityFailed;
     private bool _disposed;
@@ -72,7 +73,7 @@ internal sealed class PresentMonTelemetryProvider : IDisposable
     internal PresentMonTelemetryProvider(MetricRegistry registry, MetricBus bus, int? processId,
         Func<Process, IPresentMonCapture> openCapture, Func<Process, string?>? readApplicationName = null,
         Func<int, Process>? getProcessById = null, Func<ForegroundSample?>? readForeground = null,
-        Func<TimeSpan>? clock = null, Func<DateTimeOffset>? receiptClock = null)
+        Func<TimeSpan>? clock = null, Func<DateTimeOffset>? receiptClock = null, Func<long>? qpcClock = null)
     {
         ArgumentNullException.ThrowIfNull(registry);
         _bus = bus ?? throw new ArgumentNullException(nameof(bus));
@@ -85,6 +86,7 @@ internal sealed class PresentMonTelemetryProvider : IDisposable
         var started = Stopwatch.StartNew();
         _clock = clock ?? (() => started.Elapsed);
         _receiptClock = receiptClock ?? (static () => DateTimeOffset.UtcNow);
+        _qpcClock = qpcClock ?? Stopwatch.GetTimestamp;
         if (!registry.TryRegister(_fps) || !registry.TryRegister(_frameTime) || !registry.TryRegister(_p1) ||
             !registry.TryRegister(_maximumInterval) || !registry.TryRegister(_legacyFps) ||
             !registry.TryRegister(_legacyFrameTime) || !registry.TryRegister(_application))
@@ -113,14 +115,19 @@ internal sealed class PresentMonTelemetryProvider : IDisposable
 
         // Open or close the history session before the frame measurements from this same poll.
         var observedAt = _receiptClock();
-        await PublishApplicationAsync(observedAt, cancellationToken).ConfigureAwait(false);
+        var receiptQpc = _qpcClock();
+        await PublishApplicationAsync(observedAt, receiptQpc, cancellationToken).ConfigureAwait(false);
         var reading = _probation && !_targetStopped ? new PresentMonReading(MetricState.Unavailable) : _lastReading;
-        if (reading.IntervalObservedAt is DateTimeOffset sampleAt &&
-            _confirmedSessionAt is DateTimeOffset sessionAt && sampleAt < sessionAt)
+        // A window can end inside the session yet contain an entire pre-session hitch.
+        // QPC orders both display endpoints and confirmation; UTC can step between polls.
+        if (reading.State == MetricState.Fresh &&
+            (reading.IntervalBounds is not { StartQpc: > 0 } bounds || bounds.EndQpc <= bounds.StartQpc ||
+             bounds.EndQpc > receiptQpc ||
+             (_confirmedSessionQpc is long sessionQpc && bounds.StartQpc < sessionQpc)))
             reading = reading with
             {
                 State = MetricState.Unavailable, Fps = null, FrameTimeMilliseconds = null, MaximumIntervalMilliseconds = null,
-                ErrorCode = PresentMonIntervalWindow.Unverified, IntervalObservedAt = null
+                ErrorCode = PresentMonIntervalWindow.Unverified, IntervalObservedAt = null, IntervalBounds = null
             };
         var intervalObservedAt = reading.IntervalObservedAt ?? observedAt;
         await PublishAsync(_fps, reading.State, reading.Fps, reading.ErrorCode, intervalObservedAt, cancellationToken, IntervalWindow)
@@ -157,7 +164,7 @@ internal sealed class PresentMonTelemetryProvider : IDisposable
         _applicationState = MetricState.Unavailable;
         _applicationName = null;
         _applicationErrorCode = null;
-        _confirmedSessionAt = null;
+        _confirmedSessionQpc = null;
     }
 
     private void ReadNext(CancellationToken cancellationToken)
@@ -365,7 +372,8 @@ internal sealed class PresentMonTelemetryProvider : IDisposable
             averages.State == MetricState.Fresh ? reading.FrameTimeMilliseconds : null,
             averages.ErrorCode, p1.State, p1.Value, p1.ErrorCode, reading.HasRecentDisplayEvidence,
             averages.State == MetricState.Fresh ? reading.IntervalObservedAt : null,
-            averages.State == MetricState.Fresh ? reading.MaximumIntervalMilliseconds : null);
+            averages.State == MetricState.Fresh ? reading.MaximumIntervalMilliseconds : null,
+            averages.State == MetricState.Fresh ? reading.IntervalBounds : null);
     }
 
     private static bool IsFinitePositive(double? value) =>
@@ -410,11 +418,11 @@ internal sealed class PresentMonTelemetryProvider : IDisposable
         await _bus.PublishAsync(snapshot, cancellationToken).ConfigureAwait(false);
     }
 
-    private async ValueTask PublishApplicationAsync(DateTimeOffset observedAt, CancellationToken cancellationToken)
+    private async ValueTask PublishApplicationAsync(DateTimeOffset observedAt, long receiptQpc, CancellationToken cancellationToken)
     {
         var state = _probation && !_targetStopped ? MetricState.Unavailable : _applicationState;
         var hasValue = state == MetricState.Fresh && _applicationName is not null;
-        _confirmedSessionAt = hasValue ? _confirmedSessionAt ?? observedAt : null;
+        _confirmedSessionQpc = hasValue ? _confirmedSessionQpc ?? receiptQpc : null;
         var snapshot = new MetricSnapshot(_application.Id,
             hasValue ? MetricValue.From(_applicationName!) : null,
             observedAt,

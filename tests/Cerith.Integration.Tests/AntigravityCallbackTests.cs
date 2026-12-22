@@ -26,6 +26,101 @@ public sealed class AntigravityCallbackTests
          "quota":{"3p-5h":{"remaining_amount":9007199254740993},"gemini-weekly":{"remaining_fraction":0.25}}}
         """;
 
+    [TestMethod]
+    public void PreviewWaitsForActualGroupsAndWithdrawsThemWithoutInventingPercentages()
+    {
+        var page = QuotaPreset.Added([], [Route.Grant]).Single();
+        var descriptors = Route.Descriptors.ToDictionary(d => d.Id.Value);
+        var clock = new Clock();
+        var receipts = new StatusLineRelay.Receipts(Route, clock);
+        var readings = receipts.Read(At).ToDictionary(s => s.MetricId.Value);
+        MetricDescriptor Descriptor(int i) => descriptors[page.Composition.Rows[i].Id];
+        MetricSnapshot Snapshot(int i) => readings[page.Composition.Rows[i].Id];
+        AntigravityPreview Show() => AntigravityPreview.From(page, Descriptor, Snapshot);
+        var pending = AntigravityPreview.From(page, Descriptor, _ => null);
+        Assert.IsEmpty(pending.Rows);
+        Assert.AreEqual(AntigravityPreview.Waiting, pending.Notice);
+        Assert.IsEmpty(Show().Rows); // callback_waiting with all descriptors present
+
+        receipts.Receive("""{"3p-5h":{"remaining_amount":0},"gemini-weekly":{"remaining_fraction":0.25,"reset_time":"2026-12-17T00:00:00Z"}}"""u8.ToArray(), At);
+        readings = receipts.Read(At).ToDictionary(s => s.MetricId.Value);
+        var shown = Show();
+        CollectionAssert.AreEquivalent(new[] { Weekly.Value, Count.Value, "ai.antigravity-callback.quota.gemini-weekly.reset" },
+            shown.Rows.Select(i => page.Composition.Rows[i].Id).ToArray());
+        Assert.IsNull(shown.Notice);
+        Assert.AreEqual(0L, readings[Count.Value].Value!.Value.AsInt64());
+        Assert.AreEqual(MetricState.Stale, readings[Weekly.Value].State);
+
+        var withdrawn = new MetricSnapshot(Weekly, null, At, MetricState.Unavailable, MetricConfidence.Unknown,
+            Route.Source, "callback_revoked");
+        var transition = AntigravityPreview.From(page, Descriptor, i =>
+            page.Composition.Rows[i].Id == Weekly.Value ? withdrawn : Snapshot(i));
+        Assert.IsEmpty(transition.Rows); // count and reset pipes have not caught up yet
+        StringAssert.Contains(transition.Notice!, "disabled");
+
+        clock.Elapsed = TimeSpan.FromMinutes(15);
+        readings = receipts.Read(At.AddMinutes(15)).ToDictionary(s => s.MetricId.Value);
+        Assert.IsEmpty(Show().Rows);
+        StringAssert.Contains(Show().Notice!, "expired");
+        receipts.Receive("not JSON"u8.ToArray(), At.AddMinutes(16));
+        readings = receipts.Read(At.AddMinutes(16)).ToDictionary(s => s.MetricId.Value);
+        Assert.IsEmpty(Show().Rows);
+        StringAssert.Contains(Show().Notice!, "invalid");
+        readings = receipts.Revoke(At.AddMinutes(17)).ToDictionary(s => s.MetricId.Value);
+        Assert.IsEmpty(Show().Rows);
+        StringAssert.Contains(Show().Notice!, "disabled");
+    }
+
+    [TestMethod]
+    [DataRow(true)]
+    [DataRow(false)]
+    public void ExpiryOnlyHidesOlderRowsOfItsOwnWindowWhenPipesAdvanceSeparately(bool resetFirst)
+    {
+        const string reset = "ai.antigravity-callback.quota.gemini-weekly.reset";
+        var page = QuotaPreset.Added([], [Route.Grant]).Single();
+        var descriptors = Route.Descriptors.ToDictionary(d => d.Id.Value);
+        var clock = new Clock();
+        var receipts = new StatusLineRelay.Receipts(Route, clock);
+        var boundary = At.AddMinutes(2);
+        receipts.Receive("""{"3p-5h":{"remaining_amount":0},"gemini-weekly":{"remaining_fraction":0.25,"reset_time":"2026-12-13T11:02:00Z"}}"""u8.ToArray(), At);
+        var readings = receipts.Read(At).ToDictionary(s => s.MetricId.Value);
+        AntigravityPreview Show() => AntigravityPreview.From(page, i => descriptors[page.Composition.Rows[i].Id],
+            i => readings[page.Composition.Rows[i].Id]);
+        string[] IDs(AntigravityPreview preview) => preview.Rows.Select(i => page.Composition.Rows[i].Id).ToArray();
+        CollectionAssert.AreEquivalent(new[] { Weekly.Value, reset, Count.Value }, IDs(Show()));
+
+        clock.Elapsed = TimeSpan.FromMinutes(2);
+        var expiredId = resetFirst ? reset : Weekly.Value;
+        var delayedId = resetFirst ? Weekly.Value : reset;
+        readings[expiredId] = receipts.Read(boundary).Single(s => s.MetricId.Value == expiredId);
+        Assert.AreEqual("callback_expired", readings[expiredId].ErrorCode);
+        CollectionAssert.AreEqual(new[] { Count.Value }, IDs(Show()));
+        Assert.AreEqual(0L, readings[Count.Value].Value!.Value.AsInt64());
+        StringAssert.Contains(Show().Notice!, "expired");
+
+        using var raw = new MemoryStream(Encoding.UTF8.GetBytes("""
+            {"product":"antigravity","version":"1.5.30","agent_state":"working","email":"private-canary",
+             "quota":{"3p-5h":{"remaining_amount":0},"gemini-weekly":{"remaining_fraction":0,"reset_time":"2026-12-16T00:00:00Z"}}}
+            """));
+        var recovery = Route.ReadFrame(raw);
+        Assert.IsFalse(Encoding.UTF8.GetString(recovery).Contains("private-canary", StringComparison.Ordinal));
+        receipts.Receive(recovery, boundary);
+        readings[delayedId] = receipts.Read(boundary).Single(s => s.MetricId.Value == delayedId);
+        Assert.AreEqual(boundary, readings[delayedId].ObservedAt);
+        CollectionAssert.AreEqual(new[] { Count.Value }, IDs(Show()), "An equal timestamp does not prove a later receipt.");
+
+        var newer = boundary.AddSeconds(1);
+        clock.Elapsed += TimeSpan.FromSeconds(1);
+        receipts.Receive("""{"3p-5h":{"remaining_amount":0},"gemini-weekly":{"remaining_fraction":0,"reset_time":"2026-12-17T00:00:00Z"}}"""u8.ToArray(), newer);
+        var restored = receipts.Read(newer).ToDictionary(s => s.MetricId.Value);
+        readings[delayedId] = restored[delayedId];
+        CollectionAssert.AreEquivalent(new[] { delayedId, Count.Value }, IDs(Show()));
+        Assert.IsNull(Show().Notice);
+        readings = restored;
+        CollectionAssert.AreEquivalent(new[] { Weekly.Value, reset, Count.Value }, IDs(Show()));
+        Assert.AreEqual(0d, readings[Weekly.Value].Value!.Value.AsDouble());
+    }
+
     private string _local = "";
 
     [TestInitialize]

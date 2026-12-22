@@ -149,12 +149,12 @@ internal sealed class OverlayPreview(Window owner)
     }
 
     // One physical press may dismiss only the frontmost layer.
-    internal static bool HandleEscape(bool repeated, Func<bool> dismissPreview, Action? leaveScreen)
+    internal static bool HandleEscape(bool repeated, Func<bool> dismissPreview, Action? leaveMode)
     {
         if (repeated) return false;
         if (dismissPreview()) return true;
-        if (leaveScreen is null) return false;
-        leaveScreen();
+        if (leaveMode is null) return false;
+        leaveMode();
         return true;
     }
 

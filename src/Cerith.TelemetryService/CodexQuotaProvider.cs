@@ -20,8 +20,8 @@ internal sealed class CodexQuotaProvider : IDisposable
     internal static readonly Uri UsageEndpoint = new("https://chatgpt.com/backend-api/wham/usage");
     internal static readonly TimeSpan PollInterval = TimeSpan.FromSeconds(60);
     internal static readonly TimeSpan RequestTimeout = TimeSpan.FromSeconds(10);
-    internal static readonly TimeSpan StaleAfter = TimeSpan.FromSeconds(120);
-    internal static readonly TimeSpan MaximumCacheAge = TimeSpan.FromMinutes(15);
+    internal static readonly TimeSpan StaleAfter = CodexReceiptLifetime.StaleAfter;
+    internal static readonly TimeSpan MaximumCacheAge = CodexReceiptLifetime.MaximumAge;
     internal const int MaxResponseBytes = 1024 * 1024;
 
     private static readonly MetricDescriptor[] Descriptors =
@@ -390,7 +390,7 @@ internal sealed class CodexQuotaProvider : IDisposable
                     };
                     snapshots[i] = new MetricSnapshot(Descriptors[i].Id, point.Value, observedAt, point.State,
                         hasValue ? MetricConfidence.Measured : MetricConfidence.Unknown,
-                        source: "Codex.Usage.ReadOnly.v1", errorCode: point.ErrorCode)
+                        source: CodexReceiptLifetime.Source, errorCode: point.ErrorCode)
                     {
                         Scope = _activeAuth is null ? null : _scope,
                         WindowDuration = duration?.ObservedAt == observedAt ? duration.Value.AsTimeSpan() : null
@@ -557,7 +557,7 @@ internal sealed class CodexQuotaProvider : IDisposable
             _rateLimitFailures = 0;
             ClearToStateLocked(MetricState.Stopped, null, now);
             var snapshots = Descriptors.Select(descriptor => new MetricSnapshot(descriptor.Id, null, now,
-                MetricState.Stopped, MetricConfidence.Unknown, source: "Codex.Usage.ReadOnly.v1")).ToArray();
+                MetricState.Stopped, MetricConfidence.Unknown, source: CodexReceiptLifetime.Source)).ToArray();
 
             _stateAndPublish.Release();
             stateLockAcquired = false;

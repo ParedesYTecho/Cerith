@@ -53,6 +53,7 @@ public sealed partial class MainWindow : Window
     private bool _preferCompact;
     private RectInt32? _normalBounds;
     private bool _overviewPending;
+    private bool _windowDisplayed;
     private ImmutableArray<(int Start, int Count, bool Fits)> _pages = [];
     private sealed record PreparedComposition(MetricComposition Composition, MetricSubscription[] Subscriptions,
         List<(UIElement Element, MetricSubscription Subscription, Action<MetricSubscription> Apply)> Elements,
@@ -63,11 +64,26 @@ public sealed partial class MainWindow : Window
         internal WidgetWorkspaceProjection View(WidgetWorkspace workspace) => workspace == WidgetWorkspace.Game ? Game : Ai;
     }
 
+    private double _wordmarkWidth;
+
+    // Show the wordmark only whole: a narrow window clipped it to "Ceritl". The mark (16 margin, 20 icon, 9 spacing) stays.
+    private void FitWordmark(double available)
+    {
+        if (_wordmarkWidth == 0)
+        {
+            Wordmark.Measure(new Size(double.PositiveInfinity, double.PositiveInfinity));
+            _wordmarkWidth = Wordmark.DesiredSize.Width;
+        }
+        Wordmark.Visibility = available >= 45 + _wordmarkWidth ? Visibility.Visible : Visibility.Collapsed;
+    }
+
     public MainWindow(DisplayArea? startupDisplay = null)
     {
         _startupDisplay = startupDisplay;
         InitializeComponent();
         Selector.Completed += FinishSources;
+        _windowDisplayed = WindowDisplayed;
+        AppWindow.Changed += OnDisplayChanged;
         WorkspacePicker.Changed += ChangeWorkspace;
         WorkspacePicker.QuotaRequested += OpenQuota;
         OverviewViewport.SizeChanged += (_, _) => ScheduleOverviewPage();
@@ -75,6 +91,7 @@ public sealed partial class MainWindow : Window
         Title = "Cerith";
         ExtendsContentIntoTitleBar = true;
         SetTitleBar(TitleDrag);
+        TitleDrag.SizeChanged += (_, e) => FitWordmark(e.NewSize.Width);
         ApplyCaptionTheme(this);
         Install(Prepare(_active));
         Root.Loaded += OnLoaded;
@@ -211,8 +228,9 @@ public sealed partial class MainWindow : Window
     private bool InCurrentWorkspace(MetricSubscription subscription) =>
         WidgetWorkspaceProjection.ForMetric(subscription.MetricId.Value) == _workspace;
 
-    private bool CanShowWorkspace => _installed?.View(_workspace).Details.IsEmpty == false &&
-        _workspacePolicy?.Enabled.Any(SourceSelector.CountsAsSource) == true;
+    private bool CanShowWorkspace => _installed?.View(_workspace) is { Details.IsEmpty: false } view &&
+        _workspacePolicy?.Enabled.Any(SourceSelector.CountsAsSource) == true &&
+        WorkspaceState(view) != WorkspaceViewState.ConfigureMetrics;
 
     private void ChangeWorkspace(WidgetWorkspace workspace)
     {
@@ -232,7 +250,7 @@ public sealed partial class MainWindow : Window
         _overview.Clear();
         _pages = [];
         _page = 0;
-        OverviewNavigation.Visibility = OverviewSizeWarning.Visibility = Visibility.Collapsed;
+        OverviewNavigation.Visibility = Visibility.Collapsed;
         foreach (var (element, subscription, _) in prepared.Elements)
             if (InCurrentWorkspace(subscription)) MetricsPanel.Children.Add(element);
         foreach (var (readout, subscription) in prepared.Overview)
@@ -252,9 +270,14 @@ public sealed partial class MainWindow : Window
 
     private void ScheduleOverviewPage()
     {
-        if (_overviewPending || _closing || _details || _compact || OnScreen || !CanShowWorkspace) return;
+        if (_overviewPending || _closing || !_windowDisplayed || NormalShell.Visibility != Visibility.Visible ||
+            _details || _compact || OnScreen || !CanShowWorkspace) return;
         _overviewPending = true;
-        if (!DispatcherQueue.TryEnqueue(() => { _overviewPending = false; ShowOverviewPage(); }))
+        if (!DispatcherQueue.TryEnqueue(() =>
+        {
+            _overviewPending = false;
+            if (!_closing && ScreenVisible) ShowOverviewPage();
+        }))
             _overviewPending = false;
     }
 
@@ -266,29 +289,33 @@ public sealed partial class MainWindow : Window
         double availableHeight = Math.Max(0, OverviewViewport.ActualHeight);
         int anchor = _pages.IsEmpty ? 0 : _pages[Math.Clamp(_page, 0, _pages.Length - 1)].Start;
         var heights = new double[_overview.Count];
+        var room = new Size(width, availableHeight);
         for (int index = 0; index < _overview.Count; index++)
-        {
-            _overview[index].Measure(new Size(width, double.PositiveInfinity));
-            heights[index] = _overview[index].DesiredSize.Height;
-        }
+            heights[index] = _overview[index].MeasureOverview(room);
         _pages = MetricComposition.OverviewPages(heights, availableHeight);
         if (_pages.IsEmpty) return;
         _page = 0;
         while (_page + 1 < _pages.Length && _pages[_page + 1].Start <= anchor) _page++;
         var (start, count, fits) = _pages[_page];
-        int visibleCount = fits ? count : 0;
-        bool same = OverviewPanel.Children.Count == visibleCount;
-        for (int i = 0; same && i < visibleCount; i++)
+        bool same = OverviewPanel.Children.Count == count;
+        for (int i = 0; same && i < count; i++)
             same = ReferenceEquals(OverviewPanel.Children[i], _overview[start + i]);
         if (!same)
         {
             OverviewPanel.Children.Clear();
-            for (int i = start; i < start + visibleCount; i++) OverviewPanel.Children.Add(_overview[i]);
+            for (int i = start; i < start + count; i++) OverviewPanel.Children.Add(_overview[i]);
+            OverviewScroll.ChangeView(null, 0, null, true);
         }
-        OverviewSizeWarning.Visibility = fits ? Visibility.Collapsed : Visibility.Visible;
+        for (int i = start; i < start + count; i++) _overview[i].AlignOverviewValue(!fits);
+        OverviewScroll.IsTabStop = !fits;
+        OverviewScroll.VerticalScrollBarVisibility = fits ? ScrollBarVisibility.Disabled : ScrollBarVisibility.Auto;
         string page = $"Page {_page + 1}/{_pages.Length} · Metrics {start + 1}–{start + count}/{_overview.Count}";
+        if (!fits) page = $"Page {_page + 1}/{_pages.Length} · Scroll for details";
         if (PageText.Text != page) PageText.Text = page;
-        OverviewNavigation.Visibility = _pages.Length > 1 ? Visibility.Visible : Visibility.Collapsed;
+        // A single oversized metric still needs a visible keyboard scrolling cue.
+        var multiple = _pages.Length > 1;
+        OverviewNavigation.Visibility = multiple || !fits ? Visibility.Visible : Visibility.Collapsed;
+        PreviousButton.Visibility = NextButton.Visibility = multiple ? Visibility.Visible : Visibility.Collapsed;
         PreviousButton.IsEnabled = _page > 0;
         NextButton.IsEnabled = _page + 1 < _pages.Length;
     }
@@ -320,18 +347,25 @@ public sealed partial class MainWindow : Window
     }
 
     private bool OnScreen => Screen.Visibility == Visibility.Visible;
-    private bool ScreenVisible => NormalShell.Visibility == Visibility.Visible && AppWindow.IsVisible &&
+    private bool WindowDisplayed => AppWindow.IsVisible &&
         AppWindow.Presenter is not OverlappedPresenter { State: OverlappedPresenterState.Minimized };
+    private bool ScreenVisible => NormalShell.Visibility == Visibility.Visible && WindowDisplayed;
 
-    private void OnScreenWindowChanged(AppWindow window, AppWindowChangedEventArgs args)
+    private void OnDisplayChanged(AppWindow window, AppWindowChangedEventArgs args)
     {
-        if (!_closing && OnScreen) Screen.SetListening(ScreenVisible);
+        if (_closing) return;
+        bool displayed = WindowDisplayed;
+        if (_windowDisplayed == displayed) return;
+        _windowDisplayed = displayed;
+        if (OnScreen) Screen.SetListening(ScreenVisible);
+        else if (displayed) ScheduleOverviewPage();
     }
 
     private void ShowNormalShell(bool visible)
     {
         NormalShell.Visibility = NormalActions.Visibility = visible ? Visibility.Visible : Visibility.Collapsed;
         if (OnScreen) Screen.SetListening(ScreenVisible);
+        else if (visible) ScheduleOverviewPage();
     }
 
     private bool CanSetScreen => !_closing && !_busy && !_compact && ScreenButton.IsEnabled
@@ -351,9 +385,20 @@ public sealed partial class MainWindow : Window
     private void OnWindowKeyDown(object sender, KeyRoutedEventArgs args)
     {
         if (args.Key != Windows.System.VirtualKey.Escape || _closing || args.Handled) return;
-        var canLeave = !_busy && OnScreen && NormalShell.Visibility == Visibility.Visible;
-        args.Handled = OverlayPreview.HandleEscape(args.KeyStatus.WasKeyDown,
-            () => _tray?.DismissPreview() == true, canLeave ? LeaveScreen : null);
+        args.Handled = HandlePresentationEscape(args.KeyStatus.WasKeyDown, () => _tray?.DismissPreview() == true);
+    }
+
+    private bool HandlePresentationEscape(bool repeated, Func<bool> dismissOverlay)
+    {
+        Action? leave = null;
+        if (!_busy && _dialog is null && Selector.Visibility != Visibility.Visible && QuotaPreview.Visibility != Visibility.Visible)
+        {
+            if (_compact && CompactShell.Visibility == Visibility.Visible) leave = LeaveCompact;
+            else if (OnScreen && NormalShell.Visibility == Visibility.Visible) leave = LeaveScreen;
+        }
+        return OverlayPreview.HandleEscape(repeated, dismissOverlay, leave);
+
+        void LeaveCompact() => ToggleCompact(FocusState.Keyboard);
 
         void LeaveScreen()
         {
@@ -365,16 +410,8 @@ public sealed partial class MainWindow : Window
     private void SetScreen(bool show)
     {
         Screen.Visibility = show ? Visibility.Visible : Visibility.Collapsed;
-        if (show)
-        {
-            BindScreen();
-            AppWindow.Changed += OnScreenWindowChanged;
-        }
-        else
-        {
-            AppWindow.Changed -= OnScreenWindowChanged;
-            Screen.Clear();
-        }
+        if (show) BindScreen();
+        else Screen.Clear();
         ScreenLabel.Text = show ? "Back to widget" : "Second screen";
         AutomationProperties.SetName(ScreenButton, ScreenLabel.Text);
         ToolTipService.SetToolTip(ScreenButton, show
@@ -398,9 +435,9 @@ public sealed partial class MainWindow : Window
         var guidance = _installed is { } prepared ? WorkspaceState(prepared.View(_workspace)) : WorkspaceViewState.ChooseSources;
         var hint = guidance switch
         {
-            WorkspaceViewState.ChooseSources => game
-                ? "Open Sources to choose hardware and gaming readings."
-                : "Open Sources to choose AI quota or activity readings.",
+            WorkspaceViewState.ChooseSources => "In Sources, enable " +
+                (game ? "Hardware or Gaming" : "an AI source") +
+                ". Use Cerith's Save and restart. Only reported readings appear.",
             WorkspaceViewState.CheckSources => "Open Sources to check the saved choices.",
             WorkspaceViewState.ConfirmSources => "Waiting for the local service to confirm your sources.",
             WorkspaceViewState.ConfigureMetrics when _baseline.State is CompositionLoadState.Missing or CompositionLoadState.Valid
@@ -411,6 +448,8 @@ public sealed partial class MainWindow : Window
         var quotas = QuotaPages();
         if (!quotas.IsEmpty && guidance == WorkspaceViewState.ConfigureMetrics)
             hint = "Select Quotas to inspect an enabled source. " + hint;
+        if (guidance == WorkspaceViewState.ConfigureMetrics && _installed?.View(_workspace).Details.IsEmpty == false)
+            hint = "Your layout only contains readings from disabled sources. " + hint;
         WorkspacePicker.SetQuotas(quotas);
         WorkspacePicker.Visibility = OnScreen ? Visibility.Collapsed : Visibility.Visible;
         WorkspacePicker.IsEnabled = !_closing && !_busy;
@@ -455,7 +494,11 @@ public sealed partial class MainWindow : Window
 
     private void OnToggleCompact(object sender, RoutedEventArgs args) => ToggleCompact();
 
-    private void ToggleCompact()
+    private Button CompactReturnTarget => CompactButton.IsEnabled ? CompactButton : SourcesButton;
+
+    private void ToggleCompact() => ToggleCompact(FocusState.Programmatic);
+
+    private void ToggleCompact(FocusState focus)
     {
         if (_closing || Selector.Visibility == Visibility.Visible || (!_compact && NormalShell.Visibility != Visibility.Visible) ||
             (!_compact && !CompactButton.IsEnabled)) return;
@@ -473,8 +516,16 @@ public sealed partial class MainWindow : Window
         NormalActions.Visibility = NormalShell.Visibility;
         CompactActions.Visibility = CompactShell.Visibility;
         Wordmark.Visibility = NormalShell.Visibility;
-        if (!_compact)
+        if (_compact)
         {
+            CompactShell.LayoutUpdated += UpdateCompactKeyboardScroll;
+            CompactShell.LostFocus += UpdateCompactKeyboardScroll;
+        }
+        else
+        {
+            CompactShell.LayoutUpdated -= UpdateCompactKeyboardScroll;
+            CompactShell.LostFocus -= UpdateCompactKeyboardScroll;
+            CompactShell.IsTabStop = false;
             CompactPinButton.IsChecked = false;
             if (AppWindow.Presenter is OverlappedPresenter presenter)
                 presenter.IsAlwaysOnTop = false;
@@ -488,9 +539,20 @@ public sealed partial class MainWindow : Window
         if (_compact) ExpandButton.Focus(FocusState.Programmatic);
         else
         {
-            CompactButton.Focus(FocusState.Programmatic);
+            CompactReturnTarget.Focus(focus);
             ScheduleOverviewPage();
         }
+    }
+
+    private void UpdateCompactKeyboardScroll(object? sender, object args)
+    {
+        if (_closing || !_compact) return;
+        // Content may start wrapping without a window resize. If it fits again while
+        // being read, keep focus there until the user leaves, never activate another target.
+        bool reachable = CompactShell.ViewportHeight > 0 && CompactShell.ScrollableHeight > 0;
+        if (!reachable && CompactShell.IsTabStop && CompactShell.XamlRoot is { } root)
+            reachable = ReferenceEquals(FocusManager.GetFocusedElement(root), CompactShell);
+        if (CompactShell.IsTabStop != reachable) CompactShell.IsTabStop = reachable;
     }
 
     private void OnTogglePin(object sender, RoutedEventArgs args)
@@ -930,7 +992,7 @@ public sealed partial class MainWindow : Window
         args.Cancel = true;
         if (_closing) return;
         _closing = true;
-        if (OnScreen) AppWindow.Changed -= OnScreenWindowChanged;
+        AppWindow.Changed -= OnDisplayChanged;
         Root.Loaded -= OnLoaded;
         if (Root.XamlRoot is { } xamlRoot)
             xamlRoot.Changed -= OnXamlRootChanged;

@@ -7,16 +7,21 @@ using Cerith.Core;
 
 namespace Cerith.WidgetHost;
 
+internal enum MetricPresentationStyle { Default, QuotaReset }
+
 internal sealed record MetricPresentationSpec
 {
     public MetricId MetricId { get; }
     public string NumberFormat { get; }
+    public MetricPresentationStyle Style { get; }
 
-    public MetricPresentationSpec(MetricId metricId, string numberFormat)
+    public MetricPresentationSpec(MetricId metricId, string numberFormat,
+        MetricPresentationStyle style = MetricPresentationStyle.Default)
     {
         MetricId = metricId ?? throw new ArgumentNullException(nameof(metricId));
         ArgumentException.ThrowIfNullOrWhiteSpace(numberFormat);
         NumberFormat = numberFormat;
+        Style = style;
     }
 }
 
@@ -24,7 +29,8 @@ internal readonly record struct MetricPresentationResult(
     string ValueText,
     string StateText,
     string ConfidenceText,
-    MetricState State);
+    MetricState State,
+    string? ValueDetails = null);
 
 internal static class MetricPresentation
 {
@@ -34,7 +40,7 @@ internal static class MetricPresentation
             : new("—", subscription.ConnectionState.ToString(), "No snapshot", MetricState.Unavailable);
 
     public static MetricPresentationResult Create(MetricPresentationSpec spec, MetricDescriptor? descriptor,
-        MetricSnapshot snapshot)
+        MetricSnapshot snapshot, TimeZoneInfo? timeZone = null, CultureInfo? culture = null)
     {
         ArgumentNullException.ThrowIfNull(spec);
         ArgumentNullException.ThrowIfNull(snapshot);
@@ -47,18 +53,37 @@ internal static class MetricPresentation
 
         var imported = ManualQuota.Matches(snapshot.MetricId, snapshot.Source);
         var desktop = snapshot.Source == ClaudeDesktopUsage.Source && ClaudeDesktopUsage.Matches(snapshot.MetricId);
-        var valueText = snapshot.State switch
+        var daily = snapshot.Source == OpenRouterDaily.Source && snapshot.MetricId == OpenRouterDaily.Remaining;
+        string valueText;
+        string? valueDetails = null;
+        if (spec.Style == MetricPresentationStyle.QuotaReset && descriptor?.ValueKind == MetricValueKind.DateTimeOffset &&
+            snapshot.Value is { Kind: MetricValueKind.DateTimeOffset } reset)
         {
-            MetricState.Fresh or MetricState.Stale => FormatValue(snapshot.Value!.Value, spec, descriptor, imported || desktop),
-            MetricState.Unlimited => "Unlimited",
-            _ => "—"
-        };
+            timeZone ??= TimeZoneInfo.Local;
+            culture ??= CultureInfo.CurrentCulture;
+            var local = TimeZoneInfo.ConvertTime(reset.AsDateTimeOffset(), timeZone);
+            var observed = TimeZoneInfo.ConvertTime(snapshot.ObservedAt, timeZone);
+            var date = local.Year == observed.Year ? "d MMM" : "d MMM yyyy";
+            var time = local.Second == 0 ? "HH:mm" : "HH:mm:ss";
+            var offset = timeZone.IsAmbiguousTime(local.DateTime) ? " zzz" : "";
+            valueText = local.ToString($"{date}, {time}{offset}", culture);
+            valueDetails = local.ToString("d MMMM yyyy HH:mm:ss.FFFFFFF 'UTC'zzz", culture);
+        }
+        else
+        {
+            valueText = snapshot.State switch
+            {
+                MetricState.Fresh or MetricState.Stale => FormatValue(snapshot.Value!.Value, spec, descriptor, imported || desktop, daily),
+                MetricState.Unlimited => "Unlimited",
+                _ => "—"
+            };
+        }
         var stateText = snapshot.State == MetricState.Error && snapshot.ErrorCode is not null
             ? snapshot.ErrorCode switch
             {
                 "route_unsupported" => "Error · Unsupported connection",
                 "rate_limited" => "Error · Rate limit reached",
-                "history_disabled" => "Error · History is disabled",
+                "history_disabled" => "Error · Could not open history",
                 _ => $"Error · {snapshot.ErrorCode}"
             }
             : snapshot.State.ToString();
@@ -68,7 +93,34 @@ internal static class MetricPresentation
                 MetricId.Value: "game.fps.display" or "game.frametime.display"
             })
             stateText = "Replaced · edit metrics";
-        if (ManualQuota.IsCallback(snapshot.MetricId, snapshot.Source))
+        if (daily)
+        {
+            stateText = snapshot.ErrorCode switch
+            {
+                "openrouter_key_required" => "Missing Windows credential · See Sources",
+                "openrouter_key_invalid" or "openrouter_key_denied" => "Check the regular API key in Windows Credentials",
+                "openrouter_meter_missing" => "No daily counter reported",
+                "openrouter_receipt_expired" => "Waiting for a current reading",
+                "openrouter_response_invalid" => "Invalid daily counter",
+                "openrouter_request_cancelled" or "openrouter_request_failed" => "OpenRouter unavailable",
+                _ => stateText
+            };
+        }
+        else if (snapshot is
+            {
+                Source: "Codex.Usage.ReadOnly.v1", State: MetricState.Unavailable, Value: null,
+                MetricId.Value: "ai.codex.quota.primary.remaining" or "ai.codex.quota.secondary.remaining"
+                    or "ai.codex.quota.primary.reset" or "ai.codex.quota.secondary.reset"
+            })
+        {
+            stateText = snapshot.ErrorCode switch
+            {
+                "cache_expired" => "Cached reading expired",
+                "reset_elapsed" => "Reported reset time passed",
+                _ => stateText
+            };
+        }
+        else if (ManualQuota.IsCallback(snapshot.MetricId, snapshot.Source))
         {
             stateText = snapshot.State == MetricState.Stale
                 ? $"Status line · Stale · Received {snapshot.ObservedAt.UtcDateTime:HH:mm:ss} UTC"
@@ -90,6 +142,7 @@ internal static class MetricPresentation
                     "desktop_missing" => "Desktop cache · No file",
                     "desktop_expired" => "Desktop cache · Expired",
                     "desktop_missing_meter" => "Desktop cache · No current meter",
+                    "desktop_invalid_meter" => "Desktop cache · Invalid percentage",
                     "desktop_ambiguous" => "Desktop cache · Multiple files",
                     "desktop_unreadable" => "Desktop cache · Cannot read file",
                     _ => "Desktop cache · Invalid file"
@@ -109,32 +162,34 @@ internal static class MetricPresentation
                 };
         }
         if (snapshot.WindowDuration is { Ticks: > 0 } window && snapshot.Value?.Kind != MetricValueKind.TimeSpan)
-            stateText += $" · {FormatWindow(window)} window";
+            // No-break spaces keep "5 h window" on one line when the state text wraps.
+            stateText += $" · {FormatWindow(window)}\u00a0window";
 
         var confidence = snapshot.State == MetricState.Stale && (imported || desktop)
             ? "Unverified" : snapshot.Confidence.ToString();
-        return new MetricPresentationResult(valueText, stateText, confidence, snapshot.State);
+        return new MetricPresentationResult(valueText, stateText, confidence, snapshot.State, valueDetails);
     }
 
     private static string FormatWindow(TimeSpan window)
     {
-        if (window.Ticks % TimeSpan.TicksPerDay == 0) return $"{window.Days} d";
-        if (window.Ticks % TimeSpan.TicksPerHour == 0) return $"{window.Ticks / TimeSpan.TicksPerHour} h";
-        if (window.Ticks % TimeSpan.TicksPerMinute == 0) return $"{window.Ticks / TimeSpan.TicksPerMinute} min";
-        return Seconds(window) + " s";
+        if (window.Ticks % TimeSpan.TicksPerDay == 0) return $"{window.Days}\u00a0d";
+        if (window.Ticks % TimeSpan.TicksPerHour == 0) return $"{window.Ticks / TimeSpan.TicksPerHour}\u00a0h";
+        if (window.Ticks % TimeSpan.TicksPerMinute == 0) return $"{window.Ticks / TimeSpan.TicksPerMinute}\u00a0min";
+        return Seconds(window) + "\u00a0s";
     }
 
     private static string Seconds(TimeSpan value) =>
         (value.Ticks / (decimal)TimeSpan.TicksPerSecond).ToString("0.#######", CultureInfo.InvariantCulture);
 
-    private static string FormatValue(MetricValue value, MetricPresentationSpec spec, MetricDescriptor? descriptor, bool imported)
+    private static string FormatValue(MetricValue value, MetricPresentationSpec spec, MetricDescriptor? descriptor,
+        bool imported, bool daily)
     {
         var unit = descriptor?.Unit;
         var text = value.Kind switch
         {
             MetricValueKind.Double => value.AsDouble().ToString(spec.NumberFormat, CultureInfo.InvariantCulture),
             // Imported counts and monetary observations are exact, not rounded gauge readings.
-            MetricValueKind.Int64 when imported => value.AsInt64().ToString(CultureInfo.InvariantCulture),
+            MetricValueKind.Int64 when imported || daily => value.AsInt64().ToString(CultureInfo.InvariantCulture),
             MetricValueKind.Decimal when imported && unit is "USD" or "CNY" => value.AsDecimal().ToString(CultureInfo.InvariantCulture),
             MetricValueKind.Int64 => value.AsInt64().ToString(spec.NumberFormat, CultureInfo.InvariantCulture),
             MetricValueKind.Decimal => value.AsDecimal().ToString(spec.NumberFormat, CultureInfo.InvariantCulture),

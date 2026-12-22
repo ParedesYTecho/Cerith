@@ -25,17 +25,51 @@ state that dependency; do not mark single-step activation delivered.
 - Do not publish values, account identifiers, auth output or raw callback
   payloads. Treat the absence of a field as unknown, not zero.
 
-Since #133, [Claude Code](CLAUDE_STATUSLINE_CALLBACK.md) and [Antigravity](ANTIGRAVITY_STATUSLINE_IMPORT.md#passive-callback-boundary) support opt-in passive receipt with synthetic Windows tests. Both still require client-side setup; neither single-step activation nor live-account qualification is established. The table below predates these changes.
+## What to turn on, and what you can actually see
 
-## Desktop route gates (snapshot at 4be600f)
+Open **Sources**, select the named route and save. In the **AI** workspace,
+open **Quotas** to see fields reported by enabled sources. A missing field
+is not zero. These Windows checks distinguish data that went through Cerith
+from evidence visible only in the provider's client.
 
-| Provider / route | Evidence | Remaining gate |
+| Select in Sources | What to expect | Evidence and limits |
 |---|---|---|
-| Codex app-server | [First-party protocol](https://github.com/openai/codex/tree/main/codex-rs/app-server), typed rate-limit read/events. The installed signed desktop package was detected. | Confirm an authorized read-only transport without launching into a real profile that can initialize storage, refresh auth or use an unverified endpoint. Existing Cerith integrations are not proof for this app-server route. |
-| Claude Code | [Official status line](https://code.claude.com/docs/en/statusline) emits limits during ordinary use when provided. CLI presence was detected. | Implement optional passive callback with no file/manual copy. Callback configuration is separate from the current Cerith grant; it is not one-step acceptance until solved. No independent no-prompt get_usage call was verified. |
-| Antigravity | [Official CLI statusLine](https://antigravity.google/docs/cli/statusline/) emits scoped usage data. Desktop alone is not the CLI. | No compatible agy CLI found in the initial check. No private language-server RPC, auth reuse, headless prompts or automatic polling of a route not allowed for polling. Qualify passive callback with fixtures. |
-| GitHub Copilot | [SDK account.getQuota](https://docs.github.com/en/copilot/how-tos/copilot-sdk/features/usage-and-billing#account-quota-and-premium-interactions) documents server response fields. | A VS Code shim is not a verified standalone Copilot CLI. Verify runtime provenance and whether reset/age is reliable; a receipt time or cached snapshot is not a reset. |
-| OpenCode Go | [Documented usage endpoint](https://opencode.ai/docs/console/go/) provides rolling (5-hour), weekly and monthly meters. | Existing automatic endpoint adapter needs an explicitly authorized credential mechanism. Do not copy secret files or send a model request merely to check a meter. |
+| **Codex** | Uses the existing ChatGPT sign-in saved by Codex to read the ordinary account's reported windows and resets. API-key sessions are not supported. | The [production reader](PROVIDERS_AI_QUOTAS.md) was compared with the official usage UI and app-server on 30 September (commit `3c3db6d`). This is **not** a fresh live test of the current candidate. The separate app-server adapter is not selectable; see below. |
+| **GitHub Copilot** | Needs GitHub CLI (`gh`) already signed in to github.com. Category quota and account reset are separate; an account reset is not automatically a category reset. | On 18 December two fields from Cerith's reader, local pipe and widget formatter matched an immediate official CLI read. Two other requested fields were not fresh. This was not an on-screen comparison or a live test of [the Copilot SDK](COPILOT_SDK_QUOTA_EVIDENCE.md) or [legacy Free counters](COPILOT_FREE_QUOTA.md). |
+| **Claude Desktop cache** | No CLI or Claude configuration. Reads locally recorded 5-hour and 7-day remaining percentages; no reset time. Cannot refresh Claude or verify the account. | On 18 December the [production reader](CLAUDE_DESKTOP_USAGE.md) found two expired windows; removing the test grant withdrew both. On 19 December a single authorized read again delivered an expired result over local IPC. No current percentage or on-screen value was verified; see the check below. |
+| **Claude Code status line** | Requires a separate [one-time setup in Claude Code](CLAUDE_STATUSLINE_CALLBACK.md) and ordinary interactive use. Leave it off if the status-line slot is in use. Can receive reported 5-hour/7-day values and resets without an export. | Callback tested with fixtures, not a live account on this run. No automatic per-model balance or permission to start an SDK session; the [SDK control](CLAUDE_SDK_CONTROL_EVIDENCE.md) is a separate investigation. |
+| **Antigravity CLI status line** | Requires a compatible interactive CLI and [one-time status-line setup](ANTIGRAVITY_STATUSLINE_IMPORT.md#desktop-or-interactive-cli). Cerith shows only the groups, units and resets reported. Desktop alone: look under **Settings > Models** in Antigravity; its panel is not a feed into Cerith. | Callback tested with fixtures. On 18 December no CLI was found on PATH or in the documented default location. The separate [CLI import](ANTIGRAVITY_CLI_IMPORT.md) needs an existing snapshot; it is not automatic polling. |
+| **OpenCode Go** | Needs a configured Go API key. The [automatic reader](OPENCODE_GO_REFRESH.md) reports shared rolling, weekly and monthly **used** percentages and explicit resets, not credit or per-model balances. | Refresh and backoff verified with synthetic transport. No live Go account comparison in these checks. |
+| **OpenRouter free models** (local candidate) | After [one-time setup](OPENROUTER_DAILY.md) with a regular API key at the explicit Windows Credential Manager target and a separate source grant, Cerith requests the provider's **remaining free-model requests for the current UTC day**. Not credits, token balance, an inferred reset or guaranteed availability. | Verified with synthetic credentials, transport, local IPC and history; the widget withholds expired or ambiguous receipts. No real vault read, live OpenRouter account comparison or production deployment is claimed. |
 
-Comparable implementations such as T3 Code and TokenTracker are evidence of
-candidate routes, not grants, provider authorization or live agreement.
+**Claude display check, 19 December.** The production reader used a temporary
+Cerith grant and the existing dedicated cache. Its filtered data went through
+a private local pipe to the widget formatter. The live check reached
+`desktop_expired`, but its assertion expected an ASCII hyphen instead of the
+widget's em dash (—); it did not record separate verified results for both
+windows. A synthetic two-window test checks the actual em dash, the
+Unavailable state and the Expired label. The live profile was not read again.
+
+### Why the Codex client can show a quota that the app-server adapter cannot
+
+On 19 December the existing official Desktop client's read-only usage control
+returned the ordinary bucket with a percentage and reset for **two explicitly
+reported windows: 300 and 10,080 minutes**. This external check did not run
+a model, open a session, read a credential or change the account. It did
+not exercise Cerith or establish model-specific limits.
+
+The signed Store CLI on that PC reported `0.178.0-alpha.5`. It has no
+standalone quota subcommand. Its `app-server proxy` can attach to a running
+control socket, but the read-only `app-server daemon version` check could
+not connect to the default socket (Windows error 10050). The existing
+app-server used default stdio, not an advertised listener. No daemon was
+started or probed elsewhere. Even with an accessible transport, the
+[separate fixture-tested reader](CODEX_APP_SERVER_READER.md) is pinned to
+`0.177.4`, has no production registration and requires a read-only
+connection bound to the active user and workspace. Do not start a second
+server, relax the version check or reuse a credential to turn an external
+control reading into an alleged Cerith result.
+
+For other services, use the [route inventory](QUOTA_ROUTE_EVIDENCE.md) and
+[provider contracts](PROVIDERS_AI_QUOTAS.md). T3 Code and TokenTracker are
+references for possible interfaces, not proof of consent or of live agreement.

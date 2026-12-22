@@ -76,19 +76,36 @@ public sealed partial class HistoryStore
 
             // Samples have time stamps, not session foreign keys. A wall-clock correction can make two
             // recorded intervals overlap; don't attribute another session's readings to this selection.
-            using var overlap = _db.Prepare($"""
-                SELECT 1 FROM ({SessionHeaders}) WHERE id<>?1 AND start<?2 AND boundary>?3
-                UNION ALL SELECT 1 FROM sample s JOIN metric m ON m.id=s.metric
-                  WHERE m.name=?4 AND s.at>=?3 AND s.at<?2 AND (s.state<>?5 OR s.txt IS NOT ?6)
-                LIMIT 1
+            using (var overlap = _db.Prepare($"""
+                SELECT boundary FROM ({SessionHeaders}) WHERE id<>?1 AND start<?2 AND boundary>=?3
+                """))
+            {
+                var requestedStart = start;
+                overlap.Bind(1, current.Id);
+                overlap.Bind(2, end);
+                overlap.Bind(3, requestedStart);
+                while (overlap.Step())
+                {
+                    if (overlap.Int64(0) > requestedStart) return null;
+                    // Inside this game's interval, a different record may own its final UTC millisecond.
+                    // Exclude that instant even if its raw rows have already rolled into a minute or hour.
+                    if (requestedStart > current.Start.ToUnixTimeMilliseconds()) start = requestedStart + 1;
+                }
+            }
+            if (start == current.Start.ToUnixTimeMilliseconds() &&
+                Meta(OccupiedStartKey(current.Id, start, metric.SeriesId)) == current.Id) start++;
+            if (end <= start) return null;
+
+            using var conflict = _db.Prepare("""
+                SELECT 1 FROM sample s JOIN metric m ON m.id=s.metric
+                  WHERE m.name=?1 AND s.at>=?2 AND s.at<?3 AND (s.state<>?4 OR s.txt IS NOT ?5) LIMIT 1
                 """);
-            overlap.Bind(1, current.Id);
-            overlap.Bind(2, end);
-            overlap.Bind(3, start);
-            overlap.Bind(4, SessionMetric.Value);
-            overlap.Bind(5, (long)MetricState.Fresh);
-            overlap.Bind(6, current.Label);
-            if (overlap.Step()) return null;
+            conflict.Bind(1, SessionMetric.Value);
+            conflict.Bind(2, start);
+            conflict.Bind(3, end);
+            conflict.Bind(4, (long)MetricState.Fresh);
+            conflict.Bind(5, current.Label);
+            if (conflict.Step()) return null;
 
             var first = DateTimeOffset.FromUnixTimeMilliseconds(start);
             var until = DateTimeOffset.FromUnixTimeMilliseconds(end);

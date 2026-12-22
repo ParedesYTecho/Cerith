@@ -18,13 +18,19 @@ compatible Desktop installation has already recorded. It cannot force a refresh.
   rechecking the grant and replaying the filtered result to widgets every five
   seconds. Revocation clears the meters and stops the reader. A bad or absent
   file clears the values at the next read. At 30 minutes the sample expires,
-  including when the wall clock rolls back during a run.
+  including when the wall clock rolls back during a run. If it says
+  **Expired**, open Claude Desktop’s own tray menu and allow up to 30 seconds
+  for Cerith to check again. This can prompt Desktop to update its cache;
+  it does not guarantee a reading or require a model prompt.
 - A single organization is **not proof of the active account**. The latest
   Desktop observation can predate an account change. No account is identified,
   no series is created, and no Desktop cache reading enters the history queue,
   even with recording on. There is no model breakdown or reset timestamp:
   a window length does not establish a reset, and unidentified fields are not
-  interpreted. A missing meter is unavailable, not zero or an older sample.
+  interpreted. A missing meter is unavailable and a malformed percentage is
+  an error for that meter only. Neither hides the other valid window, falls
+  back to an older sample or becomes zero. Ambiguous source, organization
+  or timestamp still invalidates both readings.
 - The [official status line](https://code.claude.com/docs/en/statusline) is
   separate: when configured and emitted by Claude Code it can include explicit
   reset times. The [CLI reference](https://code.claude.com/docs/en/cli-reference)
@@ -97,3 +103,9 @@ local metric pipe to the widget formatter as **Stale / Unverified**. Removing
 the temporary grant withdrew both. No readings or identifiers were recorded.
 Physical WinUI rendering and a simultaneous match with the provider display
 remain unverified.
+
+On 2026-12-18, the production reader was exercised directly against the
+installed Desktop cache using a disposable Cerith policy and no network call.
+Both windows reported expired; revoking the isolated grant withdrew both.
+This confirms refusal of old data, not a current percentage, client-screen
+comparison or live WinUI rendering.

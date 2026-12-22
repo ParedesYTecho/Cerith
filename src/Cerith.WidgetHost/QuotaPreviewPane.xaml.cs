@@ -36,12 +36,16 @@ public sealed partial class QuotaPreviewPane : UserControl
                 using var page = CancellationTokenSource.CreateLinkedTokenSource(stop);
                 _page = page;
                 Scroll.ChangeView(null, 0, null, true);
-                Hint.Text = ManualQuota.IsCallbackGrant(preset.Grant)
+                var antigravity = preset.Grant == "antigravity-callback";
+                Hint.Text = antigravity ? AntigravityPreview.Setup : ManualQuota.IsCallbackGrant(preset.Grant)
                     ? "The CLI status line needs separate setup. This preview does not change your layout."
                     : "Temporary preview. Your widget layout stays unchanged.";
+                Waiting.Text = antigravity ? AntigravityPreview.Waiting : "Waiting for readings.";
                 Waiting.Visibility = Visibility.Visible;
-                var rows = preset.Composition.Rows.Select(r =>
-                    new MetricReadout(new(new MetricId(r.Id), r.Format)) { Visibility = Visibility.Collapsed }).ToArray();
+                var rows = preset.Composition.Rows.Select((r, i) =>
+                    new MetricReadout(new(new MetricId(r.Id), r.Format,
+                        preset.IsResetRow(i) ? MetricPresentationStyle.QuotaReset : MetricPresentationStyle.Default))
+                    { Visibility = Visibility.Collapsed }).ToArray();
                 foreach (var row in rows) Readings.Children.Add(row);
                 try
                 {
@@ -55,7 +59,9 @@ public sealed partial class QuotaPreviewPane : UserControl
 
                 void Render(MetricSubscription[] readings)
                 {
-                    var visible = preset.VisibleRows(i => readings[i].Snapshot?.Value is not null);
+                    AntigravityPreview? callback = antigravity ? AntigravityPreview.From(preset,
+                        i => readings[i].Descriptor, i => readings[i].Snapshot) : null;
+                    var visible = callback?.Rows ?? preset.VisibleRows(i => readings[i].Snapshot?.Value is not null);
                     bool any = false;
                     for (int i = 0; i < rows.Length; i++)
                     {
@@ -66,7 +72,8 @@ public sealed partial class QuotaPreviewPane : UserControl
                         rows[i].Visibility = show ? Visibility.Visible : Visibility.Collapsed;
                         any |= show;
                     }
-                    Waiting.Visibility = any ? Visibility.Collapsed : Visibility.Visible;
+                    if (callback?.Notice is { } notice) Waiting.Text = notice;
+                    Waiting.Visibility = callback?.Notice is not null || !any ? Visibility.Visible : Visibility.Collapsed;
                 }
             }
         }
@@ -83,6 +90,7 @@ public sealed partial class QuotaPreviewPane : UserControl
         if (_page is null) return;
         // Never show the previous source's values under a new selection while its pipe drains.
         Readings.Children.Clear();
+        Waiting.Text = "Waiting for readings.";
         Waiting.Visibility = Visibility.Visible;
         _page.Cancel();
     }

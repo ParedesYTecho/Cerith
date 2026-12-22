@@ -70,6 +70,19 @@ Detection is not a startup test. Do not reinstall a runtime already detected at 
 
 On an authorized disposable Windows VM, use a standard account with no Cerith data or real provider sign-ins for the first-run gate. Without an isolated profile, leave this gate open. Compare a snapshot without prerequisites with one already provisioned with the required versions. Record the missing-runtime error or prompt; do not install anything as part of the check. With prerequisites present, start only the checked candidate. Verify the widget opens, sources and startup begin off, and enabling one source works without enabling others. Then close both processes before switching binaries. A copied portable slot, a clean first launch and the distribution installer remain separate gates.
 
+### Prepare an offline Sandbox handoff (does not launch anything)
+
+For a quick first-run rehearsal on a machine that **already has Windows Sandbox**, you can isolate the candidate from existing app data without sharing your home, repository, or downloads folder. From PowerShell 7 inside the checkout:
+
+```powershell
+$handoff = ./tools/prepare-first-run.ps1 -Archive 'D:\builds\cerith-win-x64.zip' -Sha256 $trustedArchiveSha256
+$handoff.Config  # Path only. This command does not start Sandbox or Cerith.
+```
+
+Supply the ZIP from the packaging gate and the **archive** digest recorded for that exact candidate, not an EXE digest or a value first read from an untrusted download. The tool copies the pinned bytes into a fresh, one-file folder under `artifacts/first-run-<id>/`. Even if the source folder has private neighboring files, the [.wsb configuration](https://learn.microsoft.com/en-us/windows/security/application-security/application-isolation/windows-sandbox/windows-sandbox-sample-configuration) maps only the new folder as read-only. It requests no network, clipboard, printer, microphone, camera, or shared GPU and runs no logon command. One extra copy of the ZIP is kept per handoff. Do not put anything else in its `input/` folder.
+
+If an operator later runs the configuration, check **inside the guest** that the digest of `C:\CerithInput\candidate.zip` still equals the recorded value. Extract it into a new guest-local directory, not into the share. Use the first-run checklist above or record the missing prerequisite; do not install dependencies, add accounts, enable network, or fall back to the personal profile. Closing Sandbox discards guest changes. If Sandbox is unavailable, the prepared file is not a startup result. Even a successful run under the Sandbox account with software graphics does not validate standard-user privileges, real hardware, game overlays or the installer.
+
 ## Recovery boundaries
 
 The marker lock serializes cooperating switches, not Cerith itself or another writer changing directories during a check. A local receipt detects accidental changes, not malicious edits to both files and receipt. Work only in a trusted, private tree.
