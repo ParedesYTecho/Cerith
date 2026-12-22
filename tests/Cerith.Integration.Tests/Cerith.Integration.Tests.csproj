@@ -15,6 +15,7 @@
     <Compile Include="..\..\src\Cerith.WidgetHost\ChartCsvConfirmation.cs" Link="ChartCsvConfirmation.cs" />
     <Compile Include="..\..\src\Cerith.WidgetHost\NamedPipeMetricClient.cs" Link="NamedPipeMetricClient.cs" />
     <Compile Include="..\..\src\Cerith.WidgetHost\MetricPresentation.cs" Link="MetricPresentation.cs" />
+    <Compile Include="..\..\src\Cerith.WidgetHost\MetricLabels.cs" Link="MetricLabels.cs" />
     <Compile Include="..\..\src\Cerith.WidgetHost\CodexReceiptAge.cs" Link="CodexReceiptAge.cs" />
     <Compile Include="..\..\src\Cerith.WidgetHost\MetricSubscription.cs" Link="MetricSubscription.cs" />
     <Compile Include="..\..\src\Cerith.WidgetHost\AntigravityPreview.cs" Link="AntigravityPreview.cs" />

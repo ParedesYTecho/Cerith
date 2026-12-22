@@ -86,7 +86,8 @@ public sealed partial class MetricReadout : UserControl
             ApplyAlert(subscription);
         }
         var presentation = MetricPresentation.Create(_spec, subscription);
-        var label = subscription.Descriptor?.DisplayName ?? _spec.MetricId.Value;
+        var fullName = subscription.Descriptor?.DisplayName ?? _spec.MetricId.Value;
+        var label = MetricLabels.For(_spec.MetricId, subscription.Descriptor?.DisplayName, subscription.Snapshot?.WindowDuration);
         if (_lastPresentation == presentation && LabelText.Text == label) return;
         _lastPresentation = presentation;
         LabelText.Text = label;
@@ -110,7 +111,7 @@ public sealed partial class MetricReadout : UserControl
             _ => "Off"
         }, false);
         AutomationProperties.SetName(this,
-            $"{label}, {presentation.ValueDetails ?? presentation.ValueText}, {presentation.StateText}, {presentation.ConfidenceText}");
+            $"{fullName}, {presentation.ValueDetails ?? presentation.ValueText}, {presentation.StateText}, {presentation.ConfidenceText}");
         PresentationChanged?.Invoke();
     }
 
