@@ -176,7 +176,8 @@ public sealed partial class MainWindow
         AppWindow.MoveAndResize(new(work.X + 40, work.Y + work.Height - 60, 380, 345));
         ToggleCompact();
         Require(AppWindow.Position.X == work.X + 40 && AppWindow.Size.Height <= 345);
-        Require(AppWindow.Position.Y + AppWindow.Size.Height == work.Y + work.Height);
+        // The invisible border of the window lies outside.
+        Require(AppWindow.Position.Y + AppWindow.Size.Height == work.Y + work.Height + (int)(7 * _scale));
         ToggleCompact();
         AppWindow.Move(new(work.X + 90, work.Y + 10));
         ToggleCompact();
@@ -358,14 +359,16 @@ public sealed partial class MainWindow
         Require(_compact, "Compact comes back with the saved layout");
         ToggleCompact();
         // A place comes back as it was while it is whole on its display, and is brought inside when it is not.
+        // The invisible border of a snapped window lies outside, and it keeps its edge.
         var work = DisplayArea.Primary.WorkArea;
-        foreach (var (x, height, kept) in new[] { (30, 560, true), (-100, 560, false), (-400, 560, false), (100, work.Height + 200, false) })
+        var border = (int)(7 * _scale);
+        foreach (var (x, height, kept) in new[] { (30, 560, true), (-border, 560, true), (-100, 560, false), (-400, 560, false), (100, work.Height + 200, false) })
         {
             _saved = new(work.X + x, work.Y + 40, 440, height, false);
             PlaceAtStart();
             var at = new RectInt32(AppWindow.Position.X, AppWindow.Position.Y, AppWindow.Size.Width, AppWindow.Size.Height);
             Require(kept ? at.Equals(new RectInt32(work.X + x, work.Y + 40, 440, height))
-                : at.X >= work.X && at.Y >= work.Y && at.Width == 440 && at.Height == Math.Min(height, work.Height), $"a saved place at {x}, {height} high");
+                : at.X >= work.X - border && at.Y >= work.Y && at.Width == 440 && at.Height == Math.Min(height, work.Height + border), $"a saved place at {x}, {height} high");
         }
         _closing = true;
         _compositionStop?.Dispose();
