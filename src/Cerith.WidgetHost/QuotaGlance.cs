@@ -9,7 +9,14 @@ using Cerith.Core;
 namespace Cerith.WidgetHost;
 
 internal sealed record GlanceMeter(string Label, string Value, string Unit, double? Percent, string? Reset, string? ResetExact,
-    MetricState State, string Status, string AccessibleName, bool Low = false);
+    MetricState State, string Status, string AccessibleName, bool Low = false)
+{
+    // The recent line of a percentage. The time of its last sample makes a longer line a different meter.
+    internal MetricSparklineSequence? Trend { get; init; }
+    internal DateTimeOffset? TrendAt { get; init; }
+    // The reading a card is about: drawn larger than the ones around it.
+    internal bool Lead { get; init; }
+}
 
 // One enabled source as the AI overview shows it. Status is set when it applies to every meter.
 internal sealed record GlanceCard(string Title, MetricState State, string? Status, ImmutableArray<GlanceMeter> Meters)
@@ -39,7 +46,10 @@ internal sealed record GlanceCard(string Title, MetricState State, string? Statu
             if (page.IsResetRow(row) || !page.CanDisplay(row, descriptor(row)) || snapshot(row) is not { } reading) continue;
             var reset = ResetFor(row) is { } date && page.CanDisplay(date, descriptor(date)) && snapshot(date) is { } reported
                 ? Reset(descriptor(date), reported) : null;
-            meters.Add(Meter(descriptor(row)!, reading, reset));
+            var about = descriptor(row)!;
+            meters.Add(Meter(page.Label, MetricLabels.Meter(about.Id, about.DisplayName, reading.WindowDuration),
+                about.Unit == "%" ? "0" : "0.##", about, reading, now, MetricPresentation.ReportedPercent(about, reading),
+                reset, timeZone, culture));
             if (reading.Value is not null && !(reading.ObservedAt <= newest)) newest = reading.ObservedAt;
         }
         if (meters.Count == 0)
@@ -49,12 +59,7 @@ internal sealed record GlanceCard(string Title, MetricState State, string? Statu
             return Waiting(page.Label, codes.Contains("callback_invalid") ? "The last update was not valid"
                 : codes.Contains("callback_revoked") ? "Disabled" : codes.Contains("callback_expired") ? "Reading expired" : "No reading yet");
         }
-        var first = meters[0];
-        var shared = meters.All(m => m.State == first.State && m.Status == first.Status);
-        // Several empty meters with one explanation say no more than the explanation itself.
-        var empty = shared && meters.All(m => m.State is not (MetricState.Fresh or MetricState.Stale or MetricState.Unlimited));
-        return new(page.Label, first.State, shared ? first.Status : null,
-            empty ? [] : meters.ToImmutable()) { Newest = newest };
+        return From(page.Label, meters) with { Newest = newest };
 
         // Only the date the source reports for this same allowance; never another window's.
         int? ResetFor(int row)
@@ -67,7 +72,7 @@ internal sealed record GlanceCard(string Title, MetricState State, string? Statu
             return null;
         }
 
-        (string Text, string Exact, bool Stale)? Reset(MetricDescriptor? meter, MetricSnapshot reported)
+        (string Text, string? Exact, bool Stale)? Reset(MetricDescriptor? meter, MetricSnapshot reported)
         {
             if (reported is not { State: MetricState.Fresh or MetricState.Stale, Value: { Kind: MetricValueKind.DateTimeOffset } value })
                 return null;
@@ -77,37 +82,43 @@ internal sealed record GlanceCard(string Title, MetricState State, string? Statu
             return (left > TimeSpan.Zero ? $"resets in {Duration(left)}" : "reset time passed", exact,
                 reported.State == MetricState.Stale);
         }
+    }
 
-        GlanceMeter Meter(MetricDescriptor meter, MetricSnapshot reading, (string Text, string Exact, bool Stale)? reset)
+    // The status most meters would repeat moves to the card; only a meter in another state still shows its own.
+    internal static GlanceCard From(string title, IReadOnlyList<GlanceMeter> meters)
+    {
+        if (meters.Count == 0) return Waiting(title);
+        var common = meters.GroupBy(m => (m.State, m.Status)).MaxBy(g => g.Count())!;
+        // Several empty meters with one explanation say no more than the explanation itself.
+        if (common.Count() == meters.Count && !HasValue(common.Key.State)) return new(title, common.Key.State, common.Key.Status, []);
+        return new(title, common.Key.State, common.Count() * 2 > meters.Count ? common.Key.Status : null, meters.ToImmutableArray());
+    }
+
+    internal static bool HasValue(MetricState state) => state is MetricState.Fresh or MetricState.Stale or MetricState.Unlimited;
+
+    internal static GlanceMeter Meter(string title, string label, string format, MetricDescriptor meter, MetricSnapshot reading,
+        DateTimeOffset now, double? percent, (string Text, string? Exact, bool Stale)? caption,
+        TimeZoneInfo? timeZone = null, CultureInfo? culture = null)
+    {
+        var shown = MetricPresentation.Create(new(meter.Id, format, MetricPresentationStyle.Glance), meter, reading, timeZone, culture);
+        var status = shown.StateText;
+        var received = reading.State == MetricState.Stale && ManualQuota.IsCallback(meter.Id, reading.Source);
+        if (reading.State == MetricState.Stale) status = (received ? "Received " : "Stale · ") + Age(now - reading.ObservedAt);
+        if (shown.ConfidenceText == nameof(MetricConfidence.Estimated)) status += " · Estimated";
+        var (number, unit) = MetricPresentation.SplitUnit(shown.ValueText, meter.Unit);
+        if (reading.State is MetricState.Fresh or MetricState.Stale && MetricLabels.Balance(meter.Id) is { } balance) unit += " " + balance;
+        // An older date must not borrow the freshness of the amount above it.
+        if (caption is { } old && old.Stale && reading.State == MetricState.Fresh) caption = old with { Text = old.Text + " · stale" };
+        var low = MetricLabels.Balance(meter.Id) switch
         {
-            var spec = new MetricPresentationSpec(meter.Id, meter.Unit == "%" ? "0" : "0.##", MetricPresentationStyle.Glance);
-            var shown = MetricPresentation.Create(spec, meter, reading, timeZone, culture);
-            var status = shown.StateText;
-            var received = reading.State == MetricState.Stale && ManualQuota.IsCallback(meter.Id, reading.Source);
-            if (reading.State == MetricState.Stale) status = (received ? "Received " : "Stale · ") + Age(now - reading.ObservedAt);
-            if (shown.ConfidenceText == nameof(MetricConfidence.Estimated)) status += " · Estimated";
-            var number = shown.ValueText;
-            var unit = "";
-            if (reading.State is MetricState.Fresh or MetricState.Stale)
-            {
-                if (meter.Unit is { Length: > 0 } suffix && number.EndsWith(" " + suffix, StringComparison.Ordinal))
-                    (number, unit) = (number[..^(suffix.Length + 1)], " " + suffix);
-                if (MetricLabels.Balance(meter.Id) is { } balance) unit += " " + balance;
-            }
-            // An older date must not borrow the freshness of the amount above it.
-            if (reset is { } old && old.Stale && reading.State == MetricState.Fresh) reset = old with { Text = old.Text + " · stale" };
-            var percent = MetricPresentation.ReportedPercent(meter, reading);
-            var low = MetricLabels.Balance(meter.Id) switch
-            {
-                "left" => percent <= LowPercent,
-                "used" => percent >= 100 - LowPercent,
-                _ => false
-            };
-            var name = $"{page.Label}, {meter.DisplayName}, {number}{unit}, {(low ? "low, " : "")}" +
-                (reset is { } date ? $"{date.Text}, {date.Exact}, " : "") + $"{status}, {(received ? "Stale, " : "")}{shown.ConfidenceText}";
-            return new(MetricLabels.Meter(meter.Id, meter.DisplayName, reading.WindowDuration), number, unit,
-                percent, reset?.Text, reset?.Exact, reading.State, status, name, low);
-        }
+            "left" => percent <= LowPercent,
+            "used" => percent >= 100 - LowPercent,
+            _ => false
+        };
+        var name = $"{title}, {meter.DisplayName}, {number}{unit}, {(low ? "low, " : "")}" +
+            (caption is { } extra ? extra.Text + ", " + (extra.Exact is null ? "" : extra.Exact + ", ") : "") +
+            $"{status}, {(received ? "Stale, " : "")}{shown.ConfidenceText}";
+        return new(label, number, unit, percent, caption?.Text, caption?.Exact, reading.State, status, name, low);
     }
 
     // Round down: a countdown must not promise more time than the source reported.

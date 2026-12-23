@@ -70,7 +70,7 @@ public sealed partial class QuotaCard : UserControl
         Status.Visibility = card.Status is null ? Visibility.Collapsed : Visibility.Visible;
         VisualStateManager.GoToState(this, VisualStateFor(card.State), false);
 
-        int count = card.Meters.Length, columns = count > 1 ? 2 : 1;
+        int count = card.Meters.Length, columns = count > 1 ? 2 : 1, rows = (count + columns - 1) / columns;
         Meters.Visibility = count > 0 ? Visibility.Visible : Visibility.Collapsed;
         while (Meters.Children.Count > count) Meters.Children.RemoveAt(count);
         while (Meters.Children.Count < count) Meters.Children.Add(new QuotaMeter());
@@ -79,14 +79,16 @@ public sealed partial class QuotaCard : UserControl
             Meters.ColumnDefinitions.Clear();
             for (int i = 0; i < columns; i++) Meters.ColumnDefinitions.Add(new());
         }
-        while (Meters.RowDefinitions.Count < (count + columns - 1) / columns)
-            Meters.RowDefinitions.Add(new() { Height = GridLength.Auto });
+        while (Meters.RowDefinitions.Count < rows) Meters.RowDefinitions.Add(new() { Height = GridLength.Auto });
+        while (Meters.RowDefinitions.Count > rows) Meters.RowDefinitions.RemoveAt(rows);
         for (int i = 0; i < count; i++)
         {
             var meter = (QuotaMeter)Meters.Children[i];
             Grid.SetRow(meter, i / columns);
             Grid.SetColumn(meter, i % columns);
-            meter.Apply(card.Meters[i], showStatus: card.Status is null);
+            // Readings beside a larger one share its baseline.
+            meter.VerticalAlignment = card.Meters[0].Lead && i < columns ? VerticalAlignment.Bottom : VerticalAlignment.Top;
+            meter.Apply(card.Meters[i], showStatus: card.Meters[i].Status != card.Status);
         }
     }
 }

@@ -1,6 +1,6 @@
 # State
 
-Updated 2026-12-22. Direction and release gates are in [ROADMAP](../docs/ROADMAP.md) and D-036. Work through [TASKS](TASKS.md) in priority order, one independently mergeable outcome at a time.
+Updated 2026-12-23. Direction and release gates are in [ROADMAP](../docs/ROADMAP.md) and D-036. Work through [TASKS](TASKS.md) in priority order, one independently mergeable outcome at a time.
 
 ## On main
 
@@ -16,7 +16,7 @@ Updated 2026-12-22. Direction and release gates are in [ROADMAP](../docs/ROADMAP
 Everything below is on `main`. #192 integrated the earlier local branches.
 
 - **Quota precision and recovery (22 December).** #198, #200, #203, #205, #207, #208 and #210 tightened exact values, owners, expiry and retries per provider. A review after the merge found two defects, fixed in #211: long-decimal percentages were hidden, and OpenRouter could stop asking until a restart. A calculated percentage is now the nearest `Double` and is unavailable only if a partial balance would become 0% or 100%. #212 withdraws a Codex percentage that disagrees with another for the same observation. All of it used synthetic input, not live accounts.
-- **Widget look (22 December).** #199 shows Overview readings as cards with a bar for each reported AI percentage, and #195 uses short metric names. The AI overview now shows one card per enabled quota source with its reported resets, whatever rows the layout has; Compact and Second screen still follow the layout. History has not been restyled and 150% scaling is unchecked.
+- **Widget look (23 December).** The Gaming overview groups its readings into cards for the PC, each graphics card and the game (D-041), and #195 uses short metric names. The AI overview now shows one card per enabled quota source with its reported resets, whatever rows the layout has; Compact and Second screen still follow the layout. History has not been restyled and 150% scaling is unchecked.
 - **Battery.** With Hardware enabled, a manually added Gaming Text row for `system.battery.charge` can display the [Windows-reported charge](../docs/METRICS.md). A genuine 0% remains a measurement; no battery or unknown percent shows no value. No row or recording is enabled by default. Local pipe, formatter and SQLite tests used synthetic input, not a real battery.
 
 - **Codex reader.** The Codex reader rejects early EOF or an extra byte after the observed file size and avoids intermediate content buffers. It cannot detect every concurrent same-length edit. This reduces measured allocation in the read routine; it does not verify a live quota, account, CPU saving or lower widget memory. The [offline Sandbox handoff](../docs/LOCAL_INSTALL_QA.md#prepare-an-offline-sandbox-handoff-does-not-launch-anything) shares only a dedicated copy of the pinned candidate ZIP and runs nothing on the host. A prepared handoff is not a first launch.

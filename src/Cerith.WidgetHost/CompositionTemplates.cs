@@ -33,7 +33,7 @@ internal sealed class CompositionTemplates(List<CompositionRow> rows)
     {
         var existing = rows.FindIndex(row => row.Id == Battery.Id);
         if (existing >= 0) return existing;
-        if (rows.Count >= 16) return null;
+        if (rows.Count >= MetricComposition.MaximumRows) return null;
         rows.Add(Battery);
         return rows.Count - 1;
     }
@@ -45,7 +45,7 @@ internal sealed class CompositionTemplates(List<CompositionRow> rows)
         // Keep the content and relative order of every row in the other workspace.
         var firstGaming = Math.Max(0, rows.FindIndex(IsGaming));
         var preserved = rows.Where(row => !IsGaming(row)).ToList();
-        if (preserved.Count + template.Rows.Length > 16) return null;
+        if (preserved.Count + template.Rows.Length > MetricComposition.MaximumRows) return null;
 
         _original ??= (new MetricComposition(rows), selected);
         preserved.InsertRange(firstGaming, template.Rows);

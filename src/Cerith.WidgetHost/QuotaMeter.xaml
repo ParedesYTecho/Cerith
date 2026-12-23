@@ -52,6 +52,14 @@
             </Grid.ColumnDefinitions>
             <Border x:Name="Fill" CornerRadius="2" Background="{ThemeResource CerithAccentBrush}" />
         </Grid>
+        <Grid x:Name="Trend" Height="24" Margin="0,3,0,0" Visibility="Collapsed" Background="Transparent"
+              ToolTipService.ToolTip="Recent readings · 0–100%" AutomationProperties.AccessibilityView="Raw">
+            <Border Height="1" VerticalAlignment="Bottom" Background="{ThemeResource CerithSeparatorBrush}" />
+            <Canvas x:Name="Plot" SizeChanged="OnPlotSizeChanged">
+                <Polygon x:Name="Area" Fill="{ThemeResource CerithAccentBrush}" Opacity="0.16" />
+                <Polyline x:Name="Trace" Stroke="{ThemeResource CerithAccentBrush}" StrokeThickness="1.5" StrokeLineJoin="Round" />
+            </Canvas>
+        </Grid>
         <TextBlock x:Name="ResetText" Style="{StaticResource CerithCaptionTextStyle}" FontSize="12"
                    Foreground="{ThemeResource CerithTextBrush}" />
         <Grid x:Name="Status" Margin="0,3,0,0" ColumnDefinitions="Auto,*" ColumnSpacing="7">

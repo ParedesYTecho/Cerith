@@ -92,7 +92,7 @@ public sealed partial class CompositionDialog : ContentDialog
             Refresh(index);
             LayoutNotice.Text = "Battery charge is in this draft. Readings require Hardware; Sources are unchanged.";
         }
-        else LayoutNotice.Text = "Battery charge cannot fit in this draft (16 rows total).";
+        else LayoutNotice.Text = $"Battery charge cannot fit in this draft ({MetricComposition.MaximumRows} rows total).";
         LayoutNotice.Visibility = Visibility.Visible;
     }
 
@@ -106,7 +106,7 @@ public sealed partial class CompositionDialog : ContentDialog
         }
         if (_templates.PreviewGaming(template, _selected) is not int firstRow)
         {
-            LayoutNotice.Text = "This preset cannot fit beside your AI rows (16 total). Your draft is unchanged.";
+            LayoutNotice.Text = $"This preset cannot fit beside your AI rows ({MetricComposition.MaximumRows} total). Your draft is unchanged.";
             LayoutNotice.Visibility = Visibility.Visible;
             EditorScroll.ChangeView(null, 0, null, disableAnimation: true);
             return;
@@ -144,7 +144,7 @@ public sealed partial class CompositionDialog : ContentDialog
     private void OnAdd(object sender, RoutedEventArgs args)
     {
         if (!Capture()) return;
-        if (_rows.Count == 16) { ValidationMessage.Text = "Maximum 16 rows."; return; }
+        if (_rows.Count == MetricComposition.MaximumRows) { ValidationMessage.Text = $"Maximum {MetricComposition.MaximumRows} rows."; return; }
         _rows.Add(new(CompositionKind.Text, "cpu.total.usage", "0.0"));
         Refresh(_rows.Count - 1);
     }

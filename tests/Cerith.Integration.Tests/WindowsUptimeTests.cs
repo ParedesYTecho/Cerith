@@ -55,7 +55,7 @@ public sealed class WindowsUptimeTests
             Assert.AreEqual(kind, client.Descriptor.ValueKind);
             var sample = frames.Current;
             var view = MetricPresentation.Create(new(id, row.Format), client.Descriptor, sample);
-            Assert.AreEqual($"{expected:0} {unit}", view.ValueText);
+            Assert.AreEqual(unit == "s" ? "1\u00a0d 1\u00a0h" : $"{expected:0} {unit}", view.ValueText);
 
             using var store = HistoryStore.OpenWriter(Path.Combine(folder.FullName, "synthetic.db"), registry);
             Assert.AreEqual(1, store.Append([sample]).Written);
