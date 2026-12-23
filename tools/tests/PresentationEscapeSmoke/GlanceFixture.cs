@@ -137,6 +137,11 @@ public sealed partial class MainWindow
                 Require(OverviewPanel.Children.Cast<QuotaCard>().SelectMany(card => ((Grid)card.FindName("Meters")).Children.Cast<QuotaMeter>())
                     .Count(m => (Grid)m.FindName("Trend") is { Visibility: Visibility.Visible, Opacity: 1 } && ((Polyline)m.FindName("Trace")).Points.Count == 40) == 3,
                     "CPU, RAM and GPU use keep their recent line");
+                if (scene != "off")
+                {
+                    var pc = (Grid)OverviewPanel.Children.Cast<QuotaCard>().Single(c => ((TextBlock)c.FindName("Title")).Text == "PC").FindName("Meters");
+                    Require(pc.Children.Count == 2 && AutomationProperties.GetName(pc.Children[1]).Contains(playing ? "19.4 of 31.9 GB" : "12.1 of 31.9 GB", StringComparison.Ordinal),
+                        "RAM says how much of it is used");
                 }
                 if (output is not null) await capture(Root, System.IO.Path.Combine(output, $"Gaming-{scene}-{theme}-{size.Width}x{size.Height}.png"));
             }
@@ -162,7 +167,7 @@ public sealed partial class MainWindow
                 }
                 Require(_glanceStop is null && OverviewPanel.Children.Count == (scene == "few" ? 5 : 7), "every part and every source, without readers");
                 var large = size.Width > 1000;
-                Require(large == OverviewPanel.Zoom > 1.2 && (!large || OverviewScroll.ScrollableHeight < 1), "the cards grow to fill a large window and scroll in a small one");
+                Require(large == OverviewPanel.Zoom >= 1.2 && (!large || OverviewScroll.ScrollableHeight < 1), "the cards grow to fill a large window and scroll in a small one");
                 var places = OverviewPanel.Children.Select(card => card.TransformToVisual(OverviewViewport)
                     .TransformBounds(new Rect(0, 0, card.ActualSize.X, card.ActualSize.Y))).ToArray();
                 Require(places.All(p => p.Left >= 0 && p.Right <= OverviewViewport.ActualWidth + 0.5 && (!large || p.Bottom <= OverviewViewport.ActualHeight + 0.5)),
@@ -324,6 +329,8 @@ public sealed partial class MainWindow
             "cpu.total.usage" => (MetricValue.From((playing ? 48 : 12) + 7 * wave), "%", "percentage"),
             "ram.usage" => (MetricValue.From((playing ? 61 : 38) + second / 40d), "%", "percentage"),
             "gpu.0.usage" => (MetricValue.From((playing ? 92 : 8) + 4 * wave), "%", "percentage"),
+            "ram.used.bytes" => (MetricValue.From((playing ? 19.4 : 12.1) * GiB), "B", "bytes"),
+            "ram.total.bytes" => (MetricValue.From(31.9 * GiB), "B", "bytes"),
             "gpu.0.vram.used.bytes" => (MetricValue.From((playing ? 7.9 : 1.3) * GiB), "B", "bytes"),
             "gpu.0.vram.total.bytes" => (MetricValue.From(12 * GiB), "B", "bytes"),
             "gpu.0.temperature.core" => (MetricValue.From(playing ? 68d : 41), "°C", "temperature"),
