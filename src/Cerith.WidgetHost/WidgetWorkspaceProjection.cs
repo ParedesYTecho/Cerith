@@ -64,7 +64,7 @@ internal sealed record WidgetWorkspaceProjection(
         return WorkspaceViewState.Configured;
     }
 
-    internal static WidgetWorkspace? CompactStartup(
+    internal static WidgetWorkspace? StartupView(
         WidgetWorkspace preferred, WorkspaceViewState game, WorkspaceViewState ai) =>
         (game == WorkspaceViewState.Configured, ai == WorkspaceViewState.Configured) switch
         {

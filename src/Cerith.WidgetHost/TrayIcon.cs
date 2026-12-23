@@ -15,7 +15,7 @@ internal sealed class TrayIcon : IDisposable
     private const uint NimAdd = 0, NimDelete = 2;
     private const uint NifMessage = 1, NifIcon = 2, NifTip = 4;
     private const uint WmLButtonUp = 0x202, WmRButtonUp = 0x205, WmNull = 0;
-    private const uint WmActivate = 0x6, WmClose = 0x10, WmDisplayChange = 0x7E, WmDpiChanged = 0x2E0;
+    private const uint WmActivate = 0x6, WmClose = 0x10, WmEndSession = 0x16, WmDisplayChange = 0x7E, WmDpiChanged = 0x2E0;
     private const uint MfString = 0, MfGray = 1, MfChecked = 0x8, MfSeparator = 0x800;
     private const uint TpmRightButton = 2, TpmReturnCmd = 0x100;
     private const uint IdToggleVisible = 1, IdToggleCompact = 2, IdQuit = 3, IdStartup = 4, IdHistory = 5;
@@ -30,6 +30,7 @@ internal sealed class TrayIcon : IDisposable
     private readonly Action _showHistory;
     private readonly Func<(bool Available, bool Open)> _dashboardState;
     private readonly Func<bool, bool> _trySetDashboard;
+    private readonly Action _saveWindow;
     private readonly IntPtr _hwnd;
     private readonly IntPtr _icon;
     private readonly bool _ownsIcon;
@@ -38,7 +39,7 @@ internal sealed class TrayIcon : IDisposable
     private bool _disposed;
 
     internal TrayIcon(Window window, Func<bool> isCompact, Action toggleCompact, Action showHistory,
-        Func<(bool Available, bool Open)> dashboardState, Func<bool, bool> trySetDashboard)
+        Func<(bool Available, bool Open)> dashboardState, Func<bool, bool> trySetDashboard, Action saveWindow)
     {
         _window = window;
         _preview = new OverlayPreview(window);
@@ -47,6 +48,7 @@ internal sealed class TrayIcon : IDisposable
         _showHistory = showHistory;
         _dashboardState = dashboardState;
         _trySetDashboard = trySetDashboard;
+        _saveWindow = saveWindow;
         _hwnd = WinRT.Interop.WindowNative.GetWindowHandle(window);
         _ownsIcon = ExtractIconExW(Environment.ProcessPath, 0, IntPtr.Zero, out _icon, 1) > 0 && _icon != IntPtr.Zero;
         if (!_ownsIcon) _icon = LoadIconW(IntPtr.Zero, IdiApplication);
@@ -96,6 +98,8 @@ internal sealed class TrayIcon : IDisposable
             else if (mouse == WmRButtonUp) ShowMenu();
         }
         else if (message == _taskbarCreated) AddIcon();
+        // Windows signs out or shuts down without closing the window first.
+        else if (message == WmEndSession && wParam != IntPtr.Zero) _saveWindow();
         return DefSubclassProc(hwnd, message, wParam, lParam);
     }
 

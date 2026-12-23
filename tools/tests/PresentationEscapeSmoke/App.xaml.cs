@@ -191,6 +191,17 @@ public sealed partial class MainWindow
         ToggleCompact();
         ToggleCompact();
         Require(_compact && AppWindow.Size.Equals(chosen));
+        // The next start opens as this one was left.
+        CompactPinButton.IsChecked = true;
+        var left = WindowToSave()!;
+        ToggleCompact();
+        ChangeWorkspace(WidgetWorkspace.Game);
+        (_compactBounds, _compactSized, _saved) = (null, false, WindowStateStore.Parse(WindowStateStore.Serialize(left)));
+        RestoreView();
+        Require(_compact && _workspace == WidgetWorkspace.Ai && WorkspacePicker.SelectedWorkspace == WidgetWorkspace.Ai);
+        Require(CompactPinButton.IsChecked == true && AppWindow.Presenter is OverlappedPresenter { IsAlwaysOnTop: true });
+        Require(AppWindow.Position.Equals(own) && AppWindow.Size.Equals(chosen));
+        Require(WindowToSave() == left);
         Selector.Visibility = Visibility.Visible;
         Require(HandlePresentationEscape(false, () => true) && _compact);
         Require(!Escape() && _compact);

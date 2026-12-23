@@ -6,7 +6,11 @@ using System.Text.Json;
 
 namespace Cerith.WidgetHost;
 
-internal sealed record WindowState(int X, int Y, int Width, int Height, bool Compact);
+internal sealed record WindowPlace(int X, int Y, int Width, int Height);
+
+// The widget's own place comes first. Files of earlier versions end at Compact.
+internal sealed record WindowState(int X, int Y, int Width, int Height, bool Compact,
+    bool Ai = false, bool Pinned = false, WindowPlace? CompactPlace = null, bool CompactSized = false);
 
 internal static class WindowStateStore
 {
@@ -21,9 +25,12 @@ internal static class WindowStateStore
         try
         {
             var state = JsonSerializer.Deserialize<WindowState>(json);
-            return state is { Width: > 0 and <= MaximumDimension, Height: > 0 and <= MaximumDimension } ? state : null;
+            if (state is null || !HasSize(state.Width, state.Height)) return null;
+            return state.CompactPlace is { } place && !HasSize(place.Width, place.Height) ? state with { CompactPlace = null } : state;
         }
         catch (JsonException) { return null; }
+
+        static bool HasSize(int width, int height) => width is > 0 and <= MaximumDimension && height is > 0 and <= MaximumDimension;
     }
 
     internal static bool FitsWithin(WindowState state, int minimumWidth, int minimumHeight, int workWidth, int workHeight) =>
