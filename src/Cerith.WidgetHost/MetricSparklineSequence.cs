@@ -22,10 +22,12 @@ internal sealed class MetricSparklineSequence(MetricRangeSpec spec, bool overvie
     internal TimeSpan Span => _samples.Count < 2 ? TimeSpan.Zero : _samples[^1].Time - _samples[0].Time;
     internal bool IsStale => _stale;
 
+    // An overview line needs a fixed scale, so only a share from 0 to 100% has one.
+    internal static bool Traces(MetricDescriptor? descriptor) => descriptor is { Unit: "%", SemanticType: "percentage" };
+
     internal bool Apply(MetricDescriptor? descriptor, MetricSnapshot? snapshot)
     {
-        if (overview && (descriptor is not { Unit: "%", SemanticType: "percentage" } ||
-                         snapshot?.State != MetricState.Fresh))
+        if (overview && (!Traces(descriptor) || snapshot?.State != MetricState.Fresh))
             return Clear();
         if (snapshot?.State is not (MetricState.Fresh or MetricState.Stale))
         {

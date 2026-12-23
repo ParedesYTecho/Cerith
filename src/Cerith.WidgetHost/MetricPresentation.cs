@@ -224,7 +224,29 @@ internal static class MetricPresentation
             if (value.Kind == MetricValueKind.Decimal && value.AsDecimal() != rounded)
                 text = value.AsDecimal().ToString(CultureInfo.InvariantCulture);
         }
+        if (unit is "B" or "B/s" && value.Kind is MetricValueKind.Int64 or MetricValueKind.Double)
+            return Bytes(value.Kind == MetricValueKind.Int64 ? value.AsInt64() : value.AsDouble(), unit, spec.NumberFormat);
+        if (unit == "s" && descriptor!.SemanticType == "duration" && value.Kind == MetricValueKind.Int64)
+            return GlanceCard.Duration(TimeSpan.FromSeconds(value.AsInt64()));
         return unit is null ? text : $"{text} {unit}";
+    }
+
+    // The same 1024-based steps and names Windows uses in Task Manager and Explorer.
+    private static string Bytes(double amount, string unit, string format)
+    {
+        string[] steps = ["", "K", "M", "G", "T"];
+        var step = 0;
+        for (; Math.Abs(amount) >= 1024 && step < steps.Length - 1; step++) amount /= 1024;
+        return $"{amount.ToString(step == 0 ? "0" : format, CultureInfo.InvariantCulture)} {steps[step]}{unit}";
+    }
+
+    /// <summary>The number and its unit, so the unit can be drawn smaller. Text without its unit stays whole.</summary>
+    internal static (string Number, string Unit) SplitUnit(string text, string? unit)
+    {
+        if (string.IsNullOrEmpty(unit) || !text.EndsWith(unit, StringComparison.Ordinal)) return (text, "");
+        // A byte size puts its multiple before the unit, as in "7.9 GB".
+        var space = text.EndsWith(" " + unit, StringComparison.Ordinal) ? text.Length - unit.Length - 1 : text.LastIndexOf(' ');
+        return space > 0 ? (text[..space], text[space..]) : (text, "");
     }
 }
 

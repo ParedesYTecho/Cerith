@@ -7,7 +7,6 @@ using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Automation;
 using Microsoft.UI.Xaml.Automation.Peers;
 using Microsoft.UI.Xaml.Controls;
-using Windows.Foundation;
 
 namespace Cerith.WidgetHost;
 
@@ -18,8 +17,6 @@ public sealed partial class MetricReadout : UserControl
     private MetricPresentationResult? _lastPresentation;
     private string? _fullName;
     private readonly bool _offerPreview;
-    private bool _tightOverview;
-    private Size _overviewRoom;
     private Button? _previewButton;
     private ThresholdPreviewPane? _preview;
     private ThresholdAlert? _alert;
@@ -58,29 +55,6 @@ public sealed partial class MetricReadout : UserControl
         }
     }
 
-    // Keep an oversized row tight for this viewport instead of changing its rhythm on each sample.
-    internal double MeasureOverview(Size room)
-    {
-        if (_tightOverview && room != _overviewRoom) SetTight(false);
-        _overviewRoom = room;
-        var limit = new Size(room.Width, double.PositiveInfinity);
-        Measure(limit);
-        if (!_tightOverview && DesiredSize.Height > room.Height)
-        {
-            SetTight(true);
-            Measure(limit);
-        }
-        return DesiredSize.Height;
-
-        void SetTight(bool tight)
-        {
-            _tightOverview = tight;
-            ReadoutRoot.MinHeight = tight ? 48 : 64;
-            ContentLayout.ColumnSpacing = tight ? 10 : 16;
-            ContentLayout.Padding = tight ? new Thickness(12, 4, 12, 4) : new Thickness(14, 12, 14, 12);
-        }
-    }
-
     internal void Apply(MetricSubscription subscription)
     {
         if (_trend is not null && _trend.Apply(subscription.Descriptor, subscription.Snapshot) && IsLoaded)
@@ -103,10 +77,7 @@ public sealed partial class MetricReadout : UserControl
         _lastPresentation = presentation;
         LabelText.Text = label;
         // The unit is shown smaller beside the number; the accessible name keeps the full text.
-        var unit = subscription.Descriptor?.Unit;
-        var hasUnit = !string.IsNullOrEmpty(unit) && presentation.ValueText.EndsWith(" " + unit, StringComparison.Ordinal);
-        ValueRun.Text = hasUnit ? presentation.ValueText[..^(unit!.Length + 1)] : presentation.ValueText;
-        UnitRun.Text = hasUnit ? " " + unit : "";
+        (ValueRun.Text, UnitRun.Text) = MetricPresentation.SplitUnit(presentation.ValueText, subscription.Descriptor?.Unit);
         var showConfidence = subscription.Snapshot is { Value: not null } or { Confidence: not MetricConfidence.Unknown };
         // A measured reading is the norm; name the confidence only when it is something else.
         // The accessible name below always includes it.
@@ -137,13 +108,6 @@ public sealed partial class MetricReadout : UserControl
         if (reported is not { } percent) return;
         QuotaFilled.Width = new GridLength(percent, GridUnitType.Star);
         QuotaEmpty.Width = new GridLength(100 - percent, GridUnitType.Star);
-    }
-
-    // Keep the number next to the first line of a long label, before scrolling for its state.
-    internal void AlignOverviewValue(bool overflowing)
-    {
-        var alignment = overflowing || _tightOverview ? VerticalAlignment.Top : VerticalAlignment.Center;
-        if (Reading.VerticalAlignment != alignment) Reading.VerticalAlignment = alignment;
     }
 
     private Button AddPreviewButton()

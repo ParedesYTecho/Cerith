@@ -48,22 +48,21 @@ public sealed partial class MainWindow : Window
     private readonly DisplayArea? _startupDisplay;
     private readonly List<MetricReadout> _overview = [];
     private readonly List<(QuotaPreset Page, QuotaCard Card)> _glanceCards = [];
+    private readonly List<QuotaCard> _pcCards = [];
     private CancellationTokenSource? _glanceStop;
     private (SourcePermissions Policy, MetricSubscription[] Layout)? _glanceFor;
     private Task _glance = Task.CompletedTask;
-    private int _page;
     private bool _details;
     private bool _compact;
     private bool _preferCompact;
     private RectInt32? _normalBounds;
     private bool _overviewPending;
     private bool _windowDisplayed;
-    private ImmutableArray<(int Start, int Count, bool Fits)> _pages = [];
     private sealed record PreparedComposition(MetricComposition Composition, MetricSubscription[] Subscriptions,
         List<(UIElement Element, MetricSubscription Subscription, Action<MetricSubscription> Apply)> Elements,
         List<(MetricReadout Element, MetricSubscription Subscription)> Overview,
         List<(MetricReadout Element, MetricSubscription Subscription)> Compact,
-        WidgetWorkspaceProjection Game, WidgetWorkspaceProjection Ai)
+        Dictionary<string, MetricSparklineSequence> Trends, WidgetWorkspaceProjection Game, WidgetWorkspaceProjection Ai)
     {
         internal WidgetWorkspaceProjection View(WidgetWorkspace workspace) => workspace == WidgetWorkspace.Game ? Game : Ai;
     }
@@ -90,9 +89,8 @@ public sealed partial class MainWindow : Window
         AppWindow.Changed += OnDisplayChanged;
         WorkspacePicker.Changed += ChangeWorkspace;
         WorkspacePicker.QuotaRequested += OpenQuota;
-        OverviewViewport.SizeChanged += (_, _) => ScheduleOverviewPage();
-        OverviewNavigation.SizeChanged += (_, _) => ScheduleOverviewPage();
-        OverviewPanel.SizeChanged += (_, _) => { if (GlanceShown) ScheduleOverviewPage(); };
+        OverviewViewport.SizeChanged += (_, _) => ScheduleOverview();
+        OverviewPanel.SizeChanged += (_, _) => ScheduleOverview();
         Title = "Cerith";
         ExtendsContentIntoTitleBar = true;
         SetTitleBar(TitleDrag);
@@ -187,7 +185,8 @@ public sealed partial class MainWindow : Window
             }
             elements.Add((element, subscription, apply));
         }
-        var overview = composition.OverviewRows().Select(row =>
+        // Gaming readings share cards; only the AI rows outside the quota cards need their own readout.
+        var overview = composition.OverviewRows().Where(row => WidgetWorkspaceProjection.ForMetric(row.Id) == WidgetWorkspace.Ai).Select(row =>
             (new MetricReadout(new MetricPresentationSpec(new MetricId(row.Id), row.Format), overview: true),
              subscriptions.Single(item => item.MetricId == new MetricId(row.Id)))).ToList();
         var game = WidgetWorkspaceProjection.Create(composition, WidgetWorkspace.Game);
@@ -195,7 +194,9 @@ public sealed partial class MainWindow : Window
         var compact = game.Compact.Concat(ai.Compact).Select(row =>
             (new MetricReadout(new MetricPresentationSpec(new MetricId(row.Id), row.Format)),
              subscriptions.Single(item => item.MetricId == new MetricId(row.Id)))).ToList();
-        return new PreparedComposition(composition, subscriptions, elements, overview, compact, game, ai);
+        var trends = game.Overview.ToDictionary(row => row.Id,
+            row => new MetricSparklineSequence(new(new(new(row.Id), row.Format), 0, 100), overview: true), StringComparer.Ordinal);
+        return new PreparedComposition(composition, subscriptions, elements, overview, compact, trends, game, ai);
     }
 
     private void Install(PreparedComposition prepared)
@@ -212,16 +213,16 @@ public sealed partial class MainWindow : Window
         }
         foreach (var (readout, subscription) in prepared.Overview)
         {
-            readout.PresentationChanged += RefreshIfCurrent;
-            readout.SizeChanged += (_, _) => RefreshIfCurrent();
             subscription.Updated += readout.Apply;
             readout.Apply(subscription);
-
-            void RefreshIfCurrent()
-            {
-                if (InCurrentWorkspace(subscription)) ScheduleOverviewPage();
-            }
         }
+        foreach (var subscription in prepared.Subscriptions)
+            if (prepared.Trends.TryGetValue(subscription.MetricId.Value, out var trend))
+                subscription.Updated += reading =>
+                {
+                    trend.Apply(reading.Descriptor, reading.Snapshot);
+                    if (_workspace == WidgetWorkspace.Game) ScheduleOverview();
+                };
         RenderWorkspace();
         if (OnScreen)
         {
@@ -253,9 +254,6 @@ public sealed partial class MainWindow : Window
         OverviewPanel.Children.Clear();
         CompactPanel.Children.Clear();
         _overview.Clear();
-        _pages = [];
-        _page = 0;
-        OverviewNavigation.Visibility = Visibility.Collapsed;
         foreach (var (element, subscription, _) in prepared.Elements)
             if (InCurrentWorkspace(subscription)) MetricsPanel.Children.Add(element);
         foreach (var (readout, subscription) in prepared.Overview)
@@ -270,18 +268,19 @@ public sealed partial class MainWindow : Window
         }
         DetailsView.ChangeView(null, 0, null, true);
         UpdateWorkspaceViews();
-        ScheduleOverviewPage();
+        ScheduleOverview();
     }
 
-    private void ScheduleOverviewPage()
+    private bool OverviewShown => !_closing && !_compact && !OnScreen && (GlanceShown || !_details && CanShowWorkspace);
+
+    private void ScheduleOverview()
     {
-        if (_overviewPending || _closing || !_windowDisplayed || NormalShell.Visibility != Visibility.Visible ||
-            _compact || OnScreen || !GlanceShown && (_details || !CanShowWorkspace)) return;
+        if (_overviewPending || !_windowDisplayed || NormalShell.Visibility != Visibility.Visible || !OverviewShown) return;
         _overviewPending = true;
         if (!DispatcherQueue.TryEnqueue(() =>
         {
             _overviewPending = false;
-            if (!_closing && ScreenVisible) ShowOverviewPage();
+            if (!_closing && ScreenVisible) ShowOverview();
         }))
             _overviewPending = false;
     }
@@ -289,7 +288,35 @@ public sealed partial class MainWindow : Window
     // In AI the overview is one card per enabled quota source, whatever rows the layout has.
     private bool GlanceShown => !OnScreen && !(_details && CanShowWorkspace) && !QuotaPages().IsEmpty;
 
-    private void ShowGlance()
+    private void ShowOverview()
+    {
+        if (!OverviewShown) return;
+        IEnumerable<UIElement> cards = GlanceShown ? AiCards() : _workspace == WidgetWorkspace.Game ? PcCards() : _overview;
+        var content = cards.ToArray();
+        if (!OverviewPanel.Children.SequenceEqual(content))
+        {
+            if (!content.Any(OverviewPanel.Children.Contains)) OverviewScroll.ChangeView(null, 0, null, true);
+            OverviewPanel.Children.Clear();
+            foreach (var element in content) OverviewPanel.Children.Add(element);
+            OverviewScroll.UpdateLayout();
+        }
+        // Cards shrink while readings are withdrawn; keep the focus of someone already reading them.
+        OverviewScroll.IsTabStop = OverviewScroll.ScrollableHeight > 0 || OverviewScroll.XamlRoot is { } root &&
+            ReferenceEquals(FocusManager.GetFocusedElement(root), OverviewScroll);
+    }
+
+    private IEnumerable<UIElement> PcCards()
+    {
+        if (_installed is not { } prepared || _workspacePolicy is not { } policy) return Array.Empty<UIElement>();
+        var byId = prepared.Subscriptions.ToDictionary(r => r.MetricId.Value, StringComparer.Ordinal);
+        var cards = PcGlance.Create(prepared.Game.Overview, policy.Enabled, id => byId.GetValueOrDefault(id)?.Descriptor,
+            id => byId.GetValueOrDefault(id)?.Snapshot, prepared.Trends.GetValueOrDefault, DateTimeOffset.UtcNow);
+        while (_pcCards.Count < cards.Length) _pcCards.Add(new QuotaCard());
+        for (var i = 0; i < cards.Length; i++) _pcCards[i].Apply(cards[i]);
+        return _pcCards.Take(cards.Length);
+    }
+
+    private IEnumerable<UIElement> AiCards()
     {
         var pages = QuotaPages();
         if (!_glanceCards.Select(c => c.Page).SequenceEqual(pages))
@@ -307,21 +334,8 @@ public sealed partial class MainWindow : Window
         // Layout rows the cards do not cover, such as activity or an import, keep their own readout below.
         var covered = pages.SelectMany(p => p.Composition.Rows).Select(r => r.Id).ToHashSet(StringComparer.Ordinal);
         // Sources with a reading first; the order changes only when one gains or loses all its readings.
-        var content = _glanceCards.OrderBy(c => c.Card.HasReadings ? 0 : 1).Select(c => (UIElement)c.Card)
-            .Concat(CanShowWorkspace ? _overview.Where(r => !covered.Contains(r.MetricId.Value)) : Array.Empty<MetricReadout>()).ToArray();
-        if (!OverviewPanel.Children.SequenceEqual(content))
-        {
-            if (!OverviewPanel.Children.OfType<QuotaCard>().Any()) OverviewScroll.ChangeView(null, 0, null, true);
-            OverviewPanel.Children.Clear();
-            foreach (var element in content) OverviewPanel.Children.Add(element);
-        }
-        _pages = [];
-        OverviewNavigation.Visibility = Visibility.Collapsed;
-        OverviewScroll.VerticalScrollBarVisibility = ScrollBarVisibility.Auto;
-        OverviewScroll.UpdateLayout();
-        // Cards shrink while readings are withdrawn; keep the focus of someone already reading them.
-        OverviewScroll.IsTabStop = OverviewScroll.ScrollableHeight > 0 || OverviewScroll.XamlRoot is { } root &&
-            ReferenceEquals(FocusManager.GetFocusedElement(root), OverviewScroll);
+        return _glanceCards.OrderBy(c => c.Card.HasReadings ? 0 : 1).Select(c => (UIElement)c.Card)
+            .Concat(CanShowWorkspace ? _overview.Where(r => !covered.Contains(r.MetricId.Value)) : Array.Empty<MetricReadout>());
     }
 
     private void ClearGlance(string status)
@@ -337,7 +351,7 @@ public sealed partial class MainWindow : Window
         foreach (var (page, card) in _glanceCards)
             card.Apply(GlanceCard.Create(page, i => byId.GetValueOrDefault(page.Composition.Rows[i].Id)?.Descriptor,
                 i => byId.GetValueOrDefault(page.Composition.Rows[i].Id)?.Snapshot, now));
-        if (!before.SequenceEqual(_glanceCards.Select(c => c.Card.HasReadings))) ScheduleOverviewPage();
+        if (!before.SequenceEqual(_glanceCards.Select(c => c.Card.HasReadings))) ScheduleOverview();
     }
 
     // The cards read only while they are on screen. Anything that hides them closes the readers they opened.
@@ -352,7 +366,7 @@ public sealed partial class MainWindow : Window
         // Without a reader behind them the old amounts must not stay on the cards.
         ClearGlance("Waiting for readings");
         if (!wanted) return;
-        ShowGlance();
+        ShowOverview();
         _glanceFor = (_workspacePolicy!, _subscriptions);
         _glanceStop = CancellationTokenSource.CreateLinkedTokenSource(_lifetime.Token);
         _glance = WatchGlanceAsync(_glance, _workspacePolicy!, QuotaPages(), _subscriptions, _glanceStop);
@@ -391,62 +405,6 @@ public sealed partial class MainWindow : Window
         }
     }
 
-    private void ShowOverviewPage()
-    {
-        if (!_closing && !_compact && GlanceShown)
-        {
-            ShowGlance();
-            return;
-        }
-        if (_closing || _details || _compact || OnScreen || !CanShowWorkspace || OverviewViewport.ActualWidth <= 0) return;
-        double width = OverviewViewport.ActualWidth;
-        // The star row already excludes the navigation's actual arranged height.
-        double availableHeight = Math.Max(0, OverviewViewport.ActualHeight);
-        int anchor = _pages.IsEmpty ? 0 : _pages[Math.Clamp(_page, 0, _pages.Length - 1)].Start;
-        var heights = new double[_overview.Count];
-        var room = new Size(width, availableHeight);
-        for (int index = 0; index < _overview.Count; index++)
-            heights[index] = _overview[index].MeasureOverview(room);
-        _pages = MetricComposition.OverviewPages(heights, availableHeight);
-        if (_pages.IsEmpty) return;
-        _page = 0;
-        while (_page + 1 < _pages.Length && _pages[_page + 1].Start <= anchor) _page++;
-        var (start, count, fits) = _pages[_page];
-        bool same = OverviewPanel.Children.Count == count;
-        for (int i = 0; same && i < count; i++)
-            same = ReferenceEquals(OverviewPanel.Children[i], _overview[start + i]);
-        if (!same)
-        {
-            OverviewPanel.Children.Clear();
-            for (int i = start; i < start + count; i++) OverviewPanel.Children.Add(_overview[i]);
-            OverviewScroll.ChangeView(null, 0, null, true);
-        }
-        for (int i = start; i < start + count; i++) _overview[i].AlignOverviewValue(!fits);
-        OverviewScroll.IsTabStop = !fits;
-        OverviewScroll.VerticalScrollBarVisibility = fits ? ScrollBarVisibility.Disabled : ScrollBarVisibility.Auto;
-        string page = $"Page {_page + 1}/{_pages.Length} · Metrics {start + 1}–{start + count}/{_overview.Count}";
-        if (!fits) page = $"Page {_page + 1}/{_pages.Length} · Scroll for details";
-        if (PageText.Text != page) PageText.Text = page;
-        // A single oversized metric still needs a visible keyboard scrolling cue.
-        var multiple = _pages.Length > 1;
-        OverviewNavigation.Visibility = multiple || !fits ? Visibility.Visible : Visibility.Collapsed;
-        PreviousButton.Visibility = NextButton.Visibility = multiple ? Visibility.Visible : Visibility.Collapsed;
-        PreviousButton.IsEnabled = _page > 0;
-        NextButton.IsEnabled = _page + 1 < _pages.Length;
-    }
-
-    private void OnPrevious(object sender, RoutedEventArgs args)
-    {
-        if (_closing || _details || _page == 0) return;
-        _page--;
-        ScheduleOverviewPage();
-    }
-    private void OnNext(object sender, RoutedEventArgs args)
-    {
-        if (_closing || _details || _page + 1 >= _pages.Length) return;
-        _page++;
-        ScheduleOverviewPage();
-    }
     private void OnToggleDetails(object sender, RoutedEventArgs args) => ToggleDetails();
 
     private void ToggleDetails()
@@ -458,7 +416,7 @@ public sealed partial class MainWindow : Window
         AutomationProperties.SetName(DetailsButton, detailsName);
         ToolTipService.SetToolTip(DetailsButton, detailsName);
         DetailsButton.Content = _details ? "" : "";
-        if (!_details) ScheduleOverviewPage();
+        if (!_details) ScheduleOverview();
     }
 
     private bool OnScreen => Screen.Visibility == Visibility.Visible;
@@ -473,7 +431,7 @@ public sealed partial class MainWindow : Window
         if (_windowDisplayed == displayed) return;
         _windowDisplayed = displayed;
         if (OnScreen) Screen.SetListening(ScreenVisible);
-        else if (displayed) ScheduleOverviewPage();
+        else if (displayed) ScheduleOverview();
         SyncGlance();
     }
 
@@ -481,7 +439,7 @@ public sealed partial class MainWindow : Window
     {
         NormalShell.Visibility = NormalActions.Visibility = visible ? Visibility.Visible : Visibility.Collapsed;
         if (OnScreen) Screen.SetListening(ScreenVisible);
-        else if (visible) ScheduleOverviewPage();
+        else if (visible) ScheduleOverview();
         SyncGlance();
     }
 
@@ -535,7 +493,7 @@ public sealed partial class MainWindow : Window
             ? "Return to the widget (Escape)"
             : "Turn this window into a panel. Move it to your preferred display.");
         UpdateWorkspaceViews();
-        if (!show && !_details) ScheduleOverviewPage();
+        if (!show && !_details) ScheduleOverview();
     }
 
     private void BindScreen()
@@ -591,9 +549,9 @@ public sealed partial class MainWindow : Window
         CompactStatus.Text = showReadings
             ? "Waiting for source confirmation. Expand to check Sources."
             : "No readings to show. Expand to choose sources or edit metrics.";
-        PresentMonHint.Visibility = game && _presentMonNeeded ? Visibility.Visible : Visibility.Collapsed;
+        PresentMonHint.Visibility = game && _presentMonNeeded && !OnScreen ? Visibility.Visible : Visibility.Collapsed;
         SyncGlance();
-        if (glance) ScheduleOverviewPage();
+        if (glance) ScheduleOverview();
     }
 
     private WorkspaceViewState WorkspaceState(WidgetWorkspaceProjection view) => _workspacePolicy is { } policy
@@ -658,7 +616,7 @@ public sealed partial class MainWindow : Window
         else
         {
             CompactReturnTarget.Focus(focus);
-            ScheduleOverviewPage();
+            ScheduleOverview();
         }
         SyncGlance();
     }
@@ -814,7 +772,7 @@ public sealed partial class MainWindow : Window
             _baseline = load;
             if (load.State == CompositionLoadState.Valid)
             {
-                var prepared = Prepare(load.Composition!);
+                var prepared = Prepare(load.Composition!.OrCurrentDefault());
                 await StopSubscriptions();
                 if (_closing) return;
                 Install(prepared);
@@ -880,7 +838,7 @@ public sealed partial class MainWindow : Window
         else ShowSourceNotice(null);
         if (OnScreen && !CanShowWorkspace) SetScreen(false);
         UpdateWorkspaceViews();
-        ScheduleOverviewPage();
+        ScheduleOverview();
     }
 
     private void ShowSourceNotice(string? message)
@@ -1096,7 +1054,7 @@ public sealed partial class MainWindow : Window
     {
         if (!_closing && sender.RasterizationScale != _scale)
             UpdateMinimumForScale();
-        ScheduleOverviewPage();
+        ScheduleOverview();
     }
 
     private void UpdateMinimumForScale()

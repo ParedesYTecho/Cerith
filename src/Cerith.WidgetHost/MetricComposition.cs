@@ -225,40 +225,44 @@ internal sealed class MetricComposition
     internal static CompositionRow UptimeExample { get; } = new(CompositionKind.Text, "system.uptime.seconds", "0");
 
     internal static MetricComposition Default => new((CompositionRow[])[
-        new(CompositionKind.Text, "cpu.total.usage", "0.0"),
-        new(CompositionKind.Bar, "cpu.total.usage", "0.0", 0, 100),
-        new(CompositionKind.Ring, "cpu.total.usage", "0.0", 0, 100),
-        new(CompositionKind.Text, "ram.usage", "0.0"),
-        new(CompositionKind.Text, "game.fps.display.interval", "0.0"),
+        new(CompositionKind.Text, "cpu.total.usage", "0"),
+        new(CompositionKind.Text, "gpu.0.usage", "0"),
+        new(CompositionKind.Text, "ram.usage", "0"),
+        new(CompositionKind.Text, "gpu.0.vram.used.bytes", "0.0"),
+        new(CompositionKind.Text, "gpu.0.vram.total.bytes", "0.0"),
+        new(CompositionKind.Text, "gpu.0.temperature.core", "0"),
+        new(CompositionKind.Text, "gpu.0.clock.core", "0"),
+        new(CompositionKind.Text, "game.session.application", "0"),
+        new(CompositionKind.Text, "game.fps.display.interval", "0"),
+        new(CompositionKind.Text, "game.fps.display.p01", "0"),
         new(CompositionKind.Text, "game.frametime.display.interval", "0.0"),
-        new(CompositionKind.Text, "ai.codex.quota.primary.remaining", "0.0"),
-        new(CompositionKind.Bar, "ai.codex.quota.primary.remaining", "0.0", 0, 100)
+        new(CompositionKind.Text, "game.frametime.display.interval.max", "0.0"),
+        new(CompositionKind.Text, "ai.codex.quota.primary.remaining", "0"),
+        new(CompositionKind.Text, "ai.codex.quota.secondary.remaining", "0")
     ]);
+
+    // Starting rows of earlier versions. A saved layout equal to one of them holds no choice of its own,
+    // so the widget shows the current starting rows instead. The file changes only when the user saves.
+    private static readonly CompositionRow[][] FormerDefaults = new[]
+    {
+        new[] { "game.fps.display" },
+        new[] { "game.fps.display.interval", "game.frametime.display.interval" }
+    }.Select(game => new[]
+    {
+        new CompositionRow(CompositionKind.Text, "cpu.total.usage", "0.0"),
+        new CompositionRow(CompositionKind.Bar, "cpu.total.usage", "0.0", 0, 100),
+        new CompositionRow(CompositionKind.Ring, "cpu.total.usage", "0.0", 0, 100),
+        new CompositionRow(CompositionKind.Text, "ram.usage", "0.0")
+    }.Concat(game.Select(id => new CompositionRow(CompositionKind.Text, id, "0.0"))).Concat(new[]
+    {
+        new CompositionRow(CompositionKind.Text, "ai.codex.quota.primary.remaining", "0.0"),
+        new CompositionRow(CompositionKind.Bar, "ai.codex.quota.primary.remaining", "0.0", 0, 100)
+    }).ToArray()).ToArray();
+
+    internal MetricComposition OrCurrentDefault() => FormerDefaults.Any(rows => Rows.SequenceEqual(rows)) ? Default : this;
 
     internal ImmutableArray<CompositionRow> OverviewRows() =>
         Rows.DistinctBy(row => row.Id, StringComparer.Ordinal).ToImmutableArray();
-
-    internal static ImmutableArray<(int Start, int Count, bool Fits)> OverviewPages(
-        IReadOnlyList<double> heights, double availableHeight)
-    {
-        if (!double.IsFinite(availableHeight) || availableHeight < 0)
-            throw new ArgumentOutOfRangeException(nameof(availableHeight));
-        foreach (double height in heights)
-            if (!double.IsFinite(height) || height < 0)
-                throw new ArgumentOutOfRangeException(nameof(heights));
-
-        var pages = ImmutableArray.CreateBuilder<(int Start, int Count, bool Fits)>();
-        for (int start = 0; start < heights.Count;)
-        {
-            double used = heights[start];
-            int count = 1;
-            while (count < 4 && start + count < heights.Count && used + heights[start + count] <= availableHeight)
-                used += heights[start + count++];
-            pages.Add((start, count, used <= availableHeight));
-            start += count;
-        }
-        return pages.ToImmutable();
-    }
 
     internal string Serialize()
     {

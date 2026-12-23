@@ -46,7 +46,7 @@ internal static class MetricLabels
 
     internal static string For(MetricId id, string? displayName, TimeSpan? window)
     {
-        if (Fixed.TryGetValue(id.Value, out var name)) return name;
+        if (Fixed.TryGetValue(id.Value, out var name) || (name = Device(id.Value)) is not null) return name;
         var fallback = displayName ?? id.Value;
         var provider = Provider(id.Value);
         // Only a reported window names the period; without one keep the source's own name.
@@ -55,6 +55,30 @@ internal static class MetricLabels
             id.Value.EndsWith(".reset_at", StringComparison.Ordinal) ? "reset" : null);
         return kind is null ? fallback : $"{provider} · {Period(period)} {kind}";
     }
+
+    // What a sensor of a numbered device measures. The first graphics card needs no number.
+    private static readonly Dictionary<string, (string Alone, string InCard)> Sensors = new(StringComparer.Ordinal)
+    {
+        ["gpu.usage"] = ("", "Usage"), ["gpu.temperature.core"] = ("temperature", "Temperature"), ["gpu.clock.core"] = ("clock", "Clock"),
+        ["gpu.vram.used.bytes"] = ("memory used", "Memory"), ["gpu.vram.total.bytes"] = ("memory total", "Memory total"),
+        ["gpu.fan.rpm"] = ("fan", "Fan"), ["storage.usage"] = ("used", "Used"), ["storage.total.bytes"] = ("size", "Size"),
+        ["storage.free.bytes"] = ("free", "Free"), ["network.usage"] = ("usage", "Usage"),
+        ["network.download.bytes_per_second"] = ("download", "Download"), ["network.upload.bytes_per_second"] = ("upload", "Upload"),
+    };
+
+    private static string? Device(string id)
+    {
+        var parts = id.Split('.', 3);
+        if (parts.Length < 3 || !Sensors.TryGetValue(parts[0] + "." + parts[2], out var sensor)) return null;
+        var device = parts[0] switch { "gpu" => "GPU", "storage" => "Storage", _ => "Network" };
+        if (parts is not ["gpu", "0", _]) device += " " + parts[1];
+        return sensor.Alone.Length == 0 ? device : device + " " + sensor.Alone;
+    }
+
+    /// <summary>The name of a reading inside its card, which already says which device it belongs to.</summary>
+    internal static string PcMeter(string id, string displayName) =>
+        id.Split('.', 3) is { Length: 3 } parts && Sensors.TryGetValue(parts[0] + "." + parts[2], out var sensor) ? sensor.InCard
+            : Fixed.GetValueOrDefault(id) ?? displayName;
 
     /// <summary>Whether the source counts what is left or what is used. The two are never converted.</summary>
     internal static string? Balance(MetricId id) => id.Value[(id.Value.LastIndexOf('.') + 1)..] switch
