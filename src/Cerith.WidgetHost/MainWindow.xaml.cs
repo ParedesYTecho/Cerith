@@ -22,6 +22,7 @@ namespace Cerith.WidgetHost;
 public sealed partial class MainWindow : Window
 {
     private const string UnconfirmedSources = "The service has not confirmed these choices. Stop any older version or other session.";
+    private const string UnappliedSources = "Saved, but not applied yet: Cerith may still read your earlier choices. Close any older version or other session of Cerith.";
     private readonly MetricCompositionStore _store = new(MetricCompositionStore.DefaultPath);
     private readonly CancellationTokenSource _lifetime = new();
     private CancellationTokenSource? _compositionStop;
@@ -574,6 +575,8 @@ public sealed partial class MainWindow : Window
                 ("Almost ready", "Waiting for the local service to confirm your sources.", ""),
             _ when _baseline.State is not (CompositionLoadState.Missing or CompositionLoadState.Valid) =>
                 ("Nothing to show here", "The saved layout cannot be edited. Its file was kept.", ""),
+            // Every plan has a card. Activity and imports do not.
+            _ when !game => ("One more step", "The sources you turned on have no card of their own. Choose their readings in Configure metrics.", "Configure metrics"),
             _ => ("Nothing to show here", _installed?.View(_workspace).Details.IsEmpty == false
                 ? "The metrics of this view belong to sources that are off." : "This view has no metrics yet.", "Configure metrics")
         };
@@ -747,17 +750,17 @@ public sealed partial class MainWindow : Window
             Math.Clamp(bounds.Y, work.Y, work.Y + work.Height - height), width, height);
     }
 
-    private void StartSubscriptions(bool checkStartupPolicy = false)
+    private void StartSubscriptions(bool checkPolicy = false)
     {
         if (!_closing && _compositionStop is { } stop)
         {
-            if (checkStartupPolicy) WatchStartupPolicyConfirmation(IsConfirmed);
+            if (checkPolicy) WatchPolicyConfirmation();
             _readTask = Task.WhenAll(_subscriptions.Select(s => s.RunAsync(stop.Token)));
             UpdateWorkspaceViews();
         }
     }
 
-    private void WatchStartupPolicyConfirmation(Func<SourcePermissions, bool> confirm)
+    private void WatchPolicyConfirmation()
     {
         if (_workspacePolicyConfirmed || _workspacePolicy is not { State: SourcePolicyState.Valid } policy) return;
         var readers = _subscriptions;
@@ -773,10 +776,10 @@ public sealed partial class MainWindow : Window
             }
             if (reader.ConnectionState == MetricConnectionState.Unavailable) checkedReaders.Remove(reader);
             // Waiting can also mean an expired frame. Check each accepted connection once.
-            if (reader.ConnectionState != MetricConnectionState.Waiting || !checkedReaders.Add(reader) || !confirm(policy)) return;
+            if (reader.ConnectionState != MetricConnectionState.Waiting || !checkedReaders.Add(reader) || !IsConfirmed(policy)) return;
             Detach();
             _workspacePolicyConfirmed = true;
-            if (SourceNotice.Text == UnconfirmedSources) ShowSourceNotice(null);
+            if (SourceNotice.Text is UnconfirmedSources or UnappliedSources) ShowSourceNotice(null);
             // Do not move or activate the window after the user has started interacting.
             UpdateWorkspaceViews();
         }
@@ -884,7 +887,7 @@ public sealed partial class MainWindow : Window
             }
             else if (load.State != CompositionLoadState.Missing)
                 Warn("Existing layout cannot be loaded. Its file is preserved; saving disabled.");
-            StartSubscriptions(checkStartupPolicy: true);
+            StartSubscriptions(checkPolicy: true);
         }
         catch (OperationCanceledException) when (_closing) { }
         catch (Exception error)
@@ -899,7 +902,7 @@ public sealed partial class MainWindow : Window
                     _baseline = new(CompositionLoadState.Unreadable, null, null);
                     Warn("Layout load failed; saving disabled.");
                 }
-                StartSubscriptions(checkStartupPolicy: true);
+                StartSubscriptions(checkPolicy: true);
             }
         }
         finally
@@ -1014,13 +1017,12 @@ public sealed partial class MainWindow : Window
                 await Task.Delay(250, _lifetime.Token);
             if (!_closing)
             {
-                var confirmed = IsConfirmed(policy);
-                _workspacePolicyConfirmed = confirmed;
+                _workspacePolicyConfirmed = IsConfirmed(policy);
                 UpdateWorkspaceViews();
-                ShowSourceNotice(confirmed ? null
-                    : "Saved, but not applied yet: Cerith may still read your earlier choices. Close any older version or other session, then restart Cerith.");
-                // A permissions change can have stopped the readers. A confirmed save starts them again.
-                if (confirmed && _readTask.IsCompleted) StartSubscriptions();
+                ShowSourceNotice(_workspacePolicyConfirmed ? null : UnappliedSources);
+                // A permissions change can have stopped the readers. A save starts them again.
+                if (_readTask.IsCompleted) StartSubscriptions(checkPolicy: true);
+                else WatchPolicyConfirmation();
             }
         }
         catch (OperationCanceledException) when (_closing) { }
@@ -1028,7 +1030,7 @@ public sealed partial class MainWindow : Window
         {
             if (!_closing) ShowSourceNotice(saved
                 ? "Saved, but not applied yet: Cerith may still read your earlier choices. Restart Cerith."
-                : "Your choices could not be saved, so the earlier ones still apply. Open Sources to check them.");
+                : "Your choices could not be saved. Open Sources to see which ones apply.");
         }
         finally
         {

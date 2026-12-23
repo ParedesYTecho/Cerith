@@ -29,17 +29,12 @@ to Cerith without a manual export. The Sources checkbox alone cannot set this up
 This route does not start Claude Code, submit prompts, open sessions, read credentials,
 call an API, change settings, install a hook or run another status line command.
 
-In **Sources**, expand **Claude: Desktop or Code?** to choose a route.
-The [Desktop cache](CLAUDE_DESKTOP_USAGE.md) needs no CLI and reports no
-reset time. Claude Code can supply reset times during normal use in a
-[trusted project](https://code.claude.com/docs/en/statusline). The guide is
-static: opening it neither inspects installed clients nor grants access.
-
-Selector previews: [light, 440 × 460](assets/claude-guide-light-default.png)
-and [dark, 360 × 296](assets/claude-guide-dark-small.png). Scroll within the
-list for the complete command arguments. These are offscreen WinUI renders
-with synthetic permissions, not a live account or a client installation.
-Manual imports are listed separately, after the account sources.
+**Sources** offers two routes. [Claude Desktop](CLAUDE_DESKTOP_USAGE.md) needs
+no CLI and reports no reset time. **Claude Code** can supply reset times during
+normal use in a [trusted project](https://code.claude.com/docs/en/statusline).
+Once it is chosen, **Set up Claude Code** shows the complete command arguments.
+The guide is static: opening it neither inspects installed clients nor grants
+access. Manual imports are listed separately, after the plans.
 
 ## Before enabling
 

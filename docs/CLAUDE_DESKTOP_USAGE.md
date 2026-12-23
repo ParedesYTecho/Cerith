@@ -1,6 +1,6 @@
 # Claude Desktop: automatic local plan readings
 
-In **Sources**, enable **Claude Desktop cache** (`claude-desktop`) and save.
+In **Sources**, enable **Claude Desktop** (`claude-desktop`) and save.
 This permission is off by default and independent of the [Claude Code status line](CLAUDE_STATUSLINE_CALLBACK.md)
 and all imports. No setup inside Claude, manual export, client launch, prompt,
 sign-in or network request is needed. This route can display only what a

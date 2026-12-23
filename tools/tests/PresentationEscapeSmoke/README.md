@@ -8,7 +8,7 @@ dotnet run --project tools/tests/PresentationEscapeSmoke -c Release -- --verify
 
 This test links the production view and handlers but does not run the product constructor, register a tray icon, activate a window, or start a reader. A temporary synthetic policy enables the Gaming and AI views. The failure exit is nonzero.
 
-It checks the order of the sample overlay, Compact and the dashboard; held Escape; restored bounds, a Compact size chosen by hand and pin state; that the next start opens the same view, place, size and pin; the enabled keyboard return target after readings disappear; the button of an empty page; and dialog ownership. It also opens Sources with several saved lists: every source has one row, one that is on is never folded away, its setup steps appear only then, and Save returns the same list. It calls the Escape handler rather than injecting a global key. Actual Windows focus rings, key routing in the foreground and mixed-DPI restoration require a separate interactive check.
+It checks the order of the sample overlay, Compact and the dashboard; held Escape; restored bounds, a Compact size chosen by hand and pin state; that the next start opens the same view, place, size and pin; the enabled keyboard return target after readings disappear; the button of an empty page; and dialog ownership. It also opens Sources with several saved lists: every source has one row, one that is on is never folded away, its setup steps appear only then, the footer says when the choices are not saved yet, and Save returns the same list. It calls the Escape handler rather than injecting a global key. Actual Windows focus rings, key routing in the foreground and mixed-DPI restoration require a separate interactive check.
 
 ## Cards and dashboard
 

@@ -19,6 +19,7 @@ public sealed partial class SourceSelector : UserControl
     private readonly Dictionary<string, Expander> _guides = new(StringComparer.Ordinal);
     // An old grant is shown only while it is on.
     private readonly StackPanel _retired = new();
+    private SourcePermissions? _policy;
     internal event Action<string[]?>? Completed;
 
     public SourceSelector()
@@ -30,7 +31,7 @@ public sealed partial class SourceSelector : UserControl
             var box = new CheckBox { Content = new TextBlock { Text = name, TextWrapping = TextWrapping.Wrap }, MinWidth = 0 };
             AutomationProperties.SetAutomationId(box, "Source-" + id);
             AutomationProperties.SetName(box, name);
-            AutomationProperties.SetHelpText(box, detail);
+            AutomationProperties.SetHelpText(box, Group(id) == ImportChoices ? $"{detail} {ImportConsent.Text}" : detail);
             box.Click += (_, _) => DescribeDraft();
             _boxes.Add(id, box);
             // Beside the text of its own box, so the square stays level with the name.
@@ -94,6 +95,15 @@ public sealed partial class SourceSelector : UserControl
 
             Cerith checks openrouter.ai at most once a minute and never runs a model. Some accounts and endpoints are exempt from this daily allowance.
             """,
+        "mistral-billing" => """
+            In Windows Credential Manager > Windows Credentials, add a generic credential:
+
+            Address: Cerith/Mistral/Billing
+            User name: Cerith
+            Password: a Mistral API key with permission to read your organization's usage.
+
+            Cerith checks mistral.ai at most once a minute and never runs a model.
+            """,
         _ => null
     };
 
@@ -119,6 +129,7 @@ public sealed partial class SourceSelector : UserControl
 
     internal void Open(SourcePermissions policy, bool confirmed, bool atAi = false)
     {
+        _policy = policy;
         bool editable = policy.State != SourcePolicyState.Invalid;
         foreach (var (id, box) in _boxes)
         {
@@ -145,7 +156,7 @@ public sealed partial class SourceSelector : UserControl
         // Who comes from the empty AI page finds the plans in sight, unless there is a warning to read first.
         Scroll.ChangeView(null, atAi && PolicyNote.Text.Length == 0 ? AiTitle.ActualOffset.Y : 0, null, true);
         // At large text sizes the first option can be entirely below the disclosure.
-        AutomationProperties.SetHelpText(Scroll, $"{PolicyNote.Text} {Consent.Text}".Trim());
+        AutomationProperties.SetHelpText(Scroll, $"{PolicyNote.Text} {Consent.Text} {AiConsent.Text}".Trim());
         Scroll.Focus(FocusState.Programmatic);
     }
 
@@ -156,7 +167,8 @@ public sealed partial class SourceSelector : UserControl
     {
         foreach (var (id, guide) in _guides) guide.Visibility = Chosen(id) ? Visibility.Visible : Visibility.Collapsed;
         var count = _boxes.Keys.Count(id => Chosen(id) && CountsAsSource(id));
-        Summary.Text = (count switch { 0 => "No sources on", 1 => "1 source on", _ => $"{count} sources on" }) +
+        Summary.Text = (_boxes.Keys.Any(id => Chosen(id) != _policy!.Enabled.Contains(id)) ? "After saving: " : "") +
+            (count switch { 0 => "No sources on", 1 => "1 source on", _ => $"{count} sources on" }) +
             (Chosen("history") ? " · Recording history" : " · Not recording");
     }
 
@@ -179,23 +191,23 @@ public sealed partial class SourceSelector : UserControl
     {
         "hardware" => ("Hardware", "CPU, graphics card, memory, disks, network, battery and uptime."),
         "gaming" => ("Gaming", "FPS and frame times of full-screen games, through PresentMon. It can also see which other app is in front."),
-        "history" => ("Record local history", "Saves the readings of your sources in a database on this PC. Turning it off keeps past data."),
+        "history" => ("Record local history", "Saves the readings of your sources, and which games you play and when, in a database on this PC. It may upgrade an older one. Turning it off keeps past data."),
         "opencode-activity" => ("OpenCode activity", "Model, provider, time and token counts, read from its database on this PC."),
-        ClaudeDesktopUsage.Grant => ("Claude Desktop", "5-hour and weekly percentages the app saved on this PC in the last 30 minutes. No reset times, network or history. Account unverified."),
+        ClaudeDesktopUsage.Grant => ("Claude Desktop", "5-hour and weekly percentages the app saved on this PC in the last 30 minutes. No reset times, network or history. Cerith cannot check whose account they belong to."),
         "claude-callback" => ("Claude Code", "5-hour and weekly limits with reset times. Refresh on its card asks your signed-in Claude Code once, and it contacts Anthropic."),
-        "antigravity-callback" => ("Antigravity CLI", "Limits of Gemini and other models with reset times. Refresh on its card asks your signed-in agy once, and it contacts Google."),
+        "antigravity-callback" => ("Antigravity CLI", "Limits of Gemini and other models with reset times. Refresh on its card asks your signed-in CLI (agy) once, and it contacts Google."),
         "codex" => ("Codex", "Plan limits with reset times. Uses the ChatGPT sign-in file saved by Codex to ask OpenAI. API keys are not supported."),
-        "cursor" => ("Cursor", "Usage of individual plans. Uses your Cursor desktop sign-in to ask Cursor."),
+        "cursor" => ("Cursor", "Usage of individual plans. Uses the sign-in of the Cursor app to ask Cursor's servers."),
         "github-copilot" => ("GitHub Copilot", "Plan quota. Uses GitHub CLI (gh), signed in to github.com, to check your account and ask GitHub."),
         "antigravity" => ("Antigravity (retired permission)", "Nothing is read. Turn it off and save to remove this old permission. No replacement is enabled."),
-        "ark-coding-plan" => ("Ark Coding Plan", "Runs Ark CLI with a personal SSO profile. It may contact Ark and renew its session."),
-        "ark-agent-plan" => ("Ark Agent Plan", "Runs the signed Ark CLI from the default Windows npm location. It may contact Ark."),
+        "ark-coding-plan" => ("Ark Coding Plan", "Plan limits. Runs the Ark CLI every 30 seconds with a personal SSO profile. It may contact Ark and renew its session."),
+        "ark-agent-plan" => ("Ark Agent Plan", "Plan limits. Runs the signed Ark CLI from the default Windows npm location every minute. It may contact Ark."),
         "zcode" => ("ZCode", "Coding plan limits. Uses the selected Z.ai or BigModel API key to ask that service."),
         "opencode-go" => ("OpenCode Go", "Plan quota. Uses your configured OpenCode Go API key to ask OpenCode."),
-        "kiro" => ("Kiro", "Runs kiro-cli 3.9.0 or later with its existing sign-in. It may contact Kiro. The IDE alone is not enough."),
+        "kiro" => ("Kiro", "Credits left in your plan. Runs kiro-cli 3.9.0 or later every minute with its existing sign-in. It may contact Kiro. The IDE alone is not enough."),
         "command-code" => ("Command Code", "Quota and plan. Uses an API key from the environment or the CLI's file to ask Command Code."),
-        "qoder-cn" => ("Qoder CN", "Runs the signed Qoder CN CLI on PATH, not Qoder International. It may contact Qoder."),
-        "mistral-billing" => ("Mistral API and Vibe Code", "Budgets of your organization; never runs a model. Needs an API key with usage permission in Windows Credential Manager, as Cerith/Mistral/Billing."),
+        "qoder-cn" => ("Qoder CN", "Credits left in your plan. Runs the signed Qoder CN CLI on PATH every 5 minutes. It may contact Qoder. Not for Qoder International."),
+        "mistral-billing" => ("Mistral API and Vibe Code", "Budgets of your organization. Asks Mistral with an API key you save in Windows."),
         OpenRouterDaily.Grant => ("OpenRouter free models", "Free requests left today (UTC), not credits or guaranteed access. Asks OpenRouter with an API key you save in Windows."),
         "antigravity-cli" => ("Antigravity CLI import", "Quota groups from the CLI."),
         "antigravity-statusline" => ("Antigravity status line import", "Percentages or counts per group."),

@@ -43,8 +43,8 @@ entire list and asks this session's
 service to restart if needed. Confirmation means the matching service loaded those
 permissions, not that any reading succeeded. Until confirmed, earlier collection can
 continue, including requests already in flight. If another login or older version owns
-the service, stop it there, then restart Cerith. Merely reopening the widget does not
-revoke a grant. No Windows setting is required.
+the service, stop it there: Cerith then starts its own with the saved list and the notice
+goes away. Merely reopening the widget does not revoke a grant. No Windows setting is required.
 
 The shared file is `%LOCALAPPDATA%\Cerith\sources.json` (UTF-8). For example, to collect live hardware and the Codex allowance and **not** record either:
 
