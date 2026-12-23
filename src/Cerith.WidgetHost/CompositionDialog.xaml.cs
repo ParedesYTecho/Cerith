@@ -41,7 +41,8 @@ public sealed partial class CompositionDialog : ContentDialog
         using var stop = CancellationTokenSource.CreateLinkedTokenSource(_closed.Token);
         stop.CancelAfter(TimeSpan.FromSeconds(5));
         try { _reported = await list(stop.Token); }
-        catch (Exception error) when (error is OperationCanceledException or IOException or UnauthorizedAccessException)
+        // A service that stops halfway leaves a truncated frame.
+        catch (Exception error) when (error is OperationCanceledException or IOException or InvalidDataException or UnauthorizedAccessException)
         {
             if (!_closed.IsCancellationRequested)
                 MetricNote.Text = "Cerith's service did not answer, so only the metrics of this layout are listed.";

@@ -72,10 +72,15 @@ public partial class App
                 await Layout();
                 Require(id.Text == "system.battery.charge" && (string)rows.Items[0] == "1. Battery" && Find<ComboBox>("FormatField").SelectedIndex == 0,
                     "choosing a name fills the exact ID, the row and its decimals");
+                Require(!Find<Expander>("Advanced").IsExpanded, "the exact ID stays folded until it is needed");
                 await Save("default");
 
-                await dialog.OfferAsync(_ => throw new IOException());
-                Require(note.Text.Contains("did not answer", StringComparison.Ordinal) && metric.SelectedItem is "Battery", "a silent service is explained");
+                foreach (var failure in new Exception[] { new IOException(), new InvalidDataException(), new OperationCanceledException() })
+                {
+                    note.Text = "";
+                    await dialog.OfferAsync(_ => throw failure);
+                    Require(note.Text.Contains("did not answer", StringComparison.Ordinal) && metric.SelectedItem is "Battery", "a service that stops is explained");
+                }
 
                 async Task Layout()
                 {
