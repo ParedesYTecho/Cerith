@@ -36,6 +36,30 @@ public sealed class MetricLabelsTests
     }
 
     [TestMethod]
+    public void ThePickerOffersWhatTheServiceReportsAndWhatTheLayoutHasByUniqueNames()
+    {
+        MetricDescriptor Reported(string id, string name) => new(new(id), name, "synthetic", MetricValueKind.Double);
+        var offered = MetricLabels.ForPicker(
+            [
+                Reported("ai.kiro.credits.bonus.remaining", "Kiro Bonus Credits Remaining"), Reported("storage.10.usage", "Storage 10 Usage"),
+                Reported("storage.2.usage", "Storage 2 Usage"), Reported("game.fps.display", "Legacy Displayed FPS"),
+                Reported("cerith.history.dropped", "History drops"), Reported("custom.b", "Pump"), Reported("custom.a", "Pump"),
+                Reported("ram.usage", "RAM Usage"), Reported("gpu.0.temperature.core", "GPU 0 Core Temperature")
+            ],
+            // The layout keeps a retired metric and one whose source is off; both must stay selectable.
+            ["ram.usage", "game.frametime.display", "ai.codex.quota.primary.remaining"]);
+
+        CollectionAssert.AreEqual(new[]
+        {
+            ("ram.usage", "RAM"), ("gpu.0.temperature.core", "GPU temperature"),
+            ("storage.2.usage", "Storage 2 used"), ("storage.10.usage", "Storage 10 used"),
+            ("game.frametime.display", "Frame time (legacy)"),
+            ("ai.codex.quota.primary.remaining", "Codex · Primary left"), ("ai.kiro.credits.bonus.remaining", "Kiro Bonus Credits Remaining"),
+            ("custom.a", "Pump · custom.a"), ("custom.b", "Pump · custom.b")
+        }, offered);
+    }
+
+    [TestMethod]
     public void HistoryNamesAreReadableAndUnique()
     {
         HistoryMetric Series(long id, string metric, string? source, string? unit, int windowMinutes = 0, bool legacy = false) =>

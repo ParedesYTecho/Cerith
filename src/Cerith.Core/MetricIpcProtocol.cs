@@ -26,9 +26,15 @@ public static class MetricIpcProtocol
     public static Task WriteSubscribeAsync(Stream stream, MetricId id, CancellationToken cancellationToken = default) =>
         WriteAsync(stream, new Message(Version, "subscribe", id.Value), cancellationToken);
 
-    public static async Task<MetricId> ReadSubscribeAsync(Stream stream, CancellationToken cancellationToken = default)
+    /// <summary>Asks which metrics exist instead of subscribing to one.</summary>
+    public static Task WriteListAsync(Stream stream, CancellationToken cancellationToken = default) =>
+        WriteAsync(stream, new Message(Version, "list"), cancellationToken);
+
+    /// <summary>The metric a client subscribes to, or null when it asks which metrics exist.</summary>
+    public static async Task<MetricId?> ReadSubscribeAsync(Stream stream, CancellationToken cancellationToken = default)
     {
-        var message = await ReadAsync(stream, "subscribe", cancellationToken).ConfigureAwait(false);
+        var message = await ReadAsync(stream, "subscribe", cancellationToken, "list").ConfigureAwait(false);
+        if (message.Kind == "list") return null;
         try { return new MetricId(message.MetricId ?? throw new InvalidDataException("Missing metric ID.")); }
         catch (ArgumentException ex) { throw new InvalidDataException("Invalid metric ID.", ex); }
     }
@@ -142,7 +148,8 @@ public static class MetricIpcProtocol
         await stream.FlushAsync(cancellationToken).ConfigureAwait(false);
     }
 
-    private static async Task<Message> ReadAsync(Stream stream, string expectedKind, CancellationToken cancellationToken)
+    private static async Task<Message> ReadAsync(Stream stream, string expectedKind, CancellationToken cancellationToken,
+        string? otherKind = null)
     {
         var header = new byte[4];
         if (await stream.ReadAsync(header.AsMemory(0, 1), cancellationToken).ConfigureAwait(false) == 0)
@@ -161,7 +168,7 @@ public static class MetricIpcProtocol
             throw new InvalidDataException("Invalid frame payload.", ex);
         }
         if (message.Version != Version) throw new InvalidDataException("Unsupported protocol version.");
-        if (message.Kind != expectedKind) throw new InvalidDataException("Unexpected message kind.");
+        if (message.Kind != expectedKind && (otherKind is null || message.Kind != otherKind)) throw new InvalidDataException("Unexpected message kind.");
         return message;
     }
 

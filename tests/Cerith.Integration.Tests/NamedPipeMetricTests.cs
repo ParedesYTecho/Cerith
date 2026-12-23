@@ -87,6 +87,67 @@ public sealed class NamedPipeMetricTests
     }
 
     [TestMethod]
+    public async Task ListingReportsEveryRegisteredMetricWithoutReadingsAndLeavesSubscriptionsAlone()
+    {
+        using var bus = new MetricBus(1);
+        using var stop = new CancellationTokenSource(TimeSpan.FromSeconds(15));
+        var name = Name();
+        var registry = new MetricRegistry();
+        // More than one 64 KiB frame, and more than the pipe holds while nobody reads.
+        var known = Enumerable.Range(0, 400).Select(i => new MetricDescriptor(new MetricId($"metric.{i}"),
+            $"Metric {i} " + new string('x', 200), "count", MetricValueKind.Int64, unit: "%")).ToArray();
+        foreach (var metric in known) Assert.IsTrue(registry.TryRegister(metric));
+        var server = new NamedPipeMetricServer(name, bus, registry).RunAsync(stop.Token);
+        try
+        {
+            await using var subscriber = new NamedPipeMetricClient(name);
+            await subscriber.ConnectAsync(known[0].Id, stop.Token);
+
+            var listed = await NamedPipeMetricClient.ListAsync(name, stop.Token);
+
+            CollectionAssert.AreEquivalent(known.Select(m => (m.Id.Value, m.DisplayName, m.Unit)).ToArray(),
+                listed.Select(m => (m.Id.Value, m.DisplayName, m.Unit)).ToArray());
+            await using var reader = subscriber.ReadSnapshotsAsync(stop.Token).GetAsyncEnumerator();
+            var next = reader.MoveNextAsync().AsTask();
+            await bus.PublishAsync(Snapshot(known[0].Id), stop.Token);
+            Assert.IsTrue(await next);
+        }
+        finally
+        {
+            stop.Cancel();
+            await server.WaitAsync(TimeSpan.FromSeconds(5));
+        }
+    }
+
+    [TestMethod]
+    public async Task ShortListSurvivesTheServerClosingBeforeTheClientReadsIt()
+    {
+        using var bus = new MetricBus(1);
+        using var stop = new CancellationTokenSource(TimeSpan.FromSeconds(15));
+        var name = Name();
+        var registry = new MetricRegistry();
+        registry.TryRegister(new(new("metric.only"), "Only", "percentage", MetricValueKind.Double));
+        var server = new NamedPipeMetricServer(name, bus, registry).RunAsync(stop.Token);
+        try
+        {
+            await using var slow = new NamedPipeClientStream(".", name, PipeDirection.InOut,
+                PipeOptions.Asynchronous | PipeOptions.CurrentUserOnly);
+            await slow.ConnectAsync(stop.Token);
+            await MetricIpcProtocol.WriteListAsync(slow, stop.Token);
+            await Task.Delay(300, stop.Token);
+
+            Assert.AreEqual("metric.only", (await MetricIpcProtocol.ReadAcceptedAsync(slow, stop.Token))?.Id.Value);
+            Assert.IsNull(await MetricIpcProtocol.ReadAcceptedAsync(slow, stop.Token));
+            Assert.AreEqual(0, await slow.ReadAsync(new byte[1], stop.Token));
+        }
+        finally
+        {
+            stop.Cancel();
+            await server.WaitAsync(TimeSpan.FromSeconds(5));
+        }
+    }
+
+    [TestMethod]
     public async Task ConcurrentClientsKeepExactSubscriptionsAndShutDownTogether()
     {
         using var bus = new MetricBus(1);

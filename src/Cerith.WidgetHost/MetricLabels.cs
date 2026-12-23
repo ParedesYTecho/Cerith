@@ -2,6 +2,7 @@
 
 using System;
 using System.Collections.Generic;
+using System.Globalization;
 using System.Linq;
 using Cerith.Core;
 using Cerith.Core.History;
@@ -47,13 +48,13 @@ internal static class MetricLabels
     internal static string For(MetricId id, string? displayName, TimeSpan? window)
     {
         if (Fixed.TryGetValue(id.Value, out var name) || (name = Device(id.Value)) is not null) return name;
-        var fallback = displayName ?? id.Value;
-        var provider = Provider(id.Value);
-        // Only a reported window names the period; without one keep the source's own name.
-        if (provider is null || window is not { Ticks: > 0 } period) return fallback;
         var kind = Balance(id) ?? (id.Value.EndsWith(".reset", StringComparison.Ordinal) ||
             id.Value.EndsWith(".reset_at", StringComparison.Ordinal) ? "reset" : null);
-        return kind is null ? fallback : $"{provider} · {Period(period)} {kind}";
+        if (Provider(id.Value) is not { } provider || kind is null) return displayName ?? id.Value;
+        // Only a reported window names the period; without one keep the source's own name.
+        if (window is { Ticks: > 0 } period) return $"{provider} · {Period(period)} {kind}";
+        // Before the source answers there is no name either; the id still tells which allowance it is.
+        return displayName ?? (Meter(id, "", null) is { Length: > 0 } meter ? $"{provider} · {meter} {kind}" : id.Value);
     }
 
     // What a sensor of a numbered device measures. The first graphics card needs no number.
@@ -132,6 +133,24 @@ internal static class MetricLabels
         Disambiguate(names, i => catalog[i].Source is { Length: > 0 } source ? $" · {source}" : "");
         Disambiguate(names, i => $" · #{catalog[i].SeriesId}");
         return names;
+    }
+
+    // The order of the cards: the PC, its devices, the game and AI.
+    private static readonly string[] Areas = ["cpu", "ram", "system", "gpu", "storage", "network", "game", "ai"];
+
+    /// <summary>What Configure metrics offers: every metric the service reports and those the layout already has.</summary>
+    internal static (string Id, string Name)[] ForPicker(IEnumerable<MetricDescriptor> reported, IEnumerable<string> layout)
+    {
+        // Diagnostics and retired frame metrics stay available by their exact id.
+        var metrics = reported.Where(m => m.Id.Value is not ("game.fps.display" or "game.frametime.display") &&
+            !m.Id.Value.StartsWith("cerith.", StringComparison.Ordinal)).ToDictionary(m => m.Id.Value, m => (string?)m.DisplayName, StringComparer.Ordinal);
+        foreach (var id in layout) metrics.TryAdd(id, null);
+        var ids = metrics.Keys.ToArray();
+        var names = ids.Select(id => For(new(id), metrics[id], null)).ToArray();
+        Disambiguate(names, i => $" · {ids[i]}");
+        var numeric = StringComparer.Create(CultureInfo.InvariantCulture, CompareOptions.NumericOrdering | CompareOptions.IgnoreCase);
+        return ids.Zip(names).OrderBy(m => Array.IndexOf(Areas, m.First.Split('.')[0]) is >= 0 and var area ? area : Areas.Length)
+            .ThenBy(m => m.Second, numeric).ToArray();
     }
 
     private static void Disambiguate(string[] names, Func<int, string> suffix)
