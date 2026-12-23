@@ -18,8 +18,8 @@ using Cerith.TelemetryService.Providers.AI.GitHubCopilot;
 namespace Cerith.TelemetryService;
 
 /// <summary>
-/// One read of the user's own signed-in client, started by a person pressing Refresh. Never call it on a timer:
-/// each run asks the provider's server. The client keeps its own sign-in; Cerith sees only its printed report.
+/// One read of the user's own signed-in client. Each run asks the provider's server, so the widget decides how often
+/// (D-045). The client keeps its own sign-in; Cerith sees only its printed report.
 /// </summary>
 internal sealed record ClientRefresh(StatusLineRelay Route, string[] Executables, Version Minimum, string[] Arguments,
     Func<JsonElement, JsonElement?> Report)
@@ -28,8 +28,8 @@ internal sealed record ClientRefresh(StatusLineRelay Route, string[] Executables
     private const int OutputLimit = 1024 * 1024;
     // A cold Claude Code start took over 20 seconds on a working PC.
 
-    // 1.5.29 is the relay's own minimum. Older versions could treat the command as a prompt.
-    internal static readonly ClientRefresh Antigravity = new(StatusLineRelay.Antigravity, ["agy.exe"], new(1, 5, 29),
+    // Starting an earlier version can resume a conversation that another agy has open (google-antigravity/antigravity-cli#1884).
+    internal static readonly ClientRefresh Antigravity = new(StatusLineRelay.Antigravity, ["agy.exe"], new(1, 6, 0),
         ["usage", "--json"], AntigravityReport);
 
     // The structured report arrived with SDK 0.3.273. Safe mode keeps hooks, plugins and MCP servers out.

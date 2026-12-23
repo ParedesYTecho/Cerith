@@ -59,7 +59,7 @@
                            AutomationProperties.LiveSetting="Polite" />
             </Grid>
             <Button x:Name="Refresh" Grid.Column="2" Margin="0,-3,-6,-3" Padding="6" VerticalAlignment="Top" Visibility="Collapsed"
-                    Background="Transparent" BorderThickness="0">
+                    Background="Transparent" BorderThickness="0" Click="OnRefresh">
                 <FontIcon Glyph="&#xE72C;" FontSize="12" />
             </Button>
             <Grid x:Name="Meters" Grid.Row="2" Grid.ColumnSpan="3" Margin="0,5,0,0" ColumnSpacing="20" />

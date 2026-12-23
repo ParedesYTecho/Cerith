@@ -226,7 +226,7 @@ internal sealed record StatusLineRelay(string Grant, string Source, IReadOnlyLis
     {
         private sealed record Window(MetricSnapshot[] Rows, long Started, bool Requested)
         {
-            // A person asked for a requested reading and the card shows its age, so it may stay longer than a redraw.
+            // The card shows the age of a requested reading, so it may stay longer than a redraw.
             internal TimeSpan Lifetime => TimeSpan.FromMinutes(Requested ? 60 : 15);
             internal bool Expired { get; set; }
         }
@@ -292,7 +292,7 @@ internal sealed record StatusLineRelay(string Grant, string Source, IReadOnlyLis
                         next.Remove(key);
                     }
                 }
-                // A status line omits limits before its first response. That says nothing about a reading a person asked for.
+                // A status line omits limits before its first response. That says nothing about a requested reading.
                 Expire(received);
                 if (!requested)
                     foreach (var (key, window) in _windows)

@@ -75,19 +75,19 @@ public sealed partial class SourceSelector : UserControl
         "claude-callback" => """
             You need Claude Code 2.1.273 or later on PATH, signed in from a terminal. The sign-in of Claude Desktop does not count.
 
-            After saving, press Refresh on its card in AI for each new reading.
+            After saving, Cerith asks it about every 30 minutes while AI is open and the display is on. Refresh on the card asks at once.
 
-            Optional automatic updates, only if your status line is free and not managed: in Claude Code settings, add a statusLine object of type "command". Its command is the trusted full path to Cerith.TelemetryService.exe (forward slashes, no spaces or shell symbols) followed by:
+            Optional, to see each change while you work, and only if your status line is free and not managed: in Claude Code settings, add a statusLine object of type "command". Its command is the trusted full path to Cerith.TelemetryService.exe (forward slashes, no spaces or shell symbols) followed by:
             --statusline claude-callback
 
             It displays no text and needs Cerith open. Updates can arrive after a response in a trusted project.
             """,
         "antigravity-callback" => """
-            You need agy 1.5.29 or later on PATH, signed in. Cerith cannot read the panel of the desktop app.
+            You need agy 1.6.0 or later on PATH, signed in. Cerith cannot read the panel of the desktop app.
 
-            After saving, press Refresh on its card in AI for each new reading.
+            After saving, Cerith asks it about every 30 minutes while AI is open and the display is on. Refresh on the card asks at once. Google advises other apps to ask only when a person requests it, because each time contacts its servers.
 
-            Optional automatic updates during interactive CLI sessions, only if your status line is free: in the CLI settings, add a statusLine object of type "command" with stack_with_default set to true. Its command is the trusted full path to Cerith.TelemetryService.exe (no spaces or shell symbols) followed by:
+            Optional, to see each change during interactive CLI sessions, and only if your status line is free: in the CLI settings, add a statusLine object of type "command" with stack_with_default set to true. Its command is the trusted full path to Cerith.TelemetryService.exe (no spaces or shell symbols) followed by:
             --statusline antigravity-callback
             """,
         OpenRouterDaily.Grant => $"""
@@ -249,8 +249,8 @@ public sealed partial class SourceSelector : UserControl
         "history" => ("Record local history", "Saves the readings of your sources, and which games you play and when, in a database on this PC. It may upgrade an older one. Turning it off keeps past data."),
         "opencode-activity" => ("OpenCode activity", "Model, provider, time and token counts, read from its database on this PC."),
         ClaudeDesktopUsage.Grant => ("Claude Desktop", "5-hour and weekly percentages the app saved on this PC in the last 30 minutes. No reset times, network or history. Cerith cannot check whose account they belong to."),
-        "claude-callback" => ("Claude Code", "5-hour and weekly limits with reset times. Refresh on its card asks your signed-in Claude Code once, and it contacts Anthropic."),
-        "antigravity-callback" => ("Antigravity CLI", "Limits of Gemini and other models with reset times. Refresh on its card asks your signed-in CLI (agy) once, and it contacts Google."),
+        "claude-callback" => ("Claude Code", "5-hour and weekly limits with reset times. Runs your signed-in Claude Code about every 30 minutes while AI is open and the display is on. It contacts Anthropic."),
+        "antigravity-callback" => ("Antigravity CLI", "Limits of Gemini and other models with reset times. Runs your signed-in CLI (agy) about every 30 minutes while AI is open and the display is on. It contacts Google."),
         "codex" => ("Codex", "Plan limits with reset times. Uses the ChatGPT sign-in file saved by Codex to ask OpenAI. API keys are not supported."),
         "cursor" => ("Cursor", "Usage of individual plans. Uses the sign-in of the Cursor app to ask Cursor's servers."),
         "github-copilot" => ("GitHub Copilot", "Plan quota. Uses GitHub CLI (gh), signed in to github.com, to check your account and ask GitHub."),

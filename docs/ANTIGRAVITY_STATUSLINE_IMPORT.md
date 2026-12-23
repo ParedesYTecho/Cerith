@@ -2,20 +2,28 @@
 
 ## Refresh on request
 
-Enable **Antigravity CLI** in Sources, then press **Refresh** on its AI card. Cerith runs the first `agy` 1.5.29 or
-later found on `PATH`, once: `agy usage --json`. Google documents the command
+Enable **Antigravity CLI** in Sources; that is the consent for these runs. While its card is on screen (AI view,
+Compact with AI or dashboard) and the display is on, Cerith asks at once if there is no reading newer than 30 minutes,
+then about every 30 minutes, or 15 when an allowance has expired or was renewed. After a first failure it asks once
+more after 2 minutes, then every 60 minutes. Hidden, minimized, in Gaming view or with the display off, nothing runs.
+**Refresh** on the card asks at once. Each time Cerith runs the first `agy` 1.6.0 or later found on `PATH`, once, at
+below normal priority: `agy usage --json`. Google documents the command
 [for scripts](https://antigravity.google/docs/cli/commands/usage/). A collaborator describes it as read-only, without
 a model turn, and calls a manual refresh reasonable while
 [advising against unattended polling](https://github.com/google-antigravity/antigravity-cli/issues/2053), because each
-run asks Google's server. Cerith therefore never runs it on a timer or when a view opens. The client uses its own
+run asks Google's server. The project owner decided on 2026-12-23 that quotas must update by themselves despite that
+advice ([D-045](../.agent/DECISIONS.md)). No provider publishes a safe interval, and automatic asking has not had a
+long run with real accounts. The client uses its own
 sign-in; Cerith does not read it.
 
 Only the four known pools are kept, through the same filter and local pipe as the status line. A requested
 reading counts as new even if its value did not change, and expires after 60 minutes or at its reset. A redraw of
 the value it replaced, or a state without quota such as signing in, does not remove it, so press Refresh again after
 switching accounts. A failed read withdraws nothing. On 2026-12-22 agy 1.6.2 delivered live Gemini 5h and weekly readings with resets to the
-widget in about four seconds. The same issue contains an unconfirmed user report that starting `agy` can
-resume a conversation another `agy` is running; Cerith could not check it.
+widget in about four seconds. The minimum is 1.6.0 because starting an earlier version could
+[resume a conversation another `agy` has open](https://github.com/google-antigravity/antigravity-cli/issues/1884).
+That issue is still open, with no reproduction reported there since 1.6.0; Cerith could not check it. The optional
+status line below keeps its own minimum, 1.5.29.
 
 ## Status line and manual snapshots
 
