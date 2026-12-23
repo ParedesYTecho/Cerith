@@ -258,8 +258,8 @@ public sealed partial class MainWindow : Window
         HasSource(workspace) && (workspace == WidgetWorkspace.Game || _workspacePolicyConfirmed);
 
     // Compact has no room for the warning that the service has not confirmed the choices, so it waits for it.
-    private bool CanCompact => _workspacePolicyConfirmed && HasSource(_workspace) ||
-        _workspace == WidgetWorkspace.Ai && !EnabledQuotas().IsEmpty;
+    private bool CanCompact(WidgetWorkspace workspace) => _workspacePolicyConfirmed && HasSource(workspace) ||
+        workspace == WidgetWorkspace.Ai && !EnabledQuotas().IsEmpty;
 
     // Readers stop, and sources wait to be confirmed, while a setting is saved. Only the saved choices decide.
     private bool CanShowDashboard => HasSource(WidgetWorkspace.Game) || HasSource(WidgetWorkspace.Ai) ||
@@ -270,7 +270,7 @@ public sealed partial class MainWindow : Window
 
     private void ChangeWorkspace(WidgetWorkspace workspace)
     {
-        if (_closing || _busy || _compact || OnDashboard || _workspace == workspace) return;
+        if (_closing || _busy || OnDashboard || _workspace == workspace) return;
         _tray?.DismissPreview();
         _workspace = workspace;
         RenderWorkspace();
@@ -596,7 +596,14 @@ public sealed partial class MainWindow : Window
         OverviewView.Visibility = OverviewShown ? Visibility.Visible : Visibility.Collapsed;
         DetailsButton.Visibility = CompactButton.Visibility = OnDashboard ? Visibility.Collapsed : Visibility.Visible;
         DetailsButton.IsEnabled = showReadings && !OnDashboard;
-        CompactButton.IsEnabled = CanCompact && !_busy;
+        CompactButton.IsEnabled = CanCompact(_workspace) && !_busy;
+        // The button of Compact wears the icon of the view it opens.
+        var (name, glyph) = game ? ("Show AI", "\uE99A") : ("Show Gaming", "\uE7FC");
+        CompactViewButton.Content = glyph;
+        AutomationProperties.SetName(CompactViewButton, name);
+        ToolTipService.SetToolTip(CompactViewButton, name);
+        CompactViewButton.IsEnabled = !_busy;
+        CompactViewButton.Visibility = CanCompact(Other) ? Visibility.Visible : Visibility.Collapsed;
         DashboardButton.IsEnabled = CanShowDashboard && !_busy && !_closing;
         PresentMonHint.Visibility = game && _presentMonNeeded && !OnDashboard ? Visibility.Visible : Visibility.Collapsed;
         SyncGlance();
@@ -629,6 +636,20 @@ public sealed partial class MainWindow : Window
     }
 
     private void OnToggleCompact(object sender, RoutedEventArgs args) => ToggleCompact();
+
+    private WidgetWorkspace Other => _workspace == WidgetWorkspace.Game ? WidgetWorkspace.Ai : WidgetWorkspace.Game;
+
+    private void OnSwitchView(object sender, RoutedEventArgs args)
+    {
+        if (_closing || _busy || !_compact) return;
+        KeepCompact();
+        var view = Other;
+        ChangeWorkspace(view);
+        WorkspacePicker.SelectWorkspace(view);
+        // The window fits the cards of the new view, unless the person chose its size.
+        if (!_compactSized && Restored) FitCompact(CurrentBounds);
+        if (CompactViewButton.Visibility != Visibility.Visible) ExpandButton.Focus(FocusState.Programmatic);
+    }
 
     private Button SourcesTarget => OnDashboard ? DashboardSources : SourcesButton;
 
