@@ -909,6 +909,11 @@ public sealed partial class MainWindow : Window
 
     private async Task SaveSourcesAsync(SourcePermissions baseline, string[] ids)
     {
+        if (!OnDashboard && WidgetWorkspaceProjection.Gained(baseline.Enabled, ids) is { } view)
+        {
+            ChangeWorkspace(view);
+            WorkspacePicker.SelectWorkspace(view);
+        }
         SetBusy(true);
         bool saved = false;
         try
@@ -920,7 +925,7 @@ public sealed partial class MainWindow : Window
             if (!IsConfirmed(policy)) SingleInstance.Signal(SingleInstance.ServiceName);
             if (_closing) return;
             ShowSelection(policy);
-            ShowSourceNotice("Saved. Waiting for the service; previous collection may continue.");
+            ShowSourceNotice("Saved. Applying your choices…");
             for (var attempt = 0; attempt < 40 && !IsConfirmed(policy); attempt++)
                 await Task.Delay(250, _lifetime.Token);
             if (!_closing)
@@ -928,18 +933,18 @@ public sealed partial class MainWindow : Window
                 var confirmed = IsConfirmed(policy);
                 _workspacePolicyConfirmed = confirmed;
                 UpdateWorkspaceViews();
-                ShowSourceNotice(confirmed
-                    ? "This session loaded your choices. Readings depend on availability."
-                    : "Saved but unconfirmed. Previous collection may continue. Stop older pairs and restart Cerith.");
-                if (confirmed) await PreviewQuotasAsync(policy, QuotaPreset.Added(baseline.Enabled, policy.Enabled));
+                ShowSourceNotice(confirmed ? null
+                    : "Saved, but not applied yet: Cerith may still read your earlier choices. Close any older version or other session, then restart Cerith.");
+                // A permissions change can have stopped the readers. A confirmed save starts them again.
+                if (confirmed && _readTask.IsCompleted) StartSubscriptions();
             }
         }
         catch (OperationCanceledException) when (_closing) { }
         catch (Exception)
         {
             if (!_closing) ShowSourceNotice(saved
-                ? "Saved but unconfirmed. Previous collection may continue. Restart both processes."
-                : "Could not save. Previous choices may still apply. Reopen Sources to check the file.");
+                ? "Saved, but not applied yet: Cerith may still read your earlier choices. Restart Cerith."
+                : "Your choices could not be saved, so the earlier ones still apply. Open Sources to check them.");
         }
         finally
         {
@@ -975,7 +980,7 @@ public sealed partial class MainWindow : Window
         }
     }
 
-    private async Task PreviewQuotasAsync(SourcePermissions saved, ImmutableArray<QuotaPreset> pages, int? selected = null)
+    private async Task PreviewQuotasAsync(SourcePermissions saved, ImmutableArray<QuotaPreset> pages, int selected)
     {
         // A failed check ends this inspection even if the same grants reappear while a page drains.
         bool valid = true;
@@ -983,35 +988,21 @@ public sealed partial class MainWindow : Window
             current.Enabled.SetEquals(saved.Enabled) && IsConfirmed(saved);
         bool Visible() => AppWindow.IsVisible &&
             AppWindow.Presenter is not OverlappedPresenter { State: OverlappedPresenterState.Minimized };
-        bool inspecting = selected.HasValue;
-        if (!inspecting && !Confirmed()) return;
-        if (!inspecting && (pages.IsEmpty || _compact || !Visible()))
-        {
-            // A prior preview may have stopped on a permissions change. A confirmed re-save
-            // can reconnect the layout without requiring an artificial off/on toggle.
-            if (_readTask.IsCompleted) StartSubscriptions();
-            return;
-        }
-
-        // Saving sources can restart the service. Only an explicit inspection can borrow
-        // readers from the existing layout and keep its trends and session alerts running.
-        var restore = inspecting ? null : Prepare(_active);
         ShowNormalShell(false);
         AppWindow.Changed += OnWindowChanged;
         try
         {
-            if (!inspecting) await StopSubscriptions();
-            if (_closing || !Visible() || !Confirmed()) return;
+            if (!Visible() || !Confirmed()) return;
             QuotaPreview.Visibility = Visibility.Visible;
-            await QuotaPreview.ShowAsync(pages, MetricIpcProtocol.LocalPipeName, Confirmed, _lifetime.Token,
-                inspecting ? _subscriptions : null, selected ?? 0);
+            // Borrow the readers of the layout, so its trends and session alerts keep running.
+            await QuotaPreview.ShowAsync(pages, MetricIpcProtocol.LocalPipeName, Confirmed, _lifetime.Token, _subscriptions, selected);
         }
         catch (Exception) when (!_closing) { Warn("The quota preview could not be displayed. Your layout is unchanged."); }
         finally
         {
             AppWindow.Changed -= OnWindowChanged;
             QuotaPreview.Visibility = Visibility.Collapsed;
-            if (!_closing && inspecting && !Confirmed())
+            if (!_closing && !Confirmed())
             {
                 // Never reveal the old rows after revocation or resume them automatically.
                 await StopSubscriptions();
@@ -1023,14 +1014,6 @@ public sealed partial class MainWindow : Window
                     Install(Prepare(_active));
                     ShowSourceNotice("Service or permissions changed. Reopen Sources and save to reconnect.");
                 }
-            }
-            if (!_closing && restore is not null)
-            {
-                Install(restore);
-                var current = ReadSources();
-                ShowSelection(current);
-                if (current.State == SourcePolicyState.Valid && IsConfirmed(current)) StartSubscriptions();
-                else ShowSourceNotice("Service or permissions changed. Reopen Sources and save to reconnect.");
             }
             if (!_closing) ShowNormalShell(true);
         }

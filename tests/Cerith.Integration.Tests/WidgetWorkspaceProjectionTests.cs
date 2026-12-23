@@ -127,6 +127,15 @@ public sealed class WidgetWorkspaceProjectionTests
     }
 
     [TestMethod]
+    public void SavingSourcesOpensTheOnlyViewThatGainedOne()
+    {
+        Assert.AreEqual(WidgetWorkspace.Ai, WidgetWorkspaceProjection.Gained([], ["codex", "claude-callback", "history"]));
+        Assert.AreEqual(WidgetWorkspace.Game, WidgetWorkspaceProjection.Gained(["codex"], ["codex", "hardware"]));
+        Assert.IsNull(WidgetWorkspaceProjection.Gained([], ["codex", "hardware"]), "both gained one");
+        Assert.IsNull(WidgetWorkspaceProjection.Gained(["codex", "hardware"], ["hardware", "history"]), "recording is not a source");
+    }
+
+    [TestMethod]
     public void CompactStartupOnlyChoosesAWorkspaceWithBothRowsAndConfirmedSources()
     {
         var layout = new MetricComposition([Text("ai.codex.quota.primary.remaining")]);

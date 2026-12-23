@@ -46,6 +46,13 @@ internal sealed record WidgetWorkspaceProjection(
         _ => null
     };
 
+    // The view to open after saving Sources: the only one that gained a source. Otherwise stay on the current one.
+    internal static WidgetWorkspace? Gained(IEnumerable<string> before, IEnumerable<string> after)
+    {
+        var views = after.Except(before).Select(ForSource).OfType<WidgetWorkspace>().Distinct().ToArray();
+        return views.Length == 1 ? views[0] : null;
+    }
+
     internal WorkspaceViewState State(SourcePolicyState policy, IReadOnlySet<string> enabled, bool runningConfirmsPolicy)
     {
         if (policy == SourcePolicyState.Invalid) return WorkspaceViewState.CheckSources;
