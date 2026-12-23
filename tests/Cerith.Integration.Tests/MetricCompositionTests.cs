@@ -397,68 +397,14 @@ public sealed class MetricCompositionTests(TestContext testContext)
         CollectionAssert.AreEqual(new[] { "CPU", "ram", "cpu" }, overview.Select(row => row.Id).ToArray());
         Assert.AreEqual("0.000", overview[0].Format);
         Assert.AreEqual(saved, composition.Serialize());
-        Assert.AreEqual(5, MetricComposition.Default.OverviewRows().Length);
     }
 
     [TestMethod]
-    public void OverviewPagesUseMeasuredHeightsAndRetainEveryRowInOrder()
-    {
-        double[] heights = [40, 60, 100, 20, 80];
-        var pages = MetricComposition.OverviewPages(heights, 100);
-        CollectionAssert.AreEqual(new[] { (0, 2, true), (2, 1, true), (3, 2, true) }, pages.ToArray());
-        CollectionAssert.AreEqual(Enumerable.Range(0, heights.Length).ToArray(),
-            pages.SelectMany(page => Enumerable.Range(page.Start, page.Count)).ToArray());
-        var four = MetricComposition.OverviewPages([70, 70, 70, 70], 280);
-        CollectionAssert.AreEqual(new[] { (0, 4, true) }, four.ToArray());
-        CollectionAssert.AreEqual(new[] { (0, 3, true), (3, 1, true) },
-            MetricComposition.OverviewPages([70, 70, 70, 70], 279.5).ToArray());
-        CollectionAssert.AreEqual(new[] { (0, 4, true), (4, 1, true) },
-            MetricComposition.OverviewPages([1, 1, 1, 1, 1], 100).ToArray());
-    }
-
-    [TestMethod]
-    public void OversizedRowsRemainExplicitPagesAndRecoverWhenSpaceIncreases()
-    {
-        CollectionAssert.AreEqual(new[] { (0, 1, true), (1, 1, false), (2, 1, true) },
-            MetricComposition.OverviewPages([40, 201, 40], 200).ToArray());
-        CollectionAssert.AreEqual(new[] { (0, 3, true) },
-            MetricComposition.OverviewPages([40, 201, 40], 281).ToArray());
-        CollectionAssert.AreEqual(new[] { (0, 1, false), (1, 1, false) },
-            MetricComposition.OverviewPages([70, 70], 0).ToArray());
-        Assert.IsTrue(MetricComposition.OverviewPages([], 100).IsEmpty);
-        foreach (double invalid in new[] { -1d, double.NaN, double.PositiveInfinity })
-        {
-            Assert.ThrowsExactly<ArgumentOutOfRangeException>(() => MetricComposition.OverviewPages([invalid], 100));
-            Assert.ThrowsExactly<ArgumentOutOfRangeException>(() => MetricComposition.OverviewPages([70], invalid));
-        }
-    }
-
-    [TestMethod]
-    public void ReconfigurationAndChangingHeightsProduceFreshPagesWithoutMutatingOldSelection()
-    {
-        var original = MetricComposition.Default.OverviewRows();
-        var oldPages = MetricComposition.OverviewPages([70, 70, 70, 70, 70], 280);
-        var replacement = new MetricComposition([
-            new(CompositionKind.Ring, "ram.usage", "0.00", 0, 100),
-            new(CompositionKind.Text, "ram.usage", "0"),
-            new(CompositionKind.Text, "RAM.usage", "0.000")]).OverviewRows();
-        CollectionAssert.AreEqual(new[] { "ram.usage", "RAM.usage" }, replacement.Select(row => row.Id).ToArray());
-        Assert.AreEqual("0.00", replacement[0].Format);
-        CollectionAssert.AreEqual(new[] { (0, 2, true) }, MetricComposition.OverviewPages([70, 70], 280).ToArray());
-        CollectionAssert.AreEqual(new[] { (0, 1, true), (1, 1, true) },
-            MetricComposition.OverviewPages([220, 70], 280).ToArray());
-        Assert.AreEqual(5, original.Length);
-        CollectionAssert.AreEqual(new[] { (0, 4, true), (4, 1, true) }, oldPages.ToArray());
-    }
-
-    [TestMethod]
-    public void DefaultRoundTripPreservesEightOrderedRows()
+    public void DefaultRoundTripPreservesItsOrderedRows()
     {
         var original = MetricComposition.Default;
         var copy = MetricComposition.Parse(Encoding.UTF8.GetBytes(original.Serialize()));
-        Assert.AreEqual(8, copy.Rows.Length);
         CollectionAssert.AreEqual(original.Rows.ToArray(), copy.Rows.ToArray());
-        Assert.AreEqual(CompositionKind.Ring, copy.Rows[2].Kind);
     }
 
     [TestMethod]
@@ -481,7 +427,6 @@ public sealed class MetricCompositionTests(TestContext testContext)
         var json = original.Serialize();
         StringAssert.Contains(json, "\"version\":1");
         CollectionAssert.AreEqual(original.Rows.ToArray(), MetricComposition.Parse(Encoding.UTF8.GetBytes(json)).Rows.ToArray());
-        Assert.AreEqual(8, MetricComposition.Default.Rows.Length);
         Assert.IsFalse(MetricComposition.Default.Rows.Any(row => row.Kind == CompositionKind.Sparkline));
     }
 

@@ -20,6 +20,7 @@
     <Compile Include="..\..\src\Cerith.WidgetHost\MetricSubscription.cs" Link="MetricSubscription.cs" />
     <Compile Include="..\..\src\Cerith.WidgetHost\AntigravityPreview.cs" Link="AntigravityPreview.cs" />
     <Compile Include="..\..\src\Cerith.WidgetHost\QuotaGlance.cs" Link="QuotaGlance.cs" />
+    <Compile Include="..\..\src\Cerith.WidgetHost\PcGlance.cs" Link="PcGlance.cs" />
     <Compile Include="..\..\src\Cerith.WidgetHost\ClientReading.cs" Link="ClientReading.cs" />
     <Compile Include="..\..\src\Cerith.WidgetHost\MetricComposition.cs" Link="MetricComposition.cs" />
     <Compile Include="..\..\src\Cerith.WidgetHost\WidgetWorkspaceProjection.cs" Link="WidgetWorkspaceProjection.cs" />

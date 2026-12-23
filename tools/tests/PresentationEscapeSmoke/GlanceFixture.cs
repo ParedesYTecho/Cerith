@@ -8,6 +8,7 @@ using Cerith.Core;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Automation;
 using Microsoft.UI.Xaml.Controls;
+using Microsoft.UI.Xaml.Shapes;
 using Windows.Foundation;
 
 namespace Cerith.WidgetHost;
@@ -22,10 +23,11 @@ public partial class App
         try
         {
             var folder = profile.CreateSubdirectory("Cerith");
-            File.WriteAllText(Path.Combine(folder.FullName, "sources.json"),
+            File.WriteAllText(System.IO.Path.Combine(folder.FullName, "sources.json"),
                 """{"version":1,"enabled":["hardware","codex","claude-desktop","claude-callback","antigravity-callback"]}""");
             var window = new MainWindow(SourcePermissions.Load(profile.FullName));
-            int checks = await window.VerifyGlance(Capture, output);
+            File.WriteAllText(System.IO.Path.Combine(folder.FullName, "sources.json"), """{"version":1,"enabled":["hardware","gaming","codex"]}""");
+            int checks = await window.VerifyGlance(SourcePermissions.Load(profile.FullName), Capture, output);
             Console.WriteLine($"PASS {checks} checks; {output}");
             return 0;
         }
@@ -37,7 +39,7 @@ public partial class App
 public sealed partial class MainWindow
 {
     // The window stays hidden, so the product never starts its own readers: every value here is invented.
-    internal async Task<int> VerifyGlance(Func<FrameworkElement, string, Task> capture, string? output)
+    internal async Task<int> VerifyGlance(SourcePermissions gaming, Func<FrameworkElement, string, Task> capture, string? output)
     {
         int checks = 0;
         void Require(bool pass, string what)
@@ -50,7 +52,7 @@ public sealed partial class MainWindow
         ChangeWorkspace(WidgetWorkspace.Ai);
         WorkspacePicker.SelectWorkspace(WidgetWorkspace.Ai);
         foreach (var theme in new[] { ElementTheme.Dark, ElementTheme.Light })
-        foreach (var size in new[] { new Size(404, 456), new Size(344, 331), new Size(760, 640) })
+        foreach (var size in new[] { new Size(404, 512), new Size(344, 331), new Size(760, 640) })
         {
             Root.RequestedTheme = theme;
             (Root.Width, Root.Height) = (size.Width, size.Height);
@@ -80,12 +82,12 @@ public sealed partial class MainWindow
                 .Say(size.Width == 344 ? ClientReading.Explain(5, "Antigravity CLI") : null);
             await Layout();
             Require(OverviewScroll.IsTabStop == OverviewScroll.ScrollableHeight > 0, "keyboard scrolling only when needed");
-            if (output is not null) await capture(Root, Path.Combine(output, tag + ".png"));
+            if (output is not null) await capture(Root, System.IO.Path.Combine(output, tag + ".png"));
             if (OverviewScroll.ScrollableHeight > 0)
             {
                 OverviewScroll.ChangeView(null, OverviewScroll.ScrollableHeight, null, true);
                 await Layout();
-                if (output is not null) await capture(Root, Path.Combine(output, tag + "-end.png"));
+                if (output is not null) await capture(Root, System.IO.Path.Combine(output, tag + "-end.png"));
                 OverviewScroll.ChangeView(null, 0, null, true);
             }
 
@@ -96,14 +98,41 @@ public sealed partial class MainWindow
                     Root.Measure(size);
                     Root.Arrange(new Rect(0, 0, size.Width, size.Height));
                     Root.UpdateLayout();
-                    ShowOverviewPage();
+                    ShowOverview();
                     await Task.Delay(35);
                 }
             }
         }
         ChangeWorkspace(WidgetWorkspace.Game);
-        ShowOverviewPage();
-        Require(!OverviewPanel.Children.OfType<QuotaCard>().Any() && OverviewPanel.Children.Count > 0, "Gaming keeps its readouts");
+        WorkspacePicker.SelectWorkspace(WidgetWorkspace.Game);
+        foreach (var playing in new[] { false, true })
+        {
+            _workspacePolicy = playing ? gaming : _workspacePolicy;
+            for (int second = 0; second < 40; second++)
+                foreach (var reading in _subscriptions) SeedPc(reading, second, playing);
+            foreach (var theme in new[] { ElementTheme.Dark, ElementTheme.Light })
+            foreach (var size in new[] { new Size(404, 512), new Size(344, 331), new Size(760, 640) })
+            {
+                Root.RequestedTheme = theme;
+                (Root.Width, Root.Height) = (size.Width, size.Height);
+                for (int i = 0; i < 3; i++)
+                {
+                    Root.Measure(size);
+                    Root.Arrange(new Rect(0, 0, size.Width, size.Height));
+                    Root.UpdateLayout();
+                    ShowOverview();
+                    await Task.Delay(35);
+                }
+                var titles = OverviewPanel.Children.Cast<QuotaCard>().Select(card => ((TextBlock)card.FindName("Title")).Text);
+                Require(titles.SequenceEqual(playing ? new[] { "Example Game", "PC", "GPU" } : new[] { "PC", "GPU", "Game" }), "one card per part");
+                Require(((TextBlock)((QuotaCard)OverviewPanel.Children[2]).FindName("StateText")).Text == (playing ? "Fresh" : "Off in Sources"),
+                    "a source that is off says so");
+                Require(OverviewPanel.Children.Cast<QuotaCard>().SelectMany(card => ((Grid)card.FindName("Meters")).Children.Cast<QuotaMeter>())
+                    .Count(m => (Polyline)m.FindName("Trace") is { Visibility: Visibility.Visible, Points.Count: 40 }) == 3,
+                    "CPU, RAM and GPU use keep their recent line");
+                if (output is not null) await capture(Root, System.IO.Path.Combine(output, $"Gaming-{(playing ? "playing" : "idle")}-{theme}-{size.Width}x{size.Height}.png"));
+            }
+        }
         // A watch can end through the window's lifetime while the window still holds its token source.
         ChangeWorkspace(WidgetWorkspace.Ai);
         using (var lifetime = new CancellationTokenSource())
@@ -118,6 +147,39 @@ public sealed partial class MainWindow
         Require(_glanceCards.All(c => !c.Card.HasReadings), "cards without a reader show no amounts");
         _compositionStop?.Dispose();
         return checks;
+    }
+
+    // Invented sensors, one reading per second so the recent lines have a shape.
+    private void SeedPc(MetricSubscription reading, int second, bool playing)
+    {
+        const double GiB = 1024d * 1024 * 1024;
+        var wave = Math.Sin(second / 4d) + Math.Sin(second / 1.7) / 2;
+        (MetricValue Value, string? Unit, string Semantic)? invented = reading.MetricId.Value switch
+        {
+            "cpu.total.usage" => (MetricValue.From((playing ? 48 : 12) + 7 * wave), "%", "percentage"),
+            "ram.usage" => (MetricValue.From((playing ? 61 : 38) + second / 40d), "%", "percentage"),
+            "gpu.0.usage" => (MetricValue.From((playing ? 92 : 8) + 4 * wave), "%", "percentage"),
+            "gpu.0.vram.used.bytes" => (MetricValue.From((playing ? 7.9 : 1.3) * GiB), "B", "bytes"),
+            "gpu.0.vram.total.bytes" => (MetricValue.From(12 * GiB), "B", "bytes"),
+            "gpu.0.temperature.core" => (MetricValue.From(playing ? 68d : 41), "°C", "temperature"),
+            "gpu.0.clock.core" => (MetricValue.From(playing ? 2610d : 420), "MHz", "frequency"),
+            "game.session.application" => (MetricValue.From("Example Game.exe"), null, "identity"),
+            "game.fps.display.interval" => (MetricValue.From(143.6), "FPS", "rate"),
+            "game.fps.display.p01" => (MetricValue.From(97.2), "FPS", "rate"),
+            "game.frametime.display.interval" => (MetricValue.From(6.96), "ms", "duration"),
+            "game.frametime.display.interval.max" => (MetricValue.From(16.7), "ms", "duration"),
+            _ => null
+        };
+        if (invented is not { } sensor) return;
+        var game = reading.MetricId.Value.StartsWith("game.", StringComparison.Ordinal);
+        var descriptor = new MetricDescriptor(reading.MetricId, "Synthetic " + reading.MetricId.Value, sensor.Semantic, sensor.Value.Kind, unit: sensor.Unit);
+        var snapshot = new MetricSnapshot(reading.MetricId, game && !playing ? null : sensor.Value,
+            DateTimeOffset.UnixEpoch.AddDays(playing ? 2 : 1).AddSeconds(second), game && !playing ? MetricState.Stopped : MetricState.Fresh,
+            game && !playing ? MetricConfidence.Unknown : MetricConfidence.Measured, "synthetic");
+        typeof(MetricSubscription).GetProperty(nameof(reading.Descriptor))!.SetValue(reading, descriptor);
+        typeof(MetricSubscription).GetProperty(nameof(reading.Snapshot))!.SetValue(reading, snapshot);
+        typeof(MetricSubscription).GetProperty(nameof(reading.ConnectionState))!.SetValue(reading, MetricConnectionState.Connected);
+        _installed!.Trends[reading.MetricId.Value].Apply(descriptor, snapshot);
     }
 
     private static void Seed(MetricSubscription reading)

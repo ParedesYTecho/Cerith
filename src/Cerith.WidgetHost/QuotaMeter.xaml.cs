@@ -33,6 +33,8 @@ public sealed partial class QuotaMeter : UserControl
         ResetText.Margin = new Thickness(0, meter.Percent is null ? 11 : 4, 0, 0);
         ResetText.Visibility = meter.Reset is null ? Visibility.Collapsed : Visibility.Visible;
         ToolTipService.SetToolTip(ResetText, meter.ResetExact);
+        // A reset date is worth the emphasis; a total beside an amount is not.
+        ResetText.Opacity = meter.ResetExact is null ? 0.7 : 1;
         StateText.Text = meter.Status;
         Status.Visibility = showStatus ? Visibility.Visible : Visibility.Collapsed;
         VisualStateManager.GoToState(this, QuotaCard.VisualStateFor(meter.State), false);

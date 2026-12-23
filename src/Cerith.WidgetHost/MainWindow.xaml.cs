@@ -721,7 +721,7 @@ public sealed partial class MainWindow : Window
         else
             AppWindow.Resize(new SizeInt32(
                 Math.Min((int)Math.Ceiling(420d * _scale), _startupDisplay?.WorkArea.Width ?? int.MaxValue),
-                Math.Min((int)Math.Ceiling(464d * _scale), _startupDisplay?.WorkArea.Height ?? int.MaxValue)));
+                Math.Min((int)Math.Ceiling(520d * _scale), _startupDisplay?.WorkArea.Height ?? int.MaxValue)));
         var policy = ReadSources();
         ShowSelection(policy);
         StartSupervision();

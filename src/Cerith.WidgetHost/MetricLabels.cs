@@ -76,9 +76,14 @@ internal static class MetricLabels
     }
 
     /// <summary>The name of a reading inside its card, which already says which device it belongs to.</summary>
-    internal static string PcMeter(string id, string displayName) =>
-        id.Split('.', 3) is { Length: 3 } parts && Sensors.TryGetValue(parts[0] + "." + parts[2], out var sensor) ? sensor.InCard
-            : Fixed.GetValueOrDefault(id) ?? displayName;
+    internal static string PcMeter(string id, string displayName) => id switch
+    {
+        // The unit beside the number already says FPS.
+        "game.fps.display.interval" => "Frame rate",
+        "game.fps.display.p01" => "1% low",
+        _ when id.Split('.', 3) is { Length: 3 } parts && Sensors.TryGetValue(parts[0] + "." + parts[2], out var sensor) => sensor.InCard,
+        _ => Fixed.GetValueOrDefault(id) ?? displayName
+    };
 
     /// <summary>Whether the source counts what is left or what is used. The two are never converted.</summary>
     internal static string? Balance(MetricId id) => id.Value[(id.Value.LastIndexOf('.') + 1)..] switch
