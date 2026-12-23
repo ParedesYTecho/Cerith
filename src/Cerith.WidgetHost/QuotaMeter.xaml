@@ -59,12 +59,14 @@
                                               Foreground="{ThemeResource CerithMutedTextBrush}" />
             </TextBlock>
         </Grid>
-        <Grid x:Name="Bar" Grid.Row="1" Margin="0,3,0,0" Height="4" CornerRadius="2" Background="{ThemeResource CerithTrackBrush}"
-              AutomationProperties.AccessibilityView="Raw">
+        <Grid x:Name="Bar" Grid.Row="1" Margin="0,3,0,0" Height="4" AutomationProperties.AccessibilityView="Raw">
             <Grid.ColumnDefinitions>
                 <ColumnDefinition x:Name="Filled" Width="0*" />
                 <ColumnDefinition x:Name="Empty" Width="1*" />
             </Grid.ColumnDefinitions>
+            <!-- A thin line in high contrast, so that the filled part is told apart by more than its colour. -->
+            <Border Grid.ColumnSpan="2" Height="{ThemeResource CerithTrackHeight}" VerticalAlignment="Center" CornerRadius="2"
+                    Background="{ThemeResource CerithTrackBrush}" />
             <Border x:Name="Fill" CornerRadius="2" Background="{ThemeResource CerithAiBrush}" />
         </Grid>
         <Grid x:Name="Trend" Grid.Row="2" MinHeight="21" Margin="0,3,0,0" Visibility="Collapsed" Background="Transparent"
