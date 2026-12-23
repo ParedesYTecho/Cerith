@@ -52,7 +52,6 @@ public sealed partial class MainWindow : Window
     private (SourcePermissions Policy, MetricSubscription[] Layout)? _glanceFor;
     private Task _glance = Task.CompletedTask;
     private bool _details;
-    private bool _dashboard;
     private bool _compact;
     private bool _preferCompact;
     private RectInt32? _normalBounds;
@@ -435,7 +434,7 @@ public sealed partial class MainWindow : Window
         if (!_details) ScheduleOverview();
     }
 
-    private bool OnDashboard => _dashboard;
+    private bool OnDashboard { get; set; }
     private bool WindowDisplayed => AppWindow.IsVisible &&
         AppWindow.Presenter is not OverlappedPresenter { State: OverlappedPresenterState.Minimized };
     private bool ScreenVisible => NormalShell.Visibility == Visibility.Visible && WindowDisplayed;
@@ -498,8 +497,8 @@ public sealed partial class MainWindow : Window
 
     private void SetDashboard(bool show)
     {
-        if (_dashboard == show) return;
-        _dashboard = show;
+        if (OnDashboard == show) return;
+        OnDashboard = show;
         BackButton.Visibility = DashboardActions.Visibility = show ? Visibility.Visible : Visibility.Collapsed;
         Footer.Visibility = show ? Visibility.Collapsed : Visibility.Visible;
         // The button just used is gone; its counterpart keeps the keyboard focus.
