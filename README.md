@@ -36,7 +36,7 @@ The tray's **Preview overlay on Cerith** shows sample data, not a live game over
 
 [Manual imports](docs/QUOTA_IMPORT_COVERAGE.md) show existing Claude, Antigravity, Muse and Kimi observations, or a private DeepSeek API balance. Each is a separate opt-in. The widget marks these readings as unverified, not live. Recording can retain the amounts after a snapshot expires.
 
-The widget supports readouts, bars, rings, short traces and compact mode. [Light](docs/assets/overview-light.png) and [dark](docs/assets/overview-dark.png) captures show live CPU and RAM at minimum size. The [visual guide](docs/UI_UX.md) distinguishes implemented surfaces from planned features.
+The widget supports readouts, bars, rings, short traces and compact mode. [Light](docs/assets/overview-light.png) and [dark](docs/assets/overview-dark.png) captures show the Gaming overview with invented readings. The [visual guide](docs/UI_UX.md) distinguishes implemented surfaces from planned features.
 
 **Before running**, review [acquisition and privacy](docs/SECURITY_PRIVACY.md) and [provider requirements](docs/PROVIDERS_AI_QUOTAS.md). Some providers use existing local sessions for authenticated requests. Cerith has no cloud backend. Local history can include game labels and AI metadata. Keep it private.
 

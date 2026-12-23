@@ -19,7 +19,7 @@ The fixture measures 1 or 4 readings at 1080 × 620 and 320 × 260 in Light and 
 ## AI overview cards
 
 Run the built EXE with `--verify-glance`, or `--capture-glance` to also save PNGs in a new temporary directory (its path is printed).
-The production window stays hidden with a temporary policy and invented readings for four sources, in Dark and Light at three sizes. It checks one card per enabled source, accessible countdowns, keyboard scrolling only when needed and the return to Gaming. It opens no readers, so it does not test pipes, permission changes or the live refresh.
+The production window stays hidden with a temporary policy and invented readings for four sources, in Dark and Light at three sizes. It checks one card per enabled source, accessible countdowns and keyboard scrolling only when needed. It then does the same for Gaming, without and with a running game: one card per part of the PC, the recent lines, and a source that is off. It opens no readers, so it does not test pipes, permission changes or the live refresh.
 
 ## Synthetic quota previews
 
