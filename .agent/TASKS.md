@@ -14,7 +14,7 @@ Pick one independently verifiable outcome. [Roadmap](../docs/ROADMAP.md) defines
 
 ## Quotas audit
 
-Eight providers, nine merged fixes. The table separates the 22 December audit (through `6d8c215`) from later checks on main. A client reading is not a comparison with Cerith, and a collector comparison is not a widget test. No raw account data is needed to repeat these checks.
+Eight providers, nine merged fixes. The table separates the 22 December audit (through `6d8c215`) from later checks on main. A client reading is not a comparison with Cerith, and a collector comparison is not a widget test. Fixtures need no account. Live comparisons require an authorized session; do not retain or publish private readings.
 
 | Provider and merged fix | What was verified | What remains |
 | --- | --- | --- |
