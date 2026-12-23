@@ -192,6 +192,24 @@ public sealed partial class MainWindow
         ToggleCompact();
         ToggleCompact();
         Require(_compact && AppWindow.Size.Equals(chosen));
+        // The next start opens as this one was left.
+        CompactPinButton.IsChecked = true;
+        var left = WindowToSave()!;
+        ToggleCompact();
+        ChangeWorkspace(WidgetWorkspace.Game);
+        (_compactBounds, _compactSized, _saved) = (null, false, WindowStateStore.Parse(WindowStateStore.Serialize(left)));
+        RestoreView();
+        Require(_compact && _workspace == WidgetWorkspace.Ai && WorkspacePicker.SelectedWorkspace == WidgetWorkspace.Ai);
+        Require(CompactPinButton.IsChecked == true && AppWindow.Presenter is OverlappedPresenter { IsAlwaysOnTop: true });
+        Require(AppWindow.Position.Equals(own) && AppWindow.Size.Equals(chosen));
+        Require(WindowToSave() == left);
+        // A warning needs the widget. The next start still opens Compact, with its pin.
+        Warn("Synthetic warning");
+        RestoreCompact();
+        Require(!_compact && StorageWarning.Visibility == Visibility.Visible && WindowToSave() == left);
+        StorageWarning.Visibility = Visibility.Collapsed;
+        RestoreCompact();
+        Require(_compact && WindowToSave() == left);
         Selector.Visibility = Visibility.Visible;
         Require(HandlePresentationEscape(false, () => true) && _compact);
         Require(!Escape() && _compact);
@@ -274,6 +292,29 @@ public sealed partial class MainWindow
         UpdateWorkspaceViews();
         Require(SourceIntro.Visibility == Visibility.Visible && WorkspaceTitle.Text == "One more step" && WorkspaceAction.Content is "Configure metrics",
             $"an AI source without a card: {WorkspaceTitle.Text}");
+        // The next start opens its view at once. Its rows, all that Compact would show, come with the saved layout.
+        _closing = false;
+        _workspacePolicy = load("""{"version":1,"enabled":["hardware","opencode-activity"]}""");
+        _workspace = WidgetWorkspace.Game;
+        _saved = new(0, 0, 420, 520, Compact: true, Ai: true);
+        RestoreView();
+        Require(_workspace == WidgetWorkspace.Ai && !_compact, "the view of a source without a card comes back");
+        Install(Prepare(new MetricComposition([new(CompositionKind.Text, "ai.opencode.activity.latest.tokens.input", "0")])));
+        RestoreCompact();
+        Require(_compact, "Compact comes back with the saved layout");
+        ToggleCompact();
+        // A place comes back as it was while its title bar is within reach and it fits.
+        var work = DisplayArea.Primary.WorkArea;
+        foreach (var (x, height, kept) in new[] { (-100, 560, true), (-400, 560, false), (100, work.Height + 200, false) })
+        {
+            _saved = new(work.X + x, work.Y + 40, 440, height, false);
+            PlaceAtStart();
+            var at = CurrentBounds;
+            Require(kept ? at.Equals(new RectInt32(work.X + x, work.Y + 40, 440, height))
+                : at.X >= work.X && at.Y >= work.Y && at.Width == 440 && at.Height == Math.Min(height, work.Height), $"a saved place at {x}, {height} high");
+        }
+        _closing = true;
+        _compositionStop?.Dispose();
         return checks;
     }
 }

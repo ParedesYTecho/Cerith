@@ -99,7 +99,6 @@ public sealed class WidgetWorkspaceProjectionTests
 
         var state = ai.State(SourcePolicyState.Valid, enabled, true);
         Assert.AreEqual(WorkspaceViewState.ConfigureMetrics, state);
-        Assert.IsNull(WidgetWorkspaceProjection.CompactStartup(WidgetWorkspace.Ai, WorkspaceViewState.ChooseSources, state));
         CollectionAssert.AreEqual(new[] { grant }, WidgetWorkspaceProjection
             .QuotaPages(WidgetWorkspace.Ai, SourcePolicyState.Valid, enabled, true).Select(p => p.Grant).ToArray());
         Assert.AreEqual(saved, layout.Serialize());
@@ -124,36 +123,13 @@ public sealed class WidgetWorkspaceProjectionTests
     }
 
     [TestMethod]
-    public void SavingSourcesOpensTheOnlyViewThatGainedOne()
+    public void TheOnlyViewThatGainedASourceOpens()
     {
         Assert.AreEqual(WidgetWorkspace.Ai, WidgetWorkspaceProjection.Gained([], ["codex", "claude-callback", "history"]));
         Assert.AreEqual(WidgetWorkspace.Game, WidgetWorkspaceProjection.Gained(["codex"], ["codex", "hardware"]));
+        Assert.AreEqual(WidgetWorkspace.Ai, WidgetWorkspaceProjection.Gained([], ["opencode-activity"]), "it needs no card");
         Assert.IsNull(WidgetWorkspaceProjection.Gained([], ["codex", "hardware"]), "both gained one");
         Assert.IsNull(WidgetWorkspaceProjection.Gained(["codex", "hardware"], ["hardware", "history"]), "recording is not a source");
-    }
-
-    [TestMethod]
-    public void CompactStartupOnlyChoosesAWorkspaceWithBothRowsAndConfirmedSources()
-    {
-        var layout = new MetricComposition([Text("ai.codex.quota.primary.remaining")]);
-        var game = WidgetWorkspaceProjection.Create(layout, WidgetWorkspace.Game);
-        var ai = WidgetWorkspaceProjection.Create(layout, WidgetWorkspace.Ai);
-        var aiOnly = Grants("codex");
-        Assert.AreEqual(WidgetWorkspace.Ai, WidgetWorkspaceProjection.CompactStartup(WidgetWorkspace.Game,
-            game.State(SourcePolicyState.Valid, aiOnly, true), ai.State(SourcePolicyState.Valid, aiOnly, true)));
-
-        var gameOnly = Grants("gaming");
-        Assert.IsNull(WidgetWorkspaceProjection.CompactStartup(WidgetWorkspace.Game,
-            game.State(SourcePolicyState.Valid, gameOnly, true), ai.State(SourcePolicyState.Valid, gameOnly, true)));
-        Assert.IsNull(WidgetWorkspaceProjection.CompactStartup(WidgetWorkspace.Game,
-            game.State(SourcePolicyState.Valid, aiOnly, false), ai.State(SourcePolicyState.Valid, aiOnly, false)));
-
-        var both = Grants("gaming", "codex");
-        game = WidgetWorkspaceProjection.Create(new MetricComposition([Text("game.fps.display")]), WidgetWorkspace.Game);
-        Assert.AreEqual(WidgetWorkspace.Ai, WidgetWorkspaceProjection.CompactStartup(WidgetWorkspace.Ai,
-            game.State(SourcePolicyState.Valid, both, true), ai.State(SourcePolicyState.Valid, both, true)));
-        Assert.AreEqual(WidgetWorkspace.Game, WidgetWorkspaceProjection.CompactStartup(WidgetWorkspace.Game,
-            game.State(SourcePolicyState.Valid, both, true), ai.State(SourcePolicyState.Valid, both, true)));
     }
 
     [TestMethod]

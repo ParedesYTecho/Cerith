@@ -44,7 +44,7 @@ internal sealed record WidgetWorkspaceProjection(
         _ => null
     };
 
-    // The view to open after saving Sources: the only one that gained a source. Otherwise stay on the current one.
+    // The view to open after saving Sources, or at the start, where every source is new: the only one that gained any.
     internal static WidgetWorkspace? Gained(IEnumerable<string> before, IEnumerable<string> after)
     {
         var views = after.Except(before).Select(ForSource).OfType<WidgetWorkspace>().Distinct().ToArray();
@@ -63,14 +63,4 @@ internal sealed record WidgetWorkspaceProjection(
             return WorkspaceViewState.ConfigureMetrics;
         return WorkspaceViewState.Configured;
     }
-
-    internal static WidgetWorkspace? CompactStartup(
-        WidgetWorkspace preferred, WorkspaceViewState game, WorkspaceViewState ai) =>
-        (game == WorkspaceViewState.Configured, ai == WorkspaceViewState.Configured) switch
-        {
-            (true, true) => preferred,
-            (true, false) => WidgetWorkspace.Game,
-            (false, true) => WidgetWorkspace.Ai,
-            _ => null
-        };
 }
