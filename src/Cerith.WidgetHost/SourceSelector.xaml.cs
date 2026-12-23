@@ -196,6 +196,7 @@ public sealed partial class SourceSelector : UserControl
         static bool Any(StackPanel group) => group.Children.Any(row => row.Visibility == Visibility.Visible);
         static Visibility Shown(bool shown) => shown ? Visibility.Visible : Visibility.Collapsed;
         var (pc, ai, more, imports) = (Any(PcChoices), Any(AiChoices), Any(MoreAiChoices), Any(ImportChoices));
+        Consent.Visibility = Shown(query.Length == 0);
         PcTitle.Visibility = PcChoices.Visibility = Shown(pc);
         AiTitle.Visibility = AiConsent.Visibility = Shown(ai || more);
         AiChoices.Visibility = Shown(ai);
