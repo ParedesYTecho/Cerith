@@ -45,10 +45,10 @@ public sealed class MetricLabelsTests
                 Reported("storage.2.usage", "Storage 2 Usage"), Reported("game.fps.display", "Legacy Displayed FPS"),
                 Reported("cerith.history.dropped", "History drops"), Reported("custom.b", "Pump"), Reported("custom.a", "Pump"),
                 Reported("ram.usage", "RAM Usage"), Reported("ram.usage", "RAM Usage again"), Reported("gpu.0.temperature.core", "GPU 0 Core Temperature"),
-                Reported("ai.claude-callback.quota.five_hour.remaining", "Claude Plan 5h Remaining")
+                Reported("network.7.usage", "Ethernet usage"), Reported("ai.claude-callback.quota.five_hour.remaining", "Claude Plan 5h Remaining")
             ],
             // The layout keeps a retired metric and one whose source is off; both must stay selectable.
-            ["ram.usage", "game.frametime.display", "ai.codex.quota.primary.remaining"]);
+            ["ram.usage", "game.frametime.display", "ai.codex.quota.primary.remaining", "network.8.usage"]);
 
         CollectionAssert.AreEqual(new[]
         {
@@ -57,6 +57,7 @@ public sealed class MetricLabelsTests
             ("game.frametime.display", "Frame time (legacy)"),
             ("ai.claude-callback.quota.five_hour.remaining", "Claude Code · 5\u00a0h left"),
             ("ai.codex.quota.primary.remaining", "Codex · Primary left"), ("ai.kiro.credits.bonus.remaining", "Kiro Bonus Credits Remaining"),
+            ("network.7.usage", "Ethernet usage"), ("network.8.usage", "Network 8 usage"),
             ("custom.a", "Pump · custom.a"), ("custom.b", "Pump · custom.b")
         }, offered);
     }

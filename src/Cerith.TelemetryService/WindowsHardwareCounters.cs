@@ -57,12 +57,13 @@ internal sealed class NetworkCounters(IHardware hardware, int index)
     private readonly record struct Sample(int Index, long Received, long Sent, long Speed, long At);
     private Sample? _baseline;
     internal IHardware Hardware { get; } = hardware;
+    // A PC has many adapters, most of them virtual. Their names in Windows tell them apart; the index does not.
     internal MetricDescriptor Download { get; } = new(new MetricId($"network.{index}.download.bytes_per_second"),
-        $"Network {index} Download", "rate", MetricValueKind.Double, unit: "B/s");
+        $"{hardware.Name} download", "rate", MetricValueKind.Double, unit: "B/s");
     internal MetricDescriptor Upload { get; } = new(new MetricId($"network.{index}.upload.bytes_per_second"),
-        $"Network {index} Upload", "rate", MetricValueKind.Double, unit: "B/s");
+        $"{hardware.Name} upload", "rate", MetricValueKind.Double, unit: "B/s");
     internal MetricDescriptor Usage { get; } = new(new MetricId($"network.{index}.usage"),
-        $"Network {index} Usage", "percentage", MetricValueKind.Double, unit: "%");
+        $"{hardware.Name} usage", "percentage", MetricValueKind.Double, unit: "%");
 
     internal (double? Download, double? Upload, double? Usage) Observe(NetworkInterface? adapter, TimeProvider clock)
     {

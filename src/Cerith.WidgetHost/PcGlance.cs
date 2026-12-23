@@ -31,7 +31,7 @@ internal static class PcGlance
 
         GlanceCard Card(string part, CompositionRow[] own)
         {
-            var title = part == "game" && game is not null ? game : Title(part);
+            var title = part == "game" && game is not null ? game : Adapter(own) ?? Title(part);
             var source = Source(part);
             if (source is not null && !enabled.Contains(source)) return GlanceCard.Waiting(title, "Off in Sources");
             // A source announces all its metrics together, so once one is known the unknown ones are not coming.
@@ -46,6 +46,11 @@ internal static class PcGlance
             if (part == "game" && meters.Count > 1) meters[0] = meters[0] with { Lead = true };
             return GlanceCard.From(title, meters);
         }
+
+        // "Ethernet download" is a reading of the adapter that Windows calls Ethernet.
+        string? Adapter(CompositionRow[] own) =>
+            own.Where(r => r.Id.StartsWith("network.", StringComparison.Ordinal)).Select(r => read(r.Id).Descriptor?.DisplayName)
+                .FirstOrDefault(n => n is not null) is { } name && name.LastIndexOf(' ') is > 0 and var end ? name[..end] : null;
 
         GlanceMeter Meter(string title, CompositionRow row, MetricDescriptor about, MetricSnapshot reading, MetricSparklineSequence? trend)
         {

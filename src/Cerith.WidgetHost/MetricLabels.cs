@@ -47,7 +47,7 @@ internal static class MetricLabels
 
     internal static string For(MetricId id, string? displayName, TimeSpan? window)
     {
-        if (Fixed.TryGetValue(id.Value, out var name) || (name = Device(id.Value)) is not null) return name;
+        if (Fixed.TryGetValue(id.Value, out var name) || (name = Device(id.Value, displayName)) is not null) return name;
         var kind = Balance(id) ?? (id.Value.EndsWith(".reset", StringComparison.Ordinal) ||
             id.Value.EndsWith(".reset_at", StringComparison.Ordinal) ? "reset" : null);
         if (Provider(id.Value) is not { } provider || kind is null) return displayName ?? id.Value;
@@ -67,10 +67,12 @@ internal static class MetricLabels
         ["network.download.bytes_per_second"] = ("download", "Download"), ["network.upload.bytes_per_second"] = ("upload", "Upload"),
     };
 
-    private static string? Device(string id)
+    private static string? Device(string id, string? displayName)
     {
         var parts = id.Split('.', 3);
         if (parts.Length < 3 || !Sensors.TryGetValue(parts[0] + "." + parts[2], out var sensor)) return null;
+        // The source names a network adapter as Windows does; the other devices only have their number.
+        if (parts[0] == "network" && displayName is not null) return displayName;
         var device = parts[0] switch { "gpu" => "GPU", "storage" => "Storage", _ => "Network" };
         if (parts is not ["gpu", "0", _]) device += " " + parts[1];
         return sensor.Alone.Length == 0 ? device : device + " " + sensor.Alone;
@@ -135,8 +137,8 @@ internal static class MetricLabels
         return names;
     }
 
-    // The order of the cards: the PC, its devices, the game and AI.
-    private static readonly string[] Areas = ["cpu", "ram", "system", "gpu", "storage", "network", "game", "ai"];
+    // The PC, the game and AI. The network goes last because Windows lists many adapters that carry nothing.
+    private static readonly string[] Areas = ["cpu", "ram", "system", "gpu", "storage", "game", "ai", "network"];
 
     /// <summary>What Configure metrics offers: every metric the service reports and those the layout already has.</summary>
     internal static (string Id, string Name)[] ForPicker(IEnumerable<MetricDescriptor> reported, IEnumerable<string> layout)
@@ -147,8 +149,9 @@ internal static class MetricLabels
             .DistinctBy(m => m.Id).ToDictionary(m => m.Id.Value, m => (string?)m.DisplayName, StringComparer.Ordinal);
         foreach (var id in layout) metrics.TryAdd(id, null);
         var ids = metrics.Keys.ToArray();
-        // The widget's own name comes first, so nothing is renamed when the service answers.
-        var names = ids.Select(id => For(new(id), null, null) is var name && name != id ? name : metrics[id] ?? id).ToArray();
+        // The widget's own name comes first, so only an adapter is renamed when the service answers.
+        var names = ids.Select(id => For(new(id), id.StartsWith("network.", StringComparison.Ordinal) ? metrics[id] : null, null)
+            is var name && name != id ? name : metrics[id] ?? id).ToArray();
         Disambiguate(names, i => $" · {ids[i]}");
         var numeric = StringComparer.Create(CultureInfo.InvariantCulture, CompareOptions.NumericOrdering | CompareOptions.IgnoreCase);
         return ids.Zip(names).OrderBy(m => Array.IndexOf(Areas, m.First.Split('.')[0]) is >= 0 and var area ? area : Areas.Length)

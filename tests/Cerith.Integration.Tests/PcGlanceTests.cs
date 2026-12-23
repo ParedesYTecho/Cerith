@@ -25,6 +25,20 @@ public sealed class PcGlanceTests
             new(new(id), value, Now, state, value is null ? MetricConfidence.Unknown : MetricConfidence.Measured, "synthetic"));
     }
 
+    [TestMethod]
+    public void ANetworkCardHasTheNameOfItsAdapterOnceItIsKnown()
+    {
+        string[] ids = ["network.7.download.bytes_per_second", "network.7.upload.bytes_per_second"];
+        Assert.AreEqual("Network 7", Cards(ids).Single().Title);
+        foreach (var id in ids)
+            _readings[id] = (new(new(id), "Ethernet 2 " + id.Split('.')[2], "rate", MetricValueKind.Double, unit: "B/s"),
+                new(new(id), MetricValue.From(1024d), Now, MetricState.Fresh, MetricConfidence.Measured, "synthetic"));
+
+        var card = Cards(ids).Single();
+        Assert.AreEqual("Ethernet 2", card.Title);
+        CollectionAssert.AreEqual(new[] { "Download", "Upload" }, card.Meters.Select(m => m.Label).ToArray());
+    }
+
     private void Percent(string id, double value) => Read(id, MetricValue.From(value), "%", "percentage");
 
     private void Game(MetricState state)

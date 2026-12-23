@@ -581,9 +581,12 @@ public sealed class HardwareTelemetryProviderTests
         var adapter = new Adapter();
         var enumerationFails = false;
         var present = true;
-        using var provider = new HardwareTelemetryProvider(new MetricRegistry(), bus, () => present ? [nic] : [],
+        var registry = new MetricRegistry();
+        using var provider = new HardwareTelemetryProvider(registry, bus, () => present ? [nic] : [],
             () => new CpuTimes(2, 0, 0, 0), () => enumerationFails ? throw new NetworkInformationException() : [adapter],
             clock, Memory, UptimeMs);
+        Assert.IsTrue(registry.TryGet(new("network.0.download.bytes_per_second"), out var descriptor));
+        Assert.AreEqual("test download", descriptor!.DisplayName, "the adapter's own name, not its index");
         var events = new Dictionary<string, MetricSnapshot>();
         using var tap = bus.Tap(s =>
         {
