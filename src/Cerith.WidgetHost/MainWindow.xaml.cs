@@ -683,7 +683,7 @@ public sealed partial class MainWindow : Window
     // under the pointer, and leaves alone a size the user chose.
     private void FollowCards()
     {
-        if (!_compact) return;
+        if (!_compact || AppWindow.Presenter is OverlappedPresenter { State: not OverlappedPresenterState.Restored }) return;
         OverviewScroll.UpdateLayout();
         if (OverviewPanel.DesiredSize.Height <= _compactFit.Cards + 1) return;
         KeepCompact();
