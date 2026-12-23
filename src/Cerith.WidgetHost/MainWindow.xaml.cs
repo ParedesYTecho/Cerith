@@ -1052,7 +1052,7 @@ public sealed partial class MainWindow : Window
         SetBusy(true);
         try
         {
-            var dialog = new CompositionDialog(_active) { XamlRoot = Root.XamlRoot };
+            var dialog = new CompositionDialog(_active, stop => NamedPipeMetricClient.ListAsync(MetricIpcProtocol.LocalPipeName, stop)) { XamlRoot = Root.XamlRoot };
             _dialog = dialog;
             ContentDialogResult result;
             try { result = await dialog.ShowAsync(); }

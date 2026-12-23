@@ -11,7 +11,7 @@ internal sealed class CompositionTemplates(List<CompositionRow> rows)
     internal static MetricComposition Pc { get; } = new((CompositionRow[])[
         new(CompositionKind.Text, "cpu.total.usage", "0.0"),
         new(CompositionKind.Text, "ram.usage", "0.0"),
-        MetricComposition.UptimeExample
+        new(CompositionKind.Text, "system.uptime.seconds", "0")
     ]);
 
     internal static MetricComposition Gaming { get; } = new((CompositionRow[])[
@@ -26,17 +26,7 @@ internal sealed class CompositionTemplates(List<CompositionRow> rows)
     internal static MetricComposition DefaultGaming { get; } =
         new(MetricComposition.Default.Rows.Where(IsGaming));
 
-    private static readonly CompositionRow Battery = new(CompositionKind.Text, "system.battery.charge", "0");
     private (MetricComposition Layout, int Selected)? _original;
-
-    internal int? AddBattery()
-    {
-        var existing = rows.FindIndex(row => row.Id == Battery.Id);
-        if (existing >= 0) return existing;
-        if (rows.Count >= MetricComposition.MaximumRows) return null;
-        rows.Add(Battery);
-        return rows.Count - 1;
-    }
 
     internal int? PreviewGaming(MetricComposition template, int selected)
     {

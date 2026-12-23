@@ -15,6 +15,10 @@ It checks the order of the sample overlay, Compact and the dashboard; held Escap
 Run the built EXE with `--verify-glance`, or `--capture-glance` to also save PNGs in a new temporary directory (its path is printed).
 The production window stays hidden with a temporary policy and invented readings for four sources, in Dark and Light at three sizes. It checks one card per enabled source, accessible countdowns and keyboard scrolling only when needed. It then does the same for Gaming, without and with a running game: one card per part of the PC, the recent lines, and a source that is off. The last scenes open the dashboard with a game, without one and with only two AI sources, from 344 × 331 to 1920 × 1040 and upright: every card is there, uncut and in order, a large window enlarges them and a small one scrolls. They also check that asking a client keeps the height of its card and that someone who follows only Claude Code keeps the dashboard while a setting is saved. It opens no readers, so it does not test pipes, permission changes or the live refresh.
 
+## Configure metrics
+
+`--verify-configure` checks the editor of the dialog in a hidden window with invented metrics, in both themes and at two widths: names before and after the service answers, a late answer while someone is typing, the ID and decimals of a chosen metric, and a service that stops. `--capture-configure` also saves PNGs. It opens no dialog, pipe or stored layout, so it does not test the dialog frame, focus or the open drop-down.
+
 ## Synthetic quota previews
 
 Run the built smoke EXE with `--verify-quotas` (assertions only) or `--capture-quotas`

@@ -100,7 +100,8 @@ retrying.
 
 ## View and verify
 
-- **Configure metrics → Add → Text → Exact MetricId → Save and apply**.
+- **Configure metrics → Add**, choose the reading by name, then **Save and apply**.
+  **Advanced** takes its exact MetricId if it is not listed yet.
   Each enabled reader checks only its file at startup and every five seconds.
   The widget shows the original UTC time, Stale and Unverified. A source
   projection can classify its input as Measured; the reader always emits

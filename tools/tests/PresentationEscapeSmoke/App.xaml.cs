@@ -34,6 +34,11 @@ public partial class App : Application
             Environment.Exit(await VerifyGlance(Environment.GetCommandLineArgs()[1] == "--capture-glance"));
             return;
         }
+        if (Environment.GetCommandLineArgs() is [_, "--verify-configure" or "--capture-configure"])
+        {
+            Environment.Exit(await VerifyConfigure(Environment.GetCommandLineArgs()[1] == "--capture-configure"));
+            return;
+        }
         if (Environment.GetCommandLineArgs() is not [_, "--verify" or "--verify-compact" or "--capture-compact"])
             Environment.Exit(2);
         var mode = Environment.GetCommandLineArgs()[1];
@@ -164,7 +169,7 @@ public sealed partial class MainWindow
         Require(HandlePresentationEscape(false, () => true) && _compact);
         Require(!Escape() && _compact);
         QuotaPreview.Visibility = Visibility.Collapsed;
-        _dialog = new CompositionDialog(_active);
+        _dialog = new CompositionDialog(_active, _ => throw new IOException());
         Require(HandlePresentationEscape(false, () => true) && _compact);
         Require(!Escape() && _compact);
         _dialog = null;

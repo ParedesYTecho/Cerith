@@ -1061,7 +1061,7 @@ public sealed class MetricSubscriptionTests
         CancellationToken token, Action? onAccepted = null)
     {
         await pipe.WaitForConnectionAsync(token);
-        var id = await MetricIpcProtocol.ReadSubscribeAsync(pipe, token);
+        var id = (await MetricIpcProtocol.ReadSubscribeAsync(pipe, token))!;
         await MetricIpcProtocol.WriteAcceptedAsync(pipe, descriptor, token);
         onAccepted?.Invoke();
         return id;

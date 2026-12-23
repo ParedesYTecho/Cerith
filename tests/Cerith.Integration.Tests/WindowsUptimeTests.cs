@@ -26,8 +26,7 @@ public sealed class WindowsUptimeTests
         var defaults = MetricComposition.Default;
         Assert.IsFalse(defaults.Rows.Any(r => r.Id == name));
         var rows = defaults.Rows.ToList();
-        if (name == "system.uptime.seconds") rows.Add(MetricComposition.UptimeExample);
-        else Assert.IsNotNull(new CompositionTemplates(rows).AddBattery());
+        rows.Add(new(CompositionKind.Text, name, "0"));
         var draft = new MetricComposition(rows);
         var saved = MetricComposition.Parse(Encoding.UTF8.GetBytes(draft.Serialize()));
         CollectionAssert.AreEqual(defaults.Rows.ToArray(), saved.Rows.SkipLast(1).ToArray());
