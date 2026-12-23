@@ -81,7 +81,7 @@ A recognized provider status (unavailable, error or stopped) withdraws the
 previous receipt and shows no count. Even on a silent
 pipe, the widget checks UTC at most ten seconds apart while the dispatcher
 is running. A different UTC day, a future observation or an expired receipt
-clears the count. Clock changes cannot extend its original monotonic deadline. The temporary preview
+clears the count. Clock changes cannot extend its original monotonic deadline. The **Quotas** page
 reflects expiry on its next refresh (normally once a second).
 
 Changes to the selected credential clear the reading, cancel pending work

@@ -115,7 +115,9 @@ public sealed partial class SourceSelector : UserControl
         return guide;
     }
 
-    internal void Open(SourcePermissions policy, bool confirmed)
+    private static Visibility MoreBelow(double scrollable, double offset) => scrollable - offset > 1 ? Visibility.Visible : Visibility.Collapsed;
+
+    internal void Open(SourcePermissions policy, bool confirmed, bool atAi = false)
     {
         bool editable = policy.State != SourcePolicyState.Invalid;
         foreach (var (id, box) in _boxes)
@@ -139,7 +141,9 @@ public sealed partial class SourceSelector : UserControl
         Imports.IsExpanded = _boxes.Keys.Any(id => Chosen(id) && Group(id) == ImportChoices);
         DescribeDraft();
         if (!editable) Summary.Text = "Saving is off.";
-        Scroll.ChangeView(null, 0, null, true);
+        UpdateLayout();
+        // Who comes from the empty AI page finds the plans in sight, unless there is a warning to read first.
+        Scroll.ChangeView(null, atAi && PolicyNote.Text.Length == 0 ? AiTitle.ActualOffset.Y : 0, null, true);
         // At large text sizes the first option can be entirely below the disclosure.
         AutomationProperties.SetHelpText(Scroll, $"{PolicyNote.Text} {Consent.Text}".Trim());
         Scroll.Focus(FocusState.Programmatic);
@@ -197,8 +201,8 @@ public sealed partial class SourceSelector : UserControl
         "antigravity-statusline" => ("Antigravity status line import", "Percentages or counts per group."),
         "claude-statusline" => ("Claude status line import", "Shared plan limits."),
         "claude-usage-report" => ("Claude weekly report import", "Shared or per-model weekly limits."),
-        "muse-import" => ("Muse Code import", "Plan limits."),
-        "kimi-snapshot" => ("Kimi Code import", "Plan limits."),
+        "muse-import" => ("Muse Code import", "Percentage used in each limit window."),
+        "kimi-snapshot" => ("Kimi Code import", "Percentage used in each limit window."),
         "deepseek-balance-import" => ("DeepSeek API balance import", "Private amounts in USD or CNY. Record local history can keep them."),
         _ => throw new InvalidOperationException("Missing source disclosure.")
     };

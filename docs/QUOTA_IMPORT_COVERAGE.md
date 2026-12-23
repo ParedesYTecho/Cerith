@@ -37,10 +37,10 @@ or joins the previous series.
 
 ## Review and publish one observation
 
-1. In **Sources** choose only the local import you want. **Record local
-   history** is a separate choice for all selected sources. Review the
-   choices, then **Save and restart**. This creates the Cerith folder if
-   needed. Disabling a choice stops its reader after restart; it does not
+1. In **Sources**, under **Manual imports**, choose only the local import
+   you want. **Record local history** is a separate choice for all selected
+   sources. Review the choices, then **Save**. This creates the Cerith folder
+   if needed. Disabling a choice stops its reader after restart; it does not
    erase the snapshot or past records.
 2. Follow that source's linked filter instructions with an authorized,
    already available observation. Keep raw material out of command history,

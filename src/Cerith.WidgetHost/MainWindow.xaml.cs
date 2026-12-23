@@ -102,6 +102,8 @@ public sealed partial class MainWindow : Window
         Title = "Cerith";
         ExtendsContentIntoTitleBar = true;
         SetTitleBar(TitleDrag);
+        // As tall as the title row, so the buttons of Windows stand level with those of Cerith.
+        AppWindow.TitleBar.PreferredHeightOption = TitleBarHeightOption.Tall;
         TitleDrag.SizeChanged += (_, e) => FitWordmark(e.NewSize.Width);
         ApplyCaptionTheme(this);
         Install(Prepare(_active));
@@ -915,16 +917,18 @@ public sealed partial class MainWindow : Window
     private void OnWorkspaceAction(object sender, RoutedEventArgs args)
     {
         if (_installed is { } prepared && WorkspaceState(prepared.View(_workspace)) == WorkspaceViewState.ConfigureMetrics) OnConfigure(sender, args);
-        else OnSources(sender, args);
+        else OpenSources(_workspace == WidgetWorkspace.Ai);
     }
 
-    private void OnSources(object sender, RoutedEventArgs args)
+    private void OnSources(object sender, RoutedEventArgs args) => OpenSources(atAi: false);
+
+    private void OpenSources(bool atAi)
     {
         if (_closing || _busy) return;
         _editingSources = ReadSources();
         ShowNormalShell(false);
         Selector.Visibility = Visibility.Visible;
-        Selector.Open(_editingSources, IsConfirmed(_editingSources));
+        Selector.Open(_editingSources, IsConfirmed(_editingSources), atAi);
     }
 
     private void FinishSources(string[]? ids)

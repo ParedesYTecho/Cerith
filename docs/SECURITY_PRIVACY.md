@@ -36,9 +36,10 @@ Cancellation after the final check does not undo a successful rename.
 signed-in client, old history, a configured metric, startup registration or `--pid` is not
 consent. Stop previous builds across all sessions before upgrading. Use a matched pair.
 
-Open **Sources** next to History. Review the local and network disclosures and select
-individual readers. **Record local history** is a separate choice. Cancel or Escape
-discards the draft. **Save and restart** saves the entire list and asks this session's
+Open **Sources** next to History, or with the button of an empty Gaming or AI page. Each
+choice says what it reads, with which sign-in or key, and whom it contacts. **Record local
+history** is a separate choice. Cancel or Escape discards the draft. **Save** saves the
+entire list and asks this session's
 service to restart if needed. Confirmation means the matching service loaded those
 permissions, not that any reading succeeded. Until confirmed, earlier collection can
 continue, including requests already in flight. If another login or older version owns
