@@ -284,7 +284,7 @@ public sealed partial class MainWindow
                     Require(guide.Visibility == Visibility.Visible == on.Contains(id), $"the guide of {id} {scene}");
             }
             Selector.UpdateLayout();
-            var top = Part<TextBlock>(on.Length == 1 ? "AiTitle" : "Heading").TransformToVisual(Part<ScrollViewer>("Scroll")).TransformPoint(default).Y;
+            var top = Part<TextBlock>(on.Length == 1 ? "AiTitle" : "Consent").TransformToVisual(Part<ScrollViewer>("Scroll")).TransformPoint(default).Y;
             Require(top is >= 0 and < 20, $"it opens at the right place {scene}: {top}");
             Require(Footer() == (on.Length switch { 0 => "No sources on · Not recording", 1 => "1 source on · Not recording", 2 when on.Contains("history") => "1 source on · Recording history",
                 2 => "1 source on · Not recording", _ => $"{on.Length - 2} sources on · Recording history" }), $"the footer {scene}: {Footer()}");
@@ -298,6 +298,43 @@ public sealed partial class MainWindow
             new CheckBoxAutomationPeer(rows.Single(r => r.Id == id).Box).Toggle();
             Require(Footer() == footer, $"the footer after changing {id}: {Footer()}");
         }
+        // Searching hides rows and never a choice.
+        Selector.Open(load("""{"version":1,"enabled":["hardware"]}"""), confirmed: true);
+        var search = Part<TextBox>("Search");
+        void Type(string text)
+        {
+            search.Text = text;
+            // A window that was never shown delivers TextChanged late.
+            typeof(SourceSelector).GetMethod("Filter", BindingFlags.Instance | BindingFlags.NonPublic)!.Invoke(Selector, null);
+        }
+        string[] Found() => rows.Where(r => r.Row.Visibility == Visibility.Visible).Select(r => r.Id).Order().ToArray();
+        var (more, imports) = (Part<Expander>("MoreAi"), Part<Expander>("Imports"));
+        Require(AutomationProperties.GetName(search) == "Search sources" && !more.IsExpanded && !imports.IsExpanded, "a named search over folded lists");
+        Type("KIRO");
+        Require(Found().SequenceEqual(new[] { "kiro" }) && more is { IsExpanded: true, Visibility: Visibility.Visible } &&
+            imports.Visibility == Visibility.Collapsed && Part<TextBlock>("PcTitle").Visibility == Visibility.Collapsed &&
+            Part<TextBlock>("AiConsent").Visibility == Visibility.Visible, "a name opens its list and leaves empty groups out");
+        new CheckBoxAutomationPeer(rows.Single(r => r.Id == "kiro").Box).Toggle();
+        Type("through PresentMon");
+        Require(Found().SequenceEqual(new[] { "gaming" }) && more.Visibility == Visibility.Collapsed &&
+            Part<TextBlock>("AiTitle").Visibility == Visibility.Collapsed, "what a source reads is searched too");
+        Type("no such source");
+        Require(Found().Length == 0 && Part<TextBlock>("NoMatches").Visibility == Visibility.Visible, "it says when nothing fits");
+        typeof(SourceSelector).GetMethod("OnSave", BindingFlags.Instance | BindingFlags.NonPublic)!.Invoke(Selector, [this, null]);
+        Require(saved!.Order().SequenceEqual(new[] { "hardware", "kiro" }), "hidden choices are saved");
+        Type("");
+        Require(Found().Length == rows.Length - 1 && Part<TextBlock>("NoMatches").Visibility == Visibility.Collapsed &&
+            more.IsExpanded && !imports.IsExpanded, "clearing restores the lists, with what was chosen in sight");
+        Type("kiro");
+        void Escape() => typeof(SourceSelector).GetMethod("Escape", BindingFlags.Instance | BindingFlags.NonPublic)!.Invoke(Selector, null);
+        saved = [];
+        Escape();
+        Require(search.Text == "" && saved is { Length: 0 } && Found().Length == rows.Length - 1, "Escape empties the search first");
+        Escape();
+        Require(saved is null, "and then leaves the page");
+        Type("kiro");
+        Selector.Open(load("""{"version":1,"enabled":["hardware"]}"""), confirmed: true);
+        Require(search.Text == "" && Found().Length == rows.Length - 1 && !more.IsExpanded, "it opens without a search");
         Selector.Open(load("{"), confirmed: false);
         Require(rows.All(r => !r.Box.IsEnabled) && !Part<Button>("Save").IsEnabled && Part<TextBlock>("PolicyNote").Visibility == Visibility.Visible,
             "a file that cannot be read is explained and never overwritten");

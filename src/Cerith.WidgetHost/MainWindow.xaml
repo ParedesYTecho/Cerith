@@ -60,6 +60,8 @@
             </StackPanel>
             <StackPanel x:Name="CompactActions" Grid.Column="2" Orientation="Horizontal" VerticalAlignment="Center"
                         Visibility="Collapsed">
+                <Button x:Name="CompactViewButton" Style="{StaticResource CerithIconButtonStyle}" Click="OnSwitchView"
+                        Visibility="Collapsed" />
                 <ToggleButton x:Name="CompactPinButton" Style="{StaticResource CerithIconButtonStyle}" Content="&#xE718;"
                               AutomationProperties.Name="Keep Cerith on top" ToolTipService.ToolTip="Keep on top"
                               Click="OnTogglePin" />

@@ -80,6 +80,34 @@ public sealed class PcGlanceTests
     }
 
     [TestMethod]
+    public void RamSaysItsUsedAndTotalAmountsOnlyWhileBothAreFresh()
+    {
+        const double GiB = 1024d * 1024 * 1024;
+        string[] ids = ["ram.usage", "ram.used.bytes", "ram.total.bytes"];
+        Percent("ram.usage", 48);
+        Read("ram.used.bytes", MetricValue.From(15.3 * GiB), "B", "bytes");
+        Read("ram.total.bytes", MetricValue.From(31.9 * GiB), "B", "bytes");
+
+        var meter = Cards(ids).Single().Meters.Single();
+        Assert.AreEqual(("RAM", "48.0", "15.3 of 31.9 GB", 48d), (meter.Label, meter.Value, meter.Reset, meter.Percent));
+
+        foreach (var state in new[] { MetricState.Stale, MetricState.Unavailable })
+        {
+            Read("ram.total.bytes", state == MetricState.Stale ? MetricValue.From(31.9 * GiB) : null, "B", "bytes", state);
+            meter = Cards(ids).Single().Meters.Single();
+            Assert.IsNull(meter.Reset, $"no amounts while the total is {state}");
+        }
+    }
+
+    [TestMethod]
+    public void AnUneditedLayoutOfTheEarlierRowsGainsTheAmountsOfRam()
+    {
+        var former = new MetricComposition(MetricComposition.Default.Rows.Where(r => r.Id is not ("ram.used.bytes" or "ram.total.bytes")));
+        Assert.AreEqual(14, former.Rows.Length);
+        CollectionAssert.AreEqual(MetricComposition.Default.Rows.ToArray(), former.OrCurrentDefault().Rows.ToArray());
+    }
+
+    [TestMethod]
     public void ARunningGameGoesFirstUnderItsOwnName()
     {
         Percent("cpu.total.usage", 36);
@@ -136,7 +164,7 @@ public sealed class PcGlanceTests
     {
         var rows = WidgetWorkspaceProjection.Create(MetricComposition.Default, WidgetWorkspace.Game).Details;
         var own = PcGlance.Readings(rows).Select(r => r.Id).ToArray();
-        CollectionAssert.AreEquivalent(new[] { "game.session.application", "gpu.0.vram.total.bytes" }, rows.Select(r => r.Id).Except(own).ToArray());
+        CollectionAssert.AreEquivalent(new[] { "game.session.application", "gpu.0.vram.total.bytes", "ram.used.bytes", "ram.total.bytes" }, rows.Select(r => r.Id).Except(own).ToArray());
         Assert.AreEqual(1, PcGlance.Readings(new[] { new CompositionRow(CompositionKind.Text, "gpu.0.vram.total.bytes", "0") }).Length);
     }
 
