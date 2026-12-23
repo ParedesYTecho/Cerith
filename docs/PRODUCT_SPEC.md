@@ -59,8 +59,9 @@ Home builds on native components (M4), recording (M5), lifecycle (M6) and analys
 
 The primary workspaces are **Gaming** and **AI**. Hardware and system health belong
 in Gaming when they help explain a frame or session; they are not a third top-level
-workspace. The widget, compact mode, second-screen panel and opt-in external
-overlay are separate presentation choices, not additional data sources. Changing
+workspace. The widget, compact mode, dashboard and opt-in external overlay are
+separate presentation choices, not additional data sources; the dashboard shows
+both workspaces at once. Changing
 workspaces must not enable collection, overwrite saved layouts or create a new
 collector. Expose relevant history within each workspace.
 

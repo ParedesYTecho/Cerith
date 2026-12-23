@@ -22,7 +22,7 @@
                 </VisualState>
                 <VisualState x:Name="Off">
                     <VisualState.Setters>
-                        <Setter Target="StateDot.Fill" Value="{ThemeResource CerithSeparatorBrush}" />
+                        <Setter Target="StateDot.Fill" Value="{ThemeResource CerithMutedTextBrush}" />
                         <Setter Target="ValueText.Foreground" Value="{ThemeResource CerithMutedTextBrush}" />
                         <Setter Target="LabelText.Opacity" Value="0.7" />
                     </VisualState.Setters>
@@ -48,7 +48,7 @@
                 <Grid x:Name="Trend" Width="74" Height="36" Margin="0,0,12,0" Visibility="Collapsed"
                       ToolTipService.ToolTip="Recent readings · 0–100%">
                     <Border VerticalAlignment="Bottom" Background="{ThemeResource CerithSeparatorBrush}" Height="1" />
-                    <Polyline x:Name="Trace" Stroke="{ThemeResource CerithAccentBrush}" StrokeThickness="1.5"
+                    <Polyline x:Name="Trace" Stroke="{ThemeResource CerithAiBrush}" StrokeThickness="1.5"
                               Stretch="None" StrokeLineJoin="Round" />
                 </Grid>
                 <TextBlock x:Name="ValueText"
@@ -84,7 +84,7 @@
                     <ColumnDefinition x:Name="QuotaFilled" Width="0*" />
                     <ColumnDefinition x:Name="QuotaEmpty" Width="1*" />
                 </Grid.ColumnDefinitions>
-                <Border CornerRadius="2" Background="{ThemeResource CerithAccentBrush}" />
+                <Border CornerRadius="2" Background="{ThemeResource CerithAiBrush}" />
             </Grid>
         </Grid>
 

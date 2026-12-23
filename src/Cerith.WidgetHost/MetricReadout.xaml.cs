@@ -23,7 +23,6 @@ public sealed partial class MetricReadout : UserControl
     private Stopwatch? _alertClock;
     private TextBlock? _alertNotice;
     private TextBlock? _alertEvaluation;
-    internal event Action? PresentationChanged;
     internal MetricId MetricId => _spec.MetricId;
 
     internal MetricReadout(MetricPresentationSpec spec, bool separator = true, bool overview = false, bool offerPreview = false)
@@ -47,7 +46,6 @@ public sealed partial class MetricReadout : UserControl
             ReadoutRoot.BorderBrush = (Microsoft.UI.Xaml.Media.Brush)Application.Current.Resources["CerithCardStrokeBrush"];
             ReadoutRoot.BorderThickness = new Thickness(1);
             ReadoutRoot.CornerRadius = new CornerRadius(8);
-            Margin = new Thickness(0, 0, 0, 8);
             ValueText.MinWidth = 76;
             ValueText.FontSize = 28;
             ValueText.FontWeight = Microsoft.UI.Text.FontWeights.SemiBold;
@@ -98,7 +96,6 @@ public sealed partial class MetricReadout : UserControl
         }, false);
         AutomationProperties.SetName(this,
             $"{fullName}, {presentation.ValueDetails ?? presentation.ValueText}, {presentation.StateText}, {presentation.ConfidenceText}");
-        PresentationChanged?.Invoke();
     }
 
     private void ShowQuotaBar(MetricDescriptor? descriptor, MetricSnapshot? snapshot)

@@ -8,6 +8,9 @@ using Cerith.Core;
 
 namespace Cerith.WidgetHost;
 
+/// <summary>What a card is about. Each area has its own colour and icon.</summary>
+internal enum CardArea { Ai, Hardware, Game }
+
 internal sealed record GlanceMeter(string Label, string Value, string Unit, double? Percent, string? Reset, string? ResetExact,
     MetricState State, string Status, string AccessibleName, bool Low = false)
 {
@@ -22,6 +25,8 @@ internal sealed record GlanceMeter(string Label, string Value, string Unit, doub
 internal sealed record GlanceCard(string Title, MetricState State, string? Status, ImmutableArray<GlanceMeter> Meters)
 {
     internal DateTimeOffset? Newest { get; private init; }
+    internal CardArea Area { get; init; }
+    internal string Glyph { get; init; } = "\uE99A";
 
     // At or below this share an allowance is about to run out. The bar and the label both say so.
     private const double LowPercent = 10;
@@ -29,8 +34,8 @@ internal sealed record GlanceCard(string Title, MetricState State, string? Statu
     internal static GlanceCard Waiting(string title, string status = "Waiting for readings") =>
         new(title, MetricState.Unavailable, status, []);
 
-    internal bool Shows(GlanceCard other) => Title == other.Title && State == other.State && Status == other.Status &&
-        Meters.SequenceEqual(other.Meters);
+    internal bool Shows(GlanceCard other) => Title == other.Title && Area == other.Area && State == other.State &&
+        Status == other.Status && Meters.SequenceEqual(other.Meters);
 
     internal static GlanceCard Create(QuotaPreset page, Func<int, MetricDescriptor?> descriptor,
         Func<int, MetricSnapshot?> snapshot, DateTimeOffset now, TimeZoneInfo? timeZone = null, CultureInfo? culture = null)
@@ -101,7 +106,8 @@ internal sealed record GlanceCard(string Title, MetricState State, string? Statu
         TimeZoneInfo? timeZone = null, CultureInfo? culture = null)
     {
         var shown = MetricPresentation.Create(new(meter.Id, format, MetricPresentationStyle.Glance), meter, reading, timeZone, culture);
-        var status = shown.StateText;
+        // The title of the card already says which source this is.
+        var status = shown.StateText.Replace("Desktop cache · ", "", StringComparison.Ordinal);
         var received = reading.State == MetricState.Stale && ManualQuota.IsCallback(meter.Id, reading.Source);
         if (reading.State == MetricState.Stale) status = (received ? "Received " : "Stale · ") + Age(now - reading.ObservedAt);
         if (shown.ConfidenceText == nameof(MetricConfidence.Estimated)) status += " · Estimated";

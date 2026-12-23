@@ -24,11 +24,15 @@ public partial class App
         try
         {
             var folder = profile.CreateSubdirectory("Cerith");
-            File.WriteAllText(System.IO.Path.Combine(folder.FullName, "sources.json"),
-                """{"version":1,"enabled":["hardware","codex","claude-desktop","claude-callback","antigravity-callback"]}""");
-            var window = new MainWindow(SourcePermissions.Load(profile.FullName));
-            File.WriteAllText(System.IO.Path.Combine(folder.FullName, "sources.json"), """{"version":1,"enabled":["hardware","gaming","codex"]}""");
-            int checks = await window.VerifyGlance(SourcePermissions.Load(profile.FullName), Capture, output);
+            SourcePermissions Policy(string sources)
+            {
+                File.WriteAllText(System.IO.Path.Combine(folder.FullName, "sources.json"), $$"""{"version":1,"enabled":[{{sources}}]}""");
+                return SourcePermissions.Load(profile.FullName);
+            }
+            const string ai = "\"codex\",\"claude-desktop\",\"claude-callback\",\"antigravity-callback\"";
+            var window = new MainWindow(Policy("\"hardware\"," + ai));
+            int checks = await window.VerifyGlance(Policy("\"hardware\",\"gaming\"," + ai),
+                Policy("\"hardware\",\"gaming\",\"codex\",\"claude-desktop\""), Policy("\"claude-callback\""), Capture, output);
             Console.WriteLine($"PASS {checks} checks; {output}");
             return 0;
         }
@@ -40,7 +44,7 @@ public partial class App
 public sealed partial class MainWindow
 {
     // The window stays hidden, so the product never starts its own readers: every value here is invented.
-    internal async Task<int> VerifyGlance(SourcePermissions gaming, Func<FrameworkElement, string, Task> capture, string? output)
+    internal async Task<int> VerifyGlance(SourcePermissions gaming, SourcePermissions few, SourcePermissions claudeOnly, Func<FrameworkElement, string, Task> capture, string? output)
     {
         int checks = 0;
         void Require(bool pass, string what)
@@ -106,10 +110,10 @@ public sealed partial class MainWindow
         }
         ChangeWorkspace(WidgetWorkspace.Game);
         WorkspacePicker.SelectWorkspace(WidgetWorkspace.Game);
-        foreach (var scene in new[] { "off", "idle", "playing" })
+        foreach (var scene in new[] { "off", "idle", "playing", "few" })
         {
             var playing = scene == "playing";
-            _workspacePolicy = scene == "off" ? _workspacePolicy : gaming;
+            _workspacePolicy = scene switch { "off" => _workspacePolicy, "few" => few, _ => gaming };
             for (int second = 0; second < 40; second++)
                 foreach (var reading in _subscriptions) SeedPc(reading, second, playing);
             foreach (var theme in new[] { ElementTheme.Dark, ElementTheme.Light })
@@ -128,14 +132,63 @@ public sealed partial class MainWindow
                 var titles = OverviewPanel.Children.Cast<QuotaCard>().Select(card => ((TextBlock)card.FindName("Title")).Text);
                 Require(titles.SequenceEqual(playing ? new[] { "Example Game", "PC", "GPU" } : new[] { "PC", "GPU", "Game" }), "one card per part");
                 Require(((TextBlock)((QuotaCard)OverviewPanel.Children[2]).FindName("StateText")).Text ==
-                    (scene switch { "off" => "Off in Sources", "idle" => "No full-screen game", _ => "Fresh" }), "the last card says what it knows");
+                    (scene switch { "off" => "Off in Sources", "playing" => "", _ => "No full-screen game" }), "the last card says what it knows");
                 Require(OverviewMore.Visibility == Visibility.Visible == OverviewScroll.ScrollableHeight > 1, "a fade marks what is below");
                 Require(OverviewPanel.Children.Cast<QuotaCard>().SelectMany(card => ((Grid)card.FindName("Meters")).Children.Cast<QuotaMeter>())
                     .Count(m => (Grid)m.FindName("Trend") is { Visibility: Visibility.Visible, Opacity: 1 } && ((Polyline)m.FindName("Trace")).Points.Count == 40) == 3,
                     "CPU, RAM and GPU use keep their recent line");
                 if (output is not null) await capture(Root, System.IO.Path.Combine(output, $"Gaming-{scene}-{theme}-{size.Width}x{size.Height}.png"));
             }
+            if (scene == "off") continue;
+            SetDashboard(true);
+            // Without a pointer the hidden window would draw the keyboard focus over the captures.
+            BackButton.Focus(FocusState.Pointer);
+            foreach (var theme in new[] { ElementTheme.Dark, ElementTheme.Light })
+            foreach (var size in new[] { new Size(1180, 720), new Size(1920, 1040), new Size(1080, 1880), new Size(404, 512), new Size(344, 331) })
+            {
+                Root.RequestedTheme = theme;
+                (Root.Width, Root.Height) = (size.Width, size.Height);
+                var quotas = QuotaPages().SelectMany(p => p.Composition.Rows).Select(r => new MetricId(r.Id)).Distinct()
+                    .Select(id => _subscriptions.FirstOrDefault(s => s.MetricId == id) ??
+                        new MetricSubscription(id, new MetricConnectionAttempt(), "fixture-never-connected")).ToArray();
+                foreach (var reading in quotas) Seed(reading);
+                for (int i = 0; i < 4; i++)
+                {
+                    Root.Measure(size);
+                    Root.Arrange(new Rect(0, 0, size.Width, size.Height));
+                    Root.UpdateLayout();
+                    ShowOverview();
+                    RenderGlance(quotas);
+                    await Task.Delay(35);
+                }
+                Require(_glanceStop is null && OverviewPanel.Children.Count == (scene == "few" ? 5 : 7), "every part and every source, without readers");
+                var large = size.Width > 1000;
+                Require(large == OverviewPanel.Zoom > 1.2 && (!large || OverviewScroll.ScrollableHeight < 1), "the cards grow to fill a large window and scroll in a small one");
+                var places = OverviewPanel.Children.Select(card => card.TransformToVisual(OverviewViewport)
+                    .TransformBounds(new Rect(0, 0, card.ActualSize.X, card.ActualSize.Y))).ToArray();
+                Require(places.All(p => p.Left >= 0 && p.Right <= OverviewViewport.ActualWidth + 0.5 && (!large || p.Bottom <= OverviewViewport.ActualHeight + 0.5)),
+                    $"no card is cut at {size.Width}x{size.Height}, zoom {OverviewPanel.Zoom}");
+                Require(places.Zip(places.Skip(1)).All(p => p.Second.Top >= p.First.Bottom || p.Second.Left >= p.First.Right), "cards are read column by column");
+                if (output is not null) await capture(Root, System.IO.Path.Combine(output, $"Dashboard-{scene}-{theme}-{size.Width}x{size.Height}.png"));
+            }
+            var asked = (QuotaCard)OverviewPanel.Children[^1];
+            var height = asked.DesiredSize.Height;
+            asked.ShowProgress("Asking…");
+            asked.Measure(new Size(360, double.PositiveInfinity));
+            Require(asked.DesiredSize.Height == height, "asking a client keeps the height of its card, and so the scale of the dashboard");
+            asked.ShowProgress(null);
+            var sizes = Sizes();
+            SetDashboard(false);
+            ShowOverview();
+            Require(sizes.Min() > 18 && Sizes().All(size => size is 18 or 40), "the numbers are larger on the dashboard only");
+            DashboardButton.Focus(FocusState.Pointer);
         }
+        double[] Sizes() => OverviewPanel.Children.OfType<QuotaCard>().SelectMany(card => ((Grid)card.FindName("Meters")).Children.Cast<QuotaMeter>())
+            .Select(m => ((TextBlock)m.FindName("ValueText")).FontSize).ToArray();
+        // Saving a setting stops the readers for a moment.
+        (_workspacePolicy, var readers, _readTask) = (claudeOnly, _readTask, Task.CompletedTask);
+        Require(QuotaPages().IsEmpty && CanShowDashboard, "someone who only follows Claude Code keeps the dashboard while a setting is saved");
+        (_workspacePolicy, _readTask) = (gaming, readers);
         // A watch can end through the window's lifetime while the window still holds its token source.
         ChangeWorkspace(WidgetWorkspace.Ai);
         using (var lifetime = new CancellationTokenSource())

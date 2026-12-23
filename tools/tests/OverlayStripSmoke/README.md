@@ -5,7 +5,7 @@ Choose **Preview overlay on Cerith (sample data, 10 s)**. The menu cannot start
 a preview over a hidden, minimized, pinned or unfocused owner. A cancelled
 start explains the precondition on the next tray menu. Press **Esc**, change
 focus or move the window to dismiss. Focused controls can consume Esc first.
-With the second-screen panel open, the first unhandled press dismisses only
+With the dashboard open, the first unhandled press dismisses only
 the preview. Release Esc and press it again to return to the widget. Compact follows the same order.
 Reopening Cerith does not restore the preview.
 

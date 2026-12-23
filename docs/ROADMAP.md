@@ -55,7 +55,7 @@ Pick the smallest vertical slice with a reproducible user outcome. The exits bel
 
 **Depends on M4 bindings and M6 target identity.** First build a foreground-only, non-activating external overlay with explicit enablement, click-through and an immediate hide action. Use one subscription per distinct metric. Document unsupported exclusive full screen and protected games. Evaluate Game Bar or a taskbar surface only after testing supportability.
 
-**Available:** [Second screen](UI_UX.md#second-screen) reuses the active workspace. The tray's ten-second overlay preview draws sample data over Cerith only.
+**Available:** the [dashboard](UI_UX.md#dashboard) shows both workspaces together, larger, on any display. The tray's ten-second overlay preview draws sample data over Cerith only.
 
 **Live game overlay not implemented.** The [live binding](ARCHITECTURE.md#widgethost-local-composition-cer-m4-006) clears silent frame readings. That is not evidence of focus. A [selected game](METRICS.md#automatic-target-selection-d-034) can keep publishing after Alt-Tab. Process lifetime checks stay inside the service. Neither the application label nor an open history session identifies the current foreground window. Before drawing, require opt-in and a short-lived, revocable foreground check tied to the proven target and observation. Keep raw process and window identifiers out of IPC and history. Hide on [unknown foreground](https://learn.microsoft.com/en-us/windows/win32/api/winuser/nf-winuser-getforegroundwindow), target change, conflicting evidence, expiry or revocation. Exclusive, protected and unverified modes remain unsupported.
 
