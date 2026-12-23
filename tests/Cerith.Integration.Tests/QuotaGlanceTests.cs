@@ -115,6 +115,9 @@ public sealed class QuotaGlanceTests
         var card = Card("antigravity-callback");
         Assert.AreEqual("93", card.Meters.Single().Value);
         Assert.AreEqual("Received 4\u00a0min ago", card.Status);
+        Assert.IsTrue(card.Expired, "One allowance ended, so the client is asked again sooner.");
+        Percent(quota + "gemini-5h.remaining", null, MetricState.Unavailable, source: agy, code: "callback_waiting");
+        Assert.IsFalse(Card("antigravity-callback").Expired, "An allowance the account does not have is not a lost one.");
     }
 
     [TestMethod]

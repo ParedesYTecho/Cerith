@@ -27,6 +27,8 @@ internal sealed record GlanceMeter(string Label, string Value, string Unit, doub
 internal sealed record GlanceCard(string Title, MetricState State, string? Status, ImmutableArray<GlanceMeter> Meters)
 {
     internal DateTimeOffset? Newest { get; private init; }
+    // An allowance was received from a client and is no longer valid, because of its age or because it was renewed.
+    internal bool Expired { get; private init; }
     internal double? Left => Meters.Min(meter => meter.Left);
     internal CardArea Area { get; init; }
     internal string Glyph { get; init; } = "\uE99A";
@@ -62,14 +64,13 @@ internal sealed record GlanceCard(string Title, MetricState State, string? Statu
                 reset?.Caption, timeZone, culture, renewed));
             if (reading.Value is not null && !(reading.ObservedAt <= newest)) newest = reading.ObservedAt;
         }
-        if (meters.Count == 0)
-        {
-            if (!ManualQuota.IsCallbackGrant(page.Grant)) return Waiting(page.Label);
-            var codes = Enumerable.Range(0, page.Composition.Rows.Length).Select(i => snapshot(i)?.ErrorCode).ToArray();
-            return Waiting(page.Label, codes.Contains("callback_invalid") ? "The last update was not valid"
-                : codes.Contains("callback_revoked") ? "Disabled" : codes.Contains("callback_expired") ? "Reading expired" : "No reading yet");
-        }
-        return From(page.Label, meters) with { Newest = newest };
+        if (!ManualQuota.IsCallbackGrant(page.Grant)) return From(page.Label, meters) with { Newest = newest };
+        var codes = Enumerable.Range(0, page.Composition.Rows.Length).Select(i => snapshot(i)?.ErrorCode).ToArray();
+        var expired = codes.Contains("callback_expired");
+        return (meters.Count > 0 ? From(page.Label, meters)
+            : Waiting(page.Label, codes.Contains("callback_invalid") ? "The last update was not valid"
+                : codes.Contains("callback_revoked") ? "Disabled" : expired ? "Reading expired" : "No reading yet")) with
+            { Newest = newest, Expired = expired };
 
         // Only the date the source reports for this same allowance; never another window's.
         int? ResetFor(int row)

@@ -108,6 +108,7 @@ public sealed partial class MainWindow
             }
         }
         await Compact("AI", "Claude Code", "Antigravity CLI", "Codex", "Claude Desktop");
+        AsksByItself();
         ChangeWorkspace(WidgetWorkspace.Game);
         WorkspacePicker.SelectWorkspace(WidgetWorkspace.Game);
         foreach (var scene in new[] { "off", "idle", "playing", "few" })
@@ -180,6 +181,56 @@ public sealed partial class MainWindow
             ShowOverview();
             Require(sizes.Min() > 18 && Sizes().All(size => size is 18 or 40), "the numbers are larger on the dashboard only");
             DashboardButton.Focus(FocusState.Pointer);
+        }
+        // An invented client: the hidden window never runs a real one.
+        void AsksByItself()
+        {
+            var card = _glanceCards.Single(c => c.Page.Grant == "claude-callback").Card;
+            var (refresh, state, text) = ((Button)card.FindName("Refresh"), (TextBlock)card.FindName("StateText"), (TextBlock)card.FindName("RefreshText"));
+            var asks = 0;
+            string? answer = "Example problem";
+            TaskCompletionSource<string?>? slow = null;
+            card.AllowRefresh("Claude Code", () => { asks++; return slow?.Task ?? Task.FromResult<string?>(answer); });
+            var readings = Quotas();
+            RenderGlance(readings, seen: true);
+            Require(asks == 0, "a reading of four minutes ago is not asked for again");
+            var claude = readings.Where(r => r.MetricId.Value.StartsWith("ai.claude-callback.", StringComparison.Ordinal)).ToArray();
+            foreach (var reading in claude) Expired(reading);
+            typeof(MetricSubscription).GetProperty("Snapshot")!.SetValue(claude[0], null);
+            RenderGlance(readings, seen: true);
+            Require(asks == 0, "it waits until the service has said what it holds");
+            Expired(claude[0]);
+            RenderGlance(readings);
+            Require(asks == 0, "nobody is asked while the display is off");
+            RenderGlance(readings, seen: true);
+            RenderGlance(readings, seen: true);
+            Require(asks == 1 && text.Text == answer, "a card without a reading asks by itself, once, and explains a client that never answered");
+            answer = null;
+            card.KeepCurrent(DateTimeOffset.UtcNow.AddMinutes(3));
+            Require(asks == 2 && text.Visibility == Visibility.Collapsed, "a failure is repeated soon and its answer clears the explanation");
+            answer = "Example problem";
+            card.KeepCurrent(DateTimeOffset.UtcNow.AddMinutes(31));
+            Require(asks == 3 && text.Visibility == Visibility.Collapsed, "one failure between answers says nothing");
+            card.KeepCurrent(DateTimeOffset.UtcNow.AddMinutes(3));
+            Require(asks == 4 && text.Text == answer, "the second one says what to do");
+            slow = new();
+            card.KeepCurrent(DateTimeOffset.UtcNow.AddMinutes(61));
+            Require(asks == 5 && state.Text == "Asking…" && text.Visibility == Visibility.Collapsed, "an hour later it tries again and says so");
+            Press();
+            Require(asks == 5, "pressing the button meanwhile does not ask twice");
+            slow.SetResult(null);
+            slow = null;
+            Press();
+            Require(asks == 6 && text.Text == answer, "the button asks at once and always answers");
+            answer = null;
+            Press();
+            RenderGlance(Quotas());
+
+            void Press() => ((Microsoft.UI.Xaml.Automation.Provider.IInvokeProvider)new Microsoft.UI.Xaml.Automation.Peers.ButtonAutomationPeer(refresh)).Invoke();
+
+            static void Expired(MetricSubscription reading) => typeof(MetricSubscription).GetProperty("Snapshot")!.SetValue(reading,
+                new MetricSnapshot(reading.MetricId, null, DateTimeOffset.UtcNow, MetricState.Unavailable, MetricConfidence.Unknown,
+                    "Claude.StatusLine.Callback.v1", "callback_expired"));
         }
         MetricSubscription[] Quotas()
         {
