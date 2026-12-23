@@ -62,7 +62,7 @@ public sealed partial class MainWindow : Window
     private RectInt32? _compactBounds;
     private bool _compactSized;
     // What Compact last chose by itself: its place, its size in DIPs and the height of the cards it was for.
-    private (PointInt32 Place, double Width, double Height, double Cards) _compactFit;
+    private (PointInt32 Place, double Width, double Height, double Cards) _compactFit = (default, 0, double.PositiveInfinity, 0);
     private RectInt32? _dashboardBounds;
     private bool _dashboardMaximized;
     private bool _overviewPending;
@@ -607,15 +607,14 @@ public sealed partial class MainWindow : Window
     private void RestoreView()
     {
         if (_installed is not { } prepared) return;
-        if (_saved is { Ai: true }) _workspace = WidgetWorkspace.Ai;
+        var left = _saved is { Ai: true } ? WidgetWorkspace.Ai : WidgetWorkspace.Game;
         if (_saved is { CompactPlace: { } kept }) (_compactBounds, _compactSized) = (new(kept.X, kept.Y, kept.Width, kept.Height), _saved.CompactSized);
         _preferCompact = _saved is { Compact: true };
         // The AI cards need an enabled source, not a row in the layout.
         var ai = EnabledQuotas().IsEmpty ? WorkspaceState(prepared.Ai) : WorkspaceViewState.Configured;
-        var view = WidgetWorkspaceProjection.StartupView(_workspace, WorkspaceState(prepared.Game), ai);
-        _workspace = view ?? _workspace;
+        var view = WidgetWorkspaceProjection.StartupView(left, WorkspaceState(prepared.Game), ai);
+        ChangeWorkspace(view ?? left);
         WorkspacePicker.SelectWorkspace(_workspace);
-        RenderWorkspace();
         if (view is null || !_preferCompact) return;
         ToggleCompact();
         CompactPinButton.IsChecked = _compact && _saved!.Pinned;
@@ -914,8 +913,12 @@ public sealed partial class MainWindow : Window
 
     private void Warn(string warning)
     {
-        // Compact has no room for it.
-        if (_compact) ToggleCompact();
+        // Compact has no room for it. The next start can use Compact again.
+        if (_compact)
+        {
+            ToggleCompact();
+            _preferCompact = true;
+        }
         StorageWarning.Text = warning;
         StorageWarning.Visibility = Visibility.Visible;
     }
