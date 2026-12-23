@@ -117,8 +117,11 @@
                         <ScrollViewer x:Name="OverviewScroll" IsTabStop="False" Margin="0,0,-16,0"
                                       HorizontalScrollBarVisibility="Disabled" VerticalScrollBarVisibility="Auto"
                                       AutomationProperties.Name="Current overview readings">
-                            <StackPanel x:Name="OverviewPanel" VerticalAlignment="Top" Margin="0,0,16,0" />
+                            <!-- The last card needs no gap after it. -->
+                            <StackPanel x:Name="OverviewPanel" VerticalAlignment="Top" Margin="0,0,16,-8" />
                         </ScrollViewer>
+                        <Rectangle x:Name="OverviewMore" Height="32" VerticalAlignment="Bottom" IsHitTestVisible="False" Visibility="Collapsed"
+                                   Fill="{ThemeResource CerithFadeBrush}" />
                     </Grid>
                 </Grid>
                 <!-- The negative margin puts the overlay scrollbar in the window gutter, clear of the values. -->

@@ -10,6 +10,11 @@
             <ResourceDictionary.ThemeDictionaries>
                 <ResourceDictionary x:Key="Light">
                     <SolidColorBrush x:Key="CerithSurfaceBrush" Color="#F3F3F3" />
+                    <!-- Over the last visible line while there is more below it. -->
+                    <LinearGradientBrush x:Key="CerithFadeBrush" StartPoint="0,0" EndPoint="0,1">
+                        <GradientStop Offset="0" Color="#00F3F3F3" />
+                        <GradientStop Offset="1" Color="#F3F3F3" />
+                    </LinearGradientBrush>
                     <SolidColorBrush x:Key="CerithCardBrush" Color="#FFFFFF" />
                     <SolidColorBrush x:Key="CerithCardStrokeBrush" Color="#D6D6D6" />
                     <SolidColorBrush x:Key="CerithTextBrush" Color="#1A1A1A" />
@@ -22,6 +27,11 @@
                 </ResourceDictionary>
                 <ResourceDictionary x:Key="Dark">
                     <SolidColorBrush x:Key="CerithSurfaceBrush" Color="#1C1C1C" />
+                    <!-- Over the last visible line while there is more below it. -->
+                    <LinearGradientBrush x:Key="CerithFadeBrush" StartPoint="0,0" EndPoint="0,1">
+                        <GradientStop Offset="0" Color="#001C1C1C" />
+                        <GradientStop Offset="1" Color="#1C1C1C" />
+                    </LinearGradientBrush>
                     <SolidColorBrush x:Key="CerithCardBrush" Color="#2A2A2A" />
                     <SolidColorBrush x:Key="CerithCardStrokeBrush" Color="#363636" />
                     <SolidColorBrush x:Key="CerithTextBrush" Color="#FFFFFF" />

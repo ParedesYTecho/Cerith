@@ -86,7 +86,9 @@ public sealed partial class QuotaCard : UserControl
             var meter = (QuotaMeter)Meters.Children[i];
             Grid.SetRow(meter, i / columns);
             Grid.SetColumn(meter, i % columns);
-            meter.Apply(card.Meters[i], showStatus: card.Status is null);
+            // Readings beside a larger one share its baseline.
+            meter.VerticalAlignment = card.Meters[0].Lead && i < columns ? VerticalAlignment.Bottom : VerticalAlignment.Top;
+            meter.Apply(card.Meters[i], showStatus: card.Meters[i].Status != card.Status);
         }
     }
 }

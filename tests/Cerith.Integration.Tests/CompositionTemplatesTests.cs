@@ -52,7 +52,7 @@ public sealed class CompositionTemplatesTests
     [TestMethod]
     public void BatteryShortcutAtCapacityWithoutBatteryLeavesTheDraftUnchanged()
     {
-        var original = Enumerable.Range(0, 16).Select(i =>
+        var original = Enumerable.Range(0, MetricComposition.MaximumRows).Select(i =>
             new CompositionRow(CompositionKind.Text, $"fixture.{i}", "0")).ToArray();
         var draft = original.ToList();
 
@@ -215,23 +215,24 @@ public sealed class CompositionTemplatesTests
     [TestMethod]
     public void ATemplateThatCannotFitLeavesTheCurrentDraftAndRestorePointUntouched()
     {
-        var before = Enumerable.Range(1, 14).Select(i =>
+        const int full = MetricComposition.MaximumRows;
+        var before = Enumerable.Range(1, full - 2).Select(i =>
             new CompositionRow(CompositionKind.Text, $"ai.fixture.{i}", "0.0")).ToArray();
         var rows = before.ToList();
         var templates = new CompositionTemplates(rows);
-        Assert.IsNull(templates.PreviewGaming(CompositionTemplates.Pc, 13));
+        Assert.IsNull(templates.PreviewGaming(CompositionTemplates.Pc, full - 3));
         Assert.IsNull(templates.Restore());
         CollectionAssert.AreEqual(before, rows.ToArray());
 
-        rows.RemoveAt(13);
-        Assert.AreEqual(0, templates.PreviewGaming(CompositionTemplates.Gaming, 12));
-        Assert.AreEqual(16, rows.Count);
+        rows.RemoveAt(full - 3);
+        Assert.AreEqual(0, templates.PreviewGaming(CompositionTemplates.Gaming, full - 4));
+        Assert.AreEqual(full, rows.Count);
         var trial = rows.ToArray();
         Assert.IsNull(templates.PreviewGaming(CompositionTemplates.FramePacing, 0));
         CollectionAssert.AreEqual(trial, rows.ToArray());
         Assert.IsNull(templates.PreviewGaming(CompositionTemplates.DefaultGaming, 0));
         CollectionAssert.AreEqual(trial, rows.ToArray());
-        Assert.AreEqual(12, templates.Restore());
+        Assert.AreEqual(full - 4, templates.Restore());
         CollectionAssert.AreEqual(before[..13], rows.ToArray());
     }
 

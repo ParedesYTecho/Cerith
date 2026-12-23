@@ -81,6 +81,7 @@ internal static class MetricLabels
         // The unit beside the number already says FPS.
         "game.fps.display.interval" => "Frame rate",
         "game.fps.display.p01" => "1% low",
+        "game.frametime.display.interval.max" => "Slowest",
         _ when id.Split('.', 3) is { Length: 3 } parts && Sensors.TryGetValue(parts[0] + "." + parts[2], out var sensor) => sensor.InCard,
         _ => Fixed.GetValueOrDefault(id) ?? displayName
     };

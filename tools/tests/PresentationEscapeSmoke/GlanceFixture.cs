@@ -2,6 +2,7 @@
 using System;
 using System.IO;
 using System.Linq;
+using System.Reflection;
 using System.Threading;
 using System.Threading.Tasks;
 using Cerith.Core;
@@ -105,9 +106,10 @@ public sealed partial class MainWindow
         }
         ChangeWorkspace(WidgetWorkspace.Game);
         WorkspacePicker.SelectWorkspace(WidgetWorkspace.Game);
-        foreach (var playing in new[] { false, true })
+        foreach (var scene in new[] { "off", "idle", "playing" })
         {
-            _workspacePolicy = playing ? gaming : _workspacePolicy;
+            var playing = scene == "playing";
+            _workspacePolicy = scene == "off" ? _workspacePolicy : gaming;
             for (int second = 0; second < 40; second++)
                 foreach (var reading in _subscriptions) SeedPc(reading, second, playing);
             foreach (var theme in new[] { ElementTheme.Dark, ElementTheme.Light })
@@ -125,12 +127,13 @@ public sealed partial class MainWindow
                 }
                 var titles = OverviewPanel.Children.Cast<QuotaCard>().Select(card => ((TextBlock)card.FindName("Title")).Text);
                 Require(titles.SequenceEqual(playing ? new[] { "Example Game", "PC", "GPU" } : new[] { "PC", "GPU", "Game" }), "one card per part");
-                Require(((TextBlock)((QuotaCard)OverviewPanel.Children[2]).FindName("StateText")).Text == (playing ? "Fresh" : "Off in Sources"),
-                    "a source that is off says so");
+                Require(((TextBlock)((QuotaCard)OverviewPanel.Children[2]).FindName("StateText")).Text ==
+                    (scene switch { "off" => "Off in Sources", "idle" => "No full-screen game", _ => "Fresh" }), "the last card says what it knows");
+                Require(OverviewMore.Visibility == Visibility.Visible == OverviewScroll.ScrollableHeight > 1, "a fade marks what is below");
                 Require(OverviewPanel.Children.Cast<QuotaCard>().SelectMany(card => ((Grid)card.FindName("Meters")).Children.Cast<QuotaMeter>())
-                    .Count(m => (Polyline)m.FindName("Trace") is { Visibility: Visibility.Visible, Points.Count: 40 }) == 3,
+                    .Count(m => (Grid)m.FindName("Trend") is { Visibility: Visibility.Visible, Opacity: 1 } && ((Polyline)m.FindName("Trace")).Points.Count == 40) == 3,
                     "CPU, RAM and GPU use keep their recent line");
-                if (output is not null) await capture(Root, System.IO.Path.Combine(output, $"Gaming-{(playing ? "playing" : "idle")}-{theme}-{size.Width}x{size.Height}.png"));
+                if (output is not null) await capture(Root, System.IO.Path.Combine(output, $"Gaming-{scene}-{theme}-{size.Width}x{size.Height}.png"));
             }
         }
         // A watch can end through the window's lifetime while the window still holds its token source.
@@ -163,7 +166,7 @@ public sealed partial class MainWindow
             "gpu.0.vram.total.bytes" => (MetricValue.From(12 * GiB), "B", "bytes"),
             "gpu.0.temperature.core" => (MetricValue.From(playing ? 68d : 41), "°C", "temperature"),
             "gpu.0.clock.core" => (MetricValue.From(playing ? 2610d : 420), "MHz", "frequency"),
-            "game.session.application" => (MetricValue.From("Example Game.exe"), null, "identity"),
+            "game.session.application" => (MetricValue.From("Example Game"), null, "text"),
             "game.fps.display.interval" => (MetricValue.From(143.6), "FPS", "rate"),
             "game.fps.display.p01" => (MetricValue.From(97.2), "FPS", "rate"),
             "game.frametime.display.interval" => (MetricValue.From(6.96), "ms", "duration"),
@@ -179,7 +182,9 @@ public sealed partial class MainWindow
         typeof(MetricSubscription).GetProperty(nameof(reading.Descriptor))!.SetValue(reading, descriptor);
         typeof(MetricSubscription).GetProperty(nameof(reading.Snapshot))!.SetValue(reading, snapshot);
         typeof(MetricSubscription).GetProperty(nameof(reading.ConnectionState))!.SetValue(reading, MetricConnectionState.Connected);
-        _installed!.Trends[reading.MetricId.Value].Apply(descriptor, snapshot);
+        // The product's own handlers must feed the recent lines.
+        ((Action<MetricSubscription>)typeof(MetricSubscription).GetField(nameof(reading.Updated), BindingFlags.Instance | BindingFlags.NonPublic)!
+            .GetValue(reading)!)(reading);
     }
 
     private static void Seed(MetricSubscription reading)

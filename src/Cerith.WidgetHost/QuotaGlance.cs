@@ -14,6 +14,8 @@ internal sealed record GlanceMeter(string Label, string Value, string Unit, doub
     // The recent line of a percentage. The time of its last sample makes a longer line a different meter.
     internal MetricSparklineSequence? Trend { get; init; }
     internal DateTimeOffset? TrendAt { get; init; }
+    // The reading a card is about: drawn larger than the ones around it.
+    internal bool Lead { get; init; }
 }
 
 // One enabled source as the AI overview shows it. Status is set when it applies to every meter.
@@ -82,16 +84,17 @@ internal sealed record GlanceCard(string Title, MetricState State, string? Statu
         }
     }
 
-    // Status moves to the card when every meter would repeat it.
+    // The status most meters would repeat moves to the card; only a meter in another state still shows its own.
     internal static GlanceCard From(string title, IReadOnlyList<GlanceMeter> meters)
     {
         if (meters.Count == 0) return Waiting(title);
-        var first = meters[0];
-        var shared = meters.All(m => m.State == first.State && m.Status == first.Status);
+        var common = meters.GroupBy(m => (m.State, m.Status)).MaxBy(g => g.Count())!;
         // Several empty meters with one explanation say no more than the explanation itself.
-        var empty = shared && meters.All(m => m.State is not (MetricState.Fresh or MetricState.Stale or MetricState.Unlimited));
-        return new(title, first.State, shared ? first.Status : null, empty ? [] : meters.ToImmutableArray());
+        if (common.Count() == meters.Count && !HasValue(common.Key.State)) return new(title, common.Key.State, common.Key.Status, []);
+        return new(title, common.Key.State, common.Count() * 2 > meters.Count ? common.Key.Status : null, meters.ToImmutableArray());
     }
+
+    internal static bool HasValue(MetricState state) => state is MetricState.Fresh or MetricState.Stale or MetricState.Unlimited;
 
     internal static GlanceMeter Meter(string title, string label, string format, MetricDescriptor meter, MetricSnapshot reading,
         DateTimeOffset now, double? percent, (string Text, string? Exact, bool Stale)? caption,

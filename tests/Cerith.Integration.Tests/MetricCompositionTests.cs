@@ -39,7 +39,7 @@ public sealed class MetricCompositionTests(TestContext testContext)
     public void IndependentQuotaPagesStayWithinTheLayoutBudgetWithoutExposingPrivateFields()
     {
         var pages = QuotaPreset.Added([], SourcePermissions.Supported);
-        Assert.IsTrue(pages.Sum(p => p.Composition.Rows.Length) > 16);
+        Assert.IsTrue(pages.Sum(p => p.Composition.Rows.Length) > MetricComposition.MaximumRows);
         foreach (var page in pages)
         {
             var rows = page.Composition.Rows;
@@ -237,7 +237,7 @@ public sealed class MetricCompositionTests(TestContext testContext)
         Assert.IsNotNull(runDirectory);
         var fixture = Directory.CreateDirectory(Path.Combine(runDirectory, $"cerith-quota-preview-{Guid.NewGuid():N}"));
         var store = new MetricCompositionStore(Path.Combine(fixture.FullName, "layout.db"));
-        var full = new MetricComposition(Enumerable.Range(0, 16)
+        var full = new MetricComposition(Enumerable.Range(0, MetricComposition.MaximumRows)
             .Select(i => new CompositionRow(CompositionKind.Text, $"test.{i}", "0.0")));
         var pipe = "cerith-preview-" + Guid.NewGuid().ToString("N");
         var page = QuotaPreset.Added([], ["claude-callback"]).Single();
@@ -473,7 +473,7 @@ public sealed class MetricCompositionTests(TestContext testContext)
         Assert.ThrowsExactly<InvalidDataException>(() => new MetricComposition([new(CompositionKind.Text, "x", "0", 0, 1)]));
         Assert.ThrowsExactly<InvalidDataException>(() => new MetricComposition([new(CompositionKind.Bar, "x", "0", 5, 5)]));
         Assert.ThrowsExactly<InvalidDataException>(() => new MetricComposition([new(CompositionKind.Ring, "x", "0", double.MinValue, double.MaxValue)]));
-        Assert.ThrowsExactly<InvalidDataException>(() => new MetricComposition(Enumerable.Repeat(new CompositionRow(CompositionKind.Text, "x", "0"), 17)));
+        Assert.ThrowsExactly<InvalidDataException>(() => new MetricComposition(Enumerable.Repeat(new CompositionRow(CompositionKind.Text, "x", "0"), MetricComposition.MaximumRows + 1)));
     }
 
     [TestMethod]
@@ -499,7 +499,7 @@ public sealed class MetricCompositionTests(TestContext testContext)
     [TestMethod]
     public void AcceptBoundaryRowCountsFormatsAndExactUtf8ByteLimit()
     {
-        foreach (var count in new[] { 1, 16 })
+        foreach (var count in new[] { 1, MetricComposition.MaximumRows })
         {
             var original = new MetricComposition(Enumerable.Range(0, count).Select(index =>
                 new CompositionRow((CompositionKind)(index % 3), new string('é', 128),

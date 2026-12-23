@@ -213,12 +213,15 @@ internal sealed record QuotaPreset(string Grant, string Label, MetricComposition
 
 internal sealed class MetricComposition
 {
+    // Each distinct metric is one pipe connection. A second graphics card, several disks and every AI row fit.
+    internal const int MaximumRows = 32;
+
     internal ImmutableArray<CompositionRow> Rows { get; }
 
     internal MetricComposition(IEnumerable<CompositionRow> rows)
     {
         Rows = rows.ToImmutableArray();
-        if (Rows.Length is < 1 or > 16) throw new InvalidDataException("Composition must have 1–16 rows.");
+        if (Rows.Length is < 1 or > MaximumRows) throw new InvalidDataException($"Composition must have 1–{MaximumRows} rows.");
         foreach (var row in Rows) row.Validate();
     }
 
@@ -301,7 +304,7 @@ internal sealed class MetricComposition
                 !root.GetProperty("version").TryGetInt32(out int version) || version != 1)
                 throw new NotSupportedException("Unsupported composition version.");
             var rows = root.GetProperty("rows");
-            if (rows.ValueKind != JsonValueKind.Array || rows.GetArrayLength() is < 1 or > 16)
+            if (rows.ValueKind != JsonValueKind.Array || rows.GetArrayLength() is < 1 or > MaximumRows)
                 throw new InvalidDataException("Invalid composition row count.");
             var values = new List<CompositionRow>();
             foreach (var element in rows.EnumerateArray())

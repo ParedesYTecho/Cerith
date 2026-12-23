@@ -16,6 +16,7 @@ public sealed class PcGlanceTests
     private readonly Dictionary<string, (MetricDescriptor Descriptor, MetricSnapshot Snapshot)> _readings = [];
     private readonly Dictionary<string, MetricSparklineSequence> _trends = [];
     private readonly HashSet<string> _enabled = ["hardware", "gaming"];
+    private MetricConnectionState _silent = MetricConnectionState.Waiting;
 
     private void Read(string id, MetricValue? value, string? unit, string semantic = "rate", MetricState state = MetricState.Fresh)
     {
@@ -33,8 +34,8 @@ public sealed class PcGlanceTests
     }
 
     private GlanceCard[] Cards(params string[] ids) => PcGlance.Create(ids.Select(id => new CompositionRow(CompositionKind.Text, id, "0.0")),
-        _enabled, id => _readings.TryGetValue(id, out var r) ? r.Descriptor : null,
-        id => _readings.TryGetValue(id, out var r) ? r.Snapshot : null, _trends.GetValueOrDefault, Now).ToArray();
+        _enabled, id => _readings.TryGetValue(id, out var r)
+            ? new(r.Descriptor, r.Snapshot, MetricConnectionState.Connected, _trends.GetValueOrDefault(id)) : new(null, null, _silent), Now).ToArray();
 
     private GlanceCard[] StartingCards() => Cards(WidgetWorkspaceProjection.Create(MetricComposition.Default, WidgetWorkspace.Game)
         .Overview.Select(r => r.Id).ToArray());
@@ -60,7 +61,7 @@ public sealed class PcGlanceTests
         Assert.AreEqual(("6.0", " GB", "of 12.0 GB", 50d), (memory.Value, memory.Unit, memory.Reset, memory.Percent));
         StringAssert.Contains(memory.AccessibleName, "of 12.0 GB");
         Assert.IsNull(cards[1].Meters[2].Percent, "a temperature has no share to draw");
-        Assert.AreEqual(("No game running", 0), (cards[2].Status, cards[2].Meters.Length));
+        Assert.AreEqual(("No full-screen game", 0), (cards[2].Status, cards[2].Meters.Length));
     }
 
     [TestMethod]
@@ -68,12 +69,18 @@ public sealed class PcGlanceTests
     {
         Percent("cpu.total.usage", 36);
         Game(MetricState.Unavailable);
-        Read("game.session.application", MetricValue.From("Example Game.exe"), null, "identity");
-        Assert.AreEqual(("Example Game", 0), (StartingCards()[0].Title, StartingCards()[0].Meters.Length), "before its first frame");
+        // Windows names a process without its extension, so a dot belongs to the name.
+        Read("game.session.application", MetricValue.From("Example.Game"), null, "text");
+        Assert.AreEqual(("Example.Game", 0), (StartingCards()[0].Title, StartingCards()[0].Meters.Length), "before its first frame");
 
         Read("game.fps.display.interval", MetricValue.From(143.6), "FPS");
+        Read("game.frametime.display.interval", MetricValue.From(6.9), "ms");
+        Read("game.frametime.display.interval.max", MetricValue.From(16.7), "ms");
         var game = StartingCards()[0];
-        Assert.AreEqual(("Example Game", "Frame rate", "143.6", " FPS"), (game.Title, game.Meters[0].Label, game.Meters[0].Value, game.Meters[0].Unit));
+        Assert.AreEqual(("Example.Game", "Frame rate", "143.6", " FPS"), (game.Title, game.Meters[0].Label, game.Meters[0].Value, game.Meters[0].Unit));
+        CollectionAssert.AreEqual(new[] { true, false, false, false }, game.Meters.Select(m => m.Lead).ToArray());
+        // The 1% low needs ten seconds of frames: only that reading may say it is not there yet.
+        Assert.AreEqual(("Fresh", "Unavailable"), (game.Status, game.Meters.Single(m => m.Status != game.Status).Status));
 
         Game(MetricState.Stopped);
         Assert.AreEqual("PC", StartingCards()[0].Title);
@@ -83,19 +90,46 @@ public sealed class PcGlanceTests
     public void ASourceThatIsOffSaysSoInsteadOfWaiting()
     {
         _enabled.Remove("gaming");
+        var cards = StartingCards();
+        CollectionAssert.AreEqual(new[] { "Waiting for readings", "Waiting for readings", "Off in Sources" }, cards.Select(c => c.Status).ToArray());
+        Assert.IsTrue(cards.All(c => c.Meters.IsEmpty));
+
+        _silent = MetricConnectionState.Unavailable;
+        CollectionAssert.AreEqual(new[] { "Service not connected", "Service not connected", "Off in Sources" }, StartingCards().Select(c => c.Status).ToArray());
+    }
+
+    [TestMethod]
+    public void AConfiguredReadingThatDoesNotArriveKeepsItsPlaceAndSaysWhy()
+    {
         Percent("cpu.total.usage", 36);
         var cards = StartingCards();
-        Assert.AreEqual("Fresh", cards[0].Status);
-        Assert.AreEqual("Waiting for readings", cards[1].Status, "Hardware is on but has not reported a graphics card");
-        Assert.AreEqual("Off in Sources", cards[2].Status);
-        Assert.IsTrue(cards[1].Meters.IsEmpty && cards[2].Meters.IsEmpty);
+        Assert.IsNull(cards[0].Status, "a card with one reading of two is not simply fresh");
+        Assert.AreEqual(("RAM", "—", "Not reported by this PC", MetricState.Unavailable),
+            (cards[0].Meters[1].Label, cards[0].Meters[1].Value, cards[0].Meters[1].Status, cards[0].Meters[1].State));
+        Assert.AreEqual(("GPU", "Not reported by this PC", 0), (cards[1].Title, cards[1].Status, cards[1].Meters.Length),
+            "sensors are announced together, so a missing graphics card is not on its way");
+
+        // Announced but silent, such as a frame rate two seconds after the last frame.
+        var descriptor = new MetricDescriptor(new("ram.usage"), "RAM", "percentage", MetricValueKind.Double, unit: "%");
+        var quiet = PcGlance.Create(new[] { new CompositionRow(CompositionKind.Text, "ram.usage", "0") }, _enabled,
+            _ => new(descriptor, null, MetricConnectionState.Waiting), Now).Single();
+        Assert.AreEqual("Waiting for readings", quiet.Status);
+    }
+
+    [TestMethod]
+    public void ThePanelLeavesOutRowsThatOnlyExplainAnother()
+    {
+        var rows = WidgetWorkspaceProjection.Create(MetricComposition.Default, WidgetWorkspace.Game).Details;
+        var own = PcGlance.Readings(rows).Select(r => r.Id).ToArray();
+        CollectionAssert.AreEquivalent(new[] { "game.session.application", "gpu.0.vram.total.bytes" }, rows.Select(r => r.Id).Except(own).ToArray());
+        Assert.AreEqual(1, PcGlance.Readings(new[] { new CompositionRow(CompositionKind.Text, "gpu.0.vram.total.bytes", "0") }).Length);
     }
 
     [TestMethod]
     public void AMissingOrImpossibleTotalLeavesTheAmountWithoutABar()
     {
         string[] ids = ["gpu.1.vram.used.bytes", "gpu.1.vram.total.bytes"];
-        Read(ids[0], MetricValue.From(6d * 1024), "B/s", "bytes");
+        Read(ids[0], MetricValue.From(6d * 1024), "B", "bytes");
         Read(ids[1], null, "B", "bytes", MetricState.Error);
         var card = Cards(ids).Single();
         Assert.AreEqual("GPU 1", card.Title);
@@ -106,6 +140,8 @@ public sealed class PcGlanceTests
             Read(ids[1], MetricValue.From(total), "B", "bytes");
             Assert.IsNull(Cards(ids).Single().Meters[0].Percent, $"{total}");
         }
+        Read(ids[1], MetricValue.From(6d * 1024), "B/s", "bytes");
+        Assert.AreEqual((null, null), (Cards(ids).Single().Meters[0].Percent, Cards(ids).Single().Meters[0].Reset), "different units");
         // Alone, a total is a reading like any other.
         Assert.AreEqual("Memory total", Cards(ids[1]).Single().Meters.Single().Label);
     }
@@ -134,6 +170,7 @@ public sealed class PcGlanceTests
     [DataRow(0d, "B", "0 B")]
     [DataRow(1023d, "B", "1023 B")]
     [DataRow(1536d, "B/s", "1.5 KB/s")]
+    [DataRow(1_048_575d, "B", "1.0 MB")]
     [DataRow(17_179_869_184d, "B", "16.0 GB")]
     [DataRow(4_398_046_511_104d, "B", "4.0 TB")]
     public void ByteAmountsUseTheStepsWindowsShows(double bytes, string unit, string expected)

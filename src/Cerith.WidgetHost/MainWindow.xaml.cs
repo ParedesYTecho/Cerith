@@ -91,6 +91,7 @@ public sealed partial class MainWindow : Window
         WorkspacePicker.QuotaRequested += OpenQuota;
         OverviewViewport.SizeChanged += (_, _) => ScheduleOverview();
         OverviewPanel.SizeChanged += (_, _) => ScheduleOverview();
+        OverviewScroll.ViewChanged += (_, _) => ShowMoreBelow();
         Title = "Cerith";
         ExtendsContentIntoTitleBar = true;
         SetTitleBar(TitleDrag);
@@ -303,14 +304,18 @@ public sealed partial class MainWindow : Window
         // Cards shrink while readings are withdrawn; keep the focus of someone already reading them.
         OverviewScroll.IsTabStop = OverviewScroll.ScrollableHeight > 0 || OverviewScroll.XamlRoot is { } root &&
             ReferenceEquals(FocusManager.GetFocusedElement(root), OverviewScroll);
+        ShowMoreBelow();
     }
+
+    private void ShowMoreBelow() => OverviewMore.Visibility = OverviewScroll.ScrollableHeight - OverviewScroll.VerticalOffset > 1
+        ? Visibility.Visible : Visibility.Collapsed;
 
     private IEnumerable<UIElement> PcCards()
     {
         if (_installed is not { } prepared || _workspacePolicy is not { } policy) return Array.Empty<UIElement>();
         var byId = prepared.Subscriptions.ToDictionary(r => r.MetricId.Value, StringComparer.Ordinal);
-        var cards = PcGlance.Create(prepared.Game.Overview, policy.Enabled, id => byId.GetValueOrDefault(id)?.Descriptor,
-            id => byId.GetValueOrDefault(id)?.Snapshot, prepared.Trends.GetValueOrDefault, DateTimeOffset.UtcNow);
+        var cards = PcGlance.Create(prepared.Game.Overview, policy.Enabled, id => byId.GetValueOrDefault(id) is { } held
+            ? new(held.Descriptor, held.Snapshot, held.ConnectionState, prepared.Trends.GetValueOrDefault(id)) : default, DateTimeOffset.UtcNow);
         while (_pcCards.Count < cards.Length) _pcCards.Add(new QuotaCard());
         for (var i = 0; i < cards.Length; i++) _pcCards[i].Apply(cards[i]);
         return _pcCards.Take(cards.Length);
@@ -499,7 +504,7 @@ public sealed partial class MainWindow : Window
     private void BindScreen()
     {
         if (_installed is { } prepared && prepared.View(_workspace).Details is { IsEmpty: false } rows)
-            Screen.Bind(new MetricComposition(rows), _subscriptions, ScreenVisible);
+            Screen.Bind(new MetricComposition(PcGlance.Readings(rows) is { IsEmpty: false } own ? own : rows), _subscriptions, ScreenVisible);
     }
 
     private void UpdateWorkspaceViews()

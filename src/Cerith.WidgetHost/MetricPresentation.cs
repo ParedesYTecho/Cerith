@@ -236,7 +236,9 @@ internal static class MetricPresentation
     {
         string[] steps = ["", "K", "M", "G", "T"];
         var step = 0;
-        for (; Math.Abs(amount) >= 1024 && step < steps.Length - 1; step++) amount /= 1024;
+        // Compare what will be shown: 1023.99 KB would otherwise read "1024.0 KB".
+        for (; step < steps.Length - 1 && Math.Abs(Math.Round(amount, step == 0 ? 0 : Math.Max(0, format.Length - 2))) >= 1024; step++)
+            amount /= 1024;
         return $"{amount.ToString(step == 0 ? "0" : format, CultureInfo.InvariantCulture)} {steps[step]}{unit}";
     }
 
