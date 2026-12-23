@@ -55,6 +55,8 @@ public sealed partial class MainWindow : Window
     private bool _details;
     private const double CompactMargin = 8;
     private WindowState? _saved;
+    // The saved layout is not known yet, so the readers have not started.
+    private bool _loading;
     private bool _compact;
     private bool _preferCompact;
     private RectInt32? _normalBounds;
@@ -110,8 +112,7 @@ public sealed partial class MainWindow : Window
         TitleDrag.SizeChanged += (_, e) => FitWordmark(e.NewSize.Width);
         ApplyCaptionTheme(this);
         Install(Prepare(_active));
-        // The readers start once the saved layout is known. Until then the views already count on them.
-        _readTask = Task.Delay(Timeout.Infinite, _compositionStop!.Token);
+        _loading = true;
         // Before it is shown: otherwise every start flashes a black window of the size Windows chose, or the widget before Compact.
         PlaceAtStart();
         ShowSelection(ReadSources());
@@ -395,7 +396,8 @@ public sealed partial class MainWindow : Window
     // The cards read only while they are on screen. Anything that hides them closes the readers they opened.
     private void SyncGlance()
     {
-        bool wanted = !_closing && _compositionStop is not null && ScreenVisible && GlanceShown;
+        // The cards borrow the readers of the layout, so those start first.
+        bool wanted = !_closing && !_loading && _compositionStop is not null && ScreenVisible && GlanceShown;
         if (wanted && _glanceFor is { } current && ReferenceEquals(current.Policy, _workspacePolicy) &&
             ReferenceEquals(current.Layout, _subscriptions)) return;
         _glanceStop?.Cancel();
@@ -606,21 +608,24 @@ public sealed partial class MainWindow : Window
         ? view.State(policy.State, policy.Enabled, _workspacePolicyConfirmed)
         : WorkspaceViewState.ChooseSources;
 
-    // The view and the mode of the last session, as long as they still have a source.
+    // The view and the mode of the last session. A view without a source gives way to the other one if that has any.
     private void RestoreView()
     {
-        if (_installed is not { } prepared) return;
-        var left = _saved is { Ai: true } ? WidgetWorkspace.Ai : WidgetWorkspace.Game;
+        if (_workspacePolicy is not { } policy) return;
+        ChangeWorkspace(WidgetWorkspaceProjection.Gained(Array.Empty<string>(), policy.Enabled) ??
+            (_saved is { Ai: true } ? WidgetWorkspace.Ai : WidgetWorkspace.Game));
+        WorkspacePicker.SelectWorkspace(_workspace);
         if (_saved is { CompactPlace: { } kept }) (_compactBounds, _compactSized) = (new(kept.X, kept.Y, kept.Width, kept.Height), _saved.CompactSized);
         _preferCompact = _saved is { Compact: true };
-        // The AI cards need an enabled source, not a row in the layout.
-        var ai = EnabledQuotas().IsEmpty ? WorkspaceState(prepared.Ai) : WorkspaceViewState.Configured;
-        var view = WidgetWorkspaceProjection.StartupView(left, WorkspaceState(prepared.Game), ai);
-        ChangeWorkspace(view ?? left);
-        WorkspacePicker.SelectWorkspace(_workspace);
-        if (view is null || !_preferCompact) return;
+        RestoreCompact();
+    }
+
+    // Also once the saved layout is loaded: Compact can have nothing else to show. It has no room for a warning.
+    private void RestoreCompact()
+    {
+        if (!_preferCompact || _compact || StorageWarning.Visibility == Visibility.Visible) return;
         ToggleCompact();
-        CompactPinButton.IsChecked = _compact && _saved!.Pinned;
+        CompactPinButton.IsChecked = _compact && _saved is { Pinned: true };
         ApplyPin();
     }
 
@@ -658,7 +663,6 @@ public sealed partial class MainWindow : Window
         }
         UpdateWorkspaceViews();
         OverviewScroll.ChangeView(null, 0, null, true);
-        UpdateMinimumForScale();
         if (_compact) PlaceCompact(current);
         else Place(_normalBounds ?? current);
         ScheduleOverview();
@@ -676,6 +680,7 @@ public sealed partial class MainWindow : Window
     // Windows rescales a window that crosses to a display with another scale, which is not resizing it.
     private void KeepCompact()
     {
+        if (!Restored) return;
         var now = CurrentBounds;
         _compactSized = Math.Abs(now.Width / _scale - _compactFit.Width) > 1 || Math.Abs(now.Height / _scale - _compactFit.Height) > 1;
         if (_compactSized || AppWindow.Position != _compactFit.Place) _compactBounds = now;
@@ -732,8 +737,9 @@ public sealed partial class MainWindow : Window
 
     private void Place(RectInt32 bounds)
     {
-        // The display where a place was remembered can be gone.
-        var display = _startupDisplay ?? (DisplayArea.GetFromRect(bounds, DisplayAreaFallback.None) is null
+        // The display where a place was remembered can be gone or smaller. The title bar must stay within reach.
+        var title = new PointInt32(bounds.X + bounds.Width / 2, bounds.Y + 24);
+        var display = _startupDisplay ?? (DisplayArea.GetFromPoint(title, DisplayAreaFallback.None) is null
             ? DisplayArea.GetFromRect(bounds, DisplayAreaFallback.Nearest) : null);
         if (display is not null) bounds = Within(display.WorkArea, bounds);
         // Windows rescales a window that crosses to a display with another scale, so cross first and size it there.
@@ -754,6 +760,7 @@ public sealed partial class MainWindow : Window
     {
         if (!_closing && _compositionStop is { } stop)
         {
+            _loading = false;
             WatchPolicyConfirmation();
             _readTask = Task.WhenAll(_subscriptions.Select(s => s.RunAsync(stop.Token)));
             UpdateWorkspaceViews();
@@ -818,36 +825,30 @@ public sealed partial class MainWindow : Window
 
     private void PlaceAtStart()
     {
+        if (_saved is { } saved)
+        {
+            var bounds = new RectInt32(saved.X, saved.Y, saved.Width, saved.Height);
+            var work = DisplayArea.GetFromRect(bounds, DisplayAreaFallback.Nearest).WorkArea;
+            Place(bounds.Width > work.Width || bounds.Height > work.Height ? Within(work, bounds) : bounds);
+            return;
+        }
         UpdateMinimumForScale();
-        if (RestorableState() is { } saved)
-            Place(new(saved.X, saved.Y, saved.Width, saved.Height));
-        else
-            AppWindow.Resize(new SizeInt32(
-                Math.Min((int)Math.Ceiling(420d * _scale), _startupDisplay?.WorkArea.Width ?? int.MaxValue),
-                Math.Min((int)Math.Ceiling(520d * _scale), _startupDisplay?.WorkArea.Height ?? int.MaxValue)));
-    }
-
-    private WindowState? RestorableState()
-    {
-        if (_saved is not { } state || AppWindow.Presenter is not OverlappedPresenter presenter)
-            return null;
-        var bounds = new RectInt32(state.X, state.Y, state.Width, state.Height);
-        if (DisplayArea.GetFromRect(bounds, DisplayAreaFallback.None) is not { } display)
-            return null;
-        return WindowStateStore.FitsWithin(state, presenter.PreferredMinimumWidth ?? 0, presenter.PreferredMinimumHeight ?? 0,
-            display.WorkArea.Width, display.WorkArea.Height) ? state : null;
+        AppWindow.Resize(new SizeInt32(
+            Math.Min((int)Math.Ceiling(420d * _scale), _startupDisplay?.WorkArea.Width ?? int.MaxValue),
+            Math.Min((int)Math.Ceiling(520d * _scale), _startupDisplay?.WorkArea.Height ?? int.MaxValue)));
     }
 
     private WindowState? WindowToSave()
     {
-        if (_compact && Restored) KeepCompact();
+        if (_compact) KeepCompact();
         // A minimized or maximized widget has no place of its own to save, so the last one stays.
         var widget = _compact || OnDashboard ? _normalBounds : Restored ? CurrentBounds : null;
         return (widget is { } at ? new WindowState(at.X, at.Y, at.Width, at.Height, false) : _saved) is not { } state ? null : state with
         {
             Compact = _preferCompact,
             Ai = _workspace == WidgetWorkspace.Ai,
-            Pinned = CompactPinButton.IsChecked == true,
+            // A warning closes Compact, and its pin, only for this session.
+            Pinned = _compact ? CompactPinButton.IsChecked == true : _saved is { Pinned: true },
             CompactPlace = _compactBounds is { } kept ? new(kept.X, kept.Y, kept.Width, kept.Height) : null,
             CompactSized = _compactSized
         };
@@ -908,6 +909,7 @@ public sealed partial class MainWindow : Window
         finally
         {
             SetBusy(false);
+            RestoreCompact();
             // The control that had the focus was off while loading, and Windows rings whatever gets it next.
             if (_compact) ExpandButton.Focus(FocusState.Pointer);
             else if (!WorkspaceAction.Focus(FocusState.Pointer)) SourcesButton.Focus(FocusState.Pointer);
@@ -1043,7 +1045,7 @@ public sealed partial class MainWindow : Window
     private ImmutableArray<QuotaPreset> QuotaPages() => Shows(WidgetWorkspace.Ai) ? EnabledQuotas() : [];
 
     private ImmutableArray<QuotaPreset> EnabledQuotas() =>
-        _workspacePolicy is { } policy && !_readTask.IsCompleted
+        _workspacePolicy is { } policy && (_loading || !_readTask.IsCompleted)
             ? WidgetWorkspaceProjection.QuotaPages(WidgetWorkspace.Ai, policy.State, policy.Enabled, _workspacePolicyConfirmed)
             : [];
 

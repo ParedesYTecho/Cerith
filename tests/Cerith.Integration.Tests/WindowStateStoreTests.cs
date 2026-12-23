@@ -54,14 +54,4 @@ public sealed class WindowStateStoreTests
         Assert.IsNull(WindowStateStore.Parse(WindowStateStore.Serialize(new(0, 0, 1_000_000, 620, false))));
         Assert.IsNotNull(WindowStateStore.Parse(WindowStateStore.Serialize(new(0, 0, 420, 620, false))));
     }
-
-    [TestMethod]
-    public void SizeMustFitBetweenMinimumAndWorkArea()
-    {
-        Assert.IsTrue(WindowStateStore.FitsWithin(new(0, 0, 420, 620, false), 360, 340, 1920, 1040));
-        Assert.IsFalse(WindowStateStore.FitsWithin(new(0, 0, 300, 620, false), 360, 340, 1920, 1040));
-        Assert.IsFalse(WindowStateStore.FitsWithin(new(0, 0, 420, 200, false), 360, 340, 1920, 1040));
-        Assert.IsFalse(WindowStateStore.FitsWithin(new(0, 0, 2500, 620, false), 360, 340, 1920, 1040));
-        Assert.IsFalse(WindowStateStore.FitsWithin(new(0, 0, 420, 1200, false), 360, 340, 1920, 1040));
-    }
 }

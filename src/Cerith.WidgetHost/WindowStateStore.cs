@@ -33,9 +33,6 @@ internal static class WindowStateStore
         static bool HasSize(int width, int height) => width is > 0 and <= MaximumDimension && height is > 0 and <= MaximumDimension;
     }
 
-    internal static bool FitsWithin(WindowState state, int minimumWidth, int minimumHeight, int workWidth, int workHeight) =>
-        state.Width >= minimumWidth && state.Height >= minimumHeight && state.Width <= workWidth && state.Height <= workHeight;
-
     internal static WindowState? Load(string path)
     {
         try { return Parse(File.ReadAllText(path)); }

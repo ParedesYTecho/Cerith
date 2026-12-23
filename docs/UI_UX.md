@@ -409,9 +409,10 @@ All components bind by exact `MetricId` and share one subscription per id.
 The app opens as you left it: the widget's place and size, the Gaming or AI view and, if it was in Compact, its place, the size you chose and its pin. `window.json`, beside the layout database, keeps them when you close the app and when Windows signs out or shuts down.
 
 - The window appears directly in that mode and place ([before and after](assets/start-compact-dark.png)). Compact still grows as its first readings arrive.
-- A widget place that no longer fits a connected display is not restored. Compact opens on the nearest display instead.
+- A place whose title bar is no longer on a display moves into the nearest one and keeps its size. A window larger than the display takes its height or width.
 - When the last view has no source left and the other one does, the other one opens.
-- A minimized or maximized widget keeps the place saved before. A `--secondary-display` start neither uses nor changes the file.
+- A problem with the saved layout or with the service is shown in the widget, even if the last session ended in Compact. The next start opens Compact again.
+- A minimized or maximized window keeps the place saved before. A `--secondary-display` start neither uses nor changes the file.
 
 Startup options: `--theme=system|light|dark`, `--secondary-display` and `--service-path=<exe>` (development: the service is otherwise expected next to the app).
 
@@ -429,7 +430,7 @@ Select **Dashboard** in the footer or the tray menu. The same window grows to ab
 
 The cards grow up to four times their size to fill the window, so they can be read from a distance. Their numbers also start larger than in the widget: 48 for the frame rate, 34 for a percentage with a line, 22 or 24 for the rest. A percentage with a line leads its card and the others stack beside it. The cards use the fewest columns that make them clearly larger: an upright display or a few cards give one wide column, a wide display with many cards gives two. They keep the widget's order, column by column, and recent lines take the height left over in their column. In a window that is too small the cards keep their size and scroll.
 
-The arrow in the title bar, Escape or the tray return to the widget at its earlier place and size. In the same session the dashboard opens again where it was left, maximized if it was; if that display is gone it opens on the nearest one. Its title bar also has Sources, History and Configure metrics. Closing the app there saves the widget's place, never the dashboard's, and the next start opens the widget. A workspace without an enabled source stays out; when neither has one, the widget returns.
+The arrow in the title bar, Escape or the tray return to the widget at its earlier place and size. In the same session the dashboard opens again where it was left, maximized if it was; if that display is gone it opens on the nearest one. Its title bar also has Sources, History and Configure metrics. Closing the app there saves the widget's place, never the dashboard's. A workspace without an enabled source stays out; when neither has one, the widget returns.
 
 The cards use the widget's subscriptions. AI sources outside the layout are read only while their cards are on screen, as in the AI overview; hiding or minimizing the window closes those readers.
 
