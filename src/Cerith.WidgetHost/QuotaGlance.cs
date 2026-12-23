@@ -19,12 +19,15 @@ internal sealed record GlanceMeter(string Label, string Value, string Unit, doub
     internal DateTimeOffset? TrendAt { get; init; }
     // The reading a card is about: drawn larger than the ones around it.
     internal bool Lead { get; init; }
+    // The share left of an allowance, only to order cards. What the source reports is never converted on screen.
+    internal double? Left { get; init; }
 }
 
 // One enabled source as the AI overview shows it. Status is set when it applies to every meter.
 internal sealed record GlanceCard(string Title, MetricState State, string? Status, ImmutableArray<GlanceMeter> Meters)
 {
     internal DateTimeOffset? Newest { get; private init; }
+    internal double? Left => Meters.Min(meter => meter.Left);
     internal CardArea Area { get; init; }
     internal string Glyph { get; init; } = "\uE99A";
 
@@ -51,10 +54,12 @@ internal sealed record GlanceCard(string Title, MetricState State, string? Statu
             if (page.IsResetRow(row) || !page.CanDisplay(row, descriptor(row)) || snapshot(row) is not { } reading) continue;
             var reset = ResetFor(row) is { } date && page.CanDisplay(date, descriptor(date)) && snapshot(date) is { } reported
                 ? Reset(descriptor(date), reported) : null;
+            // What was left before a reset says nothing about now.
+            var renewed = reset?.At is { } at && at <= now && reading.ObservedAt < at;
             var about = descriptor(row)!;
             meters.Add(Meter(page.Label, MetricLabels.Meter(about.Id, about.DisplayName, reading.WindowDuration),
                 about.Unit == "%" ? "0" : "0.##", about, reading, now, MetricPresentation.ReportedPercent(about, reading),
-                reset, timeZone, culture));
+                reset?.Caption, timeZone, culture, renewed));
             if (reading.Value is not null && !(reading.ObservedAt <= newest)) newest = reading.ObservedAt;
         }
         if (meters.Count == 0)
@@ -77,15 +82,14 @@ internal sealed record GlanceCard(string Title, MetricState State, string? Statu
             return null;
         }
 
-        (string Text, string? Exact, bool Stale)? Reset(MetricDescriptor? meter, MetricSnapshot reported)
+        ((string Text, string? Exact, bool Stale) Caption, DateTimeOffset At)? Reset(MetricDescriptor? meter, MetricSnapshot reported)
         {
             if (reported is not { State: MetricState.Fresh or MetricState.Stale, Value: { Kind: MetricValueKind.DateTimeOffset } value })
                 return null;
             var exact = MetricPresentation.Create(new(reported.MetricId, "0", MetricPresentationStyle.QuotaReset),
                 meter, reported, timeZone, culture).ValueDetails!;
-            var left = value.AsDateTimeOffset() - now;
-            return (left > TimeSpan.Zero ? $"resets in {Duration(left)}" : "reset time passed", exact,
-                reported.State == MetricState.Stale);
+            var at = value.AsDateTimeOffset();
+            return ((at > now ? $"resets in {Duration(at - now)}" : "reset time passed", exact, reported.State == MetricState.Stale), at);
         }
     }
 
@@ -103,7 +107,7 @@ internal sealed record GlanceCard(string Title, MetricState State, string? Statu
 
     internal static GlanceMeter Meter(string title, string label, string format, MetricDescriptor meter, MetricSnapshot reading,
         DateTimeOffset now, double? percent, (string Text, string? Exact, bool Stale)? caption,
-        TimeZoneInfo? timeZone = null, CultureInfo? culture = null)
+        TimeZoneInfo? timeZone = null, CultureInfo? culture = null, bool renewed = false)
     {
         var shown = MetricPresentation.Create(new(meter.Id, format, MetricPresentationStyle.Glance), meter, reading, timeZone, culture);
         // The title of the card already says which source this is.
@@ -115,16 +119,18 @@ internal sealed record GlanceCard(string Title, MetricState State, string? Statu
         if (reading.State is MetricState.Fresh or MetricState.Stale && MetricLabels.Balance(meter.Id) is { } balance) unit += " " + balance;
         // An older date must not borrow the freshness of the amount above it.
         if (caption is { } old && old.Stale && reading.State == MetricState.Fresh) caption = old with { Text = old.Text + " · stale" };
-        var low = MetricLabels.Balance(meter.Id) switch
+        // Without a percentage, only a count of zero says how much is left.
+        var left = renewed ? null : MetricLabels.Balance(meter.Id) switch
         {
-            "left" => percent <= LowPercent,
-            "used" => percent >= 100 - LowPercent,
-            _ => false
+            "left" => percent ?? (reading.State is MetricState.Fresh or MetricState.Stale && MetricPresentation.Number(reading) == 0 ? 0 : null),
+            "used" => 100 - percent,
+            _ => null
         };
+        var low = left <= LowPercent;
         var name = $"{title}, {meter.DisplayName}, {number}{unit}, {(low ? "low, " : "")}" +
             (caption is { } extra ? extra.Text + ", " + (extra.Exact is null ? "" : extra.Exact + ", ") : "") +
             $"{status}, {(received ? "Stale, " : "")}{shown.ConfidenceText}";
-        return new(label, number, unit, percent, caption?.Text, caption?.Exact, reading.State, status, name, low);
+        return new(label, number, unit, percent, caption?.Text, caption?.Exact, reading.State, status, name, low) { Left = left };
     }
 
     // Round down: a countdown must not promise more time than the source reported.

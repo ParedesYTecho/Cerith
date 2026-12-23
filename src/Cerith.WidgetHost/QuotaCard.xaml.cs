@@ -33,6 +33,7 @@ public sealed partial class QuotaCard : UserControl
     }
 
     internal bool HasReadings => _shown is { Meters.IsEmpty: false };
+    internal double? Left => _shown?.Left;
     internal bool HasTrend => _shown?.Meters.Any(meter => meter.Trend is not null) == true;
 
     // Each press reads the client once and returns what went wrong, or null. Nothing repeats it.
@@ -155,9 +156,14 @@ public sealed partial class QuotaCard : UserControl
             for (int row = Grid.GetRow(meter), end = row + Grid.GetRowSpan(meter); line && row < end; row++)
                 Meters.RowDefinitions[row].Height = new(1, GridUnitType.Star);
             meter.VerticalAlignment = line ? VerticalAlignment.Stretch : lead && i == 0 || i > 1 && i < beside ? VerticalAlignment.Center
-                : i > 1 && i == beside ? VerticalAlignment.Bottom : VerticalAlignment.Top;
+                : i > 1 && i == beside || !leads && Alike(i, i ^ 1) ? VerticalAlignment.Bottom : VerticalAlignment.Top;
             meter.Apply(card.Meters[i], card.Area, showStatus: card.Meters[i].Status != card.Status, Size(card.Meters[i]));
         }
+
+        // Two meters with the same lines under their names stay level when one of the names needs two lines.
+        bool Alike(int a, int b) => b < count && card.Meters[a] is var one && card.Meters[b] is var other &&
+            (one.Reset is null) == (other.Reset is null) && (one.Percent is null == other.Percent is null || one.Reset is not null) &&
+            one.Status == card.Status && other.Status == card.Status;
 
         // From afar, the numbers a card is about come first, then the allowances, then the details around a larger number.
         double Size(GlanceMeter meter) => !Large ? meter.Lead ? 40 : 18 : meter.Lead ? 48 : meter.Trend is not null ? 34 : beside > 0 ? 22 : 24;

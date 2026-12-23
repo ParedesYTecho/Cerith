@@ -149,7 +149,7 @@ public sealed partial class CompositionDialog : ContentDialog
 
     private void OnFramePacingLayout(object sender, RoutedEventArgs args) =>
         PreviewLayout(CompositionTemplates.FramePacing,
-            "Compact shows FPS and the longest display interval (1 s). Expand for the mean and FPS P1 (10 s). Requires Gaming and PresentMon.");
+            "Only the game: FPS, the longest and the mean display interval (1 s) and FPS P1 (10 s). Requires Gaming and PresentMon.");
 
     private void OnDefaultLayout(object sender, RoutedEventArgs args) =>
         PreviewLayout(CompositionTemplates.DefaultGaming, "Cerith's starting rows for Gaming.");

@@ -6,9 +6,11 @@ using System.Reflection;
 using System.Threading;
 using System.Threading.Tasks;
 using Cerith.Core;
+using Microsoft.UI.Windowing;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Automation;
 using Microsoft.UI.Xaml.Controls;
+using Microsoft.UI.Xaml.Input;
 using Microsoft.UI.Xaml.Shapes;
 using Windows.Foundation;
 
@@ -61,10 +63,7 @@ public sealed partial class MainWindow
         {
             Root.RequestedTheme = theme;
             (Root.Width, Root.Height) = (size.Width, size.Height);
-            var readings = QuotaPages().SelectMany(p => p.Composition.Rows).Select(r => new MetricId(r.Id)).Distinct()
-                .Select(id => _subscriptions.FirstOrDefault(s => s.MetricId == id) ??
-                    new MetricSubscription(id, new MetricConnectionAttempt(), "fixture-never-connected")).ToArray();
-            foreach (var reading in readings) Seed(reading);
+            var readings = Quotas();
             foreach (var (readout, subscription) in _installed!.Overview) readout.Apply(subscription);
             await Layout();
             RenderGlance(readings);
@@ -108,6 +107,7 @@ public sealed partial class MainWindow
                 }
             }
         }
+        await Compact("AI", "Claude Code", "Antigravity CLI", "Codex", "Claude Desktop");
         ChangeWorkspace(WidgetWorkspace.Game);
         WorkspacePicker.SelectWorkspace(WidgetWorkspace.Game);
         foreach (var scene in new[] { "off", "idle", "playing", "few" })
@@ -140,6 +140,7 @@ public sealed partial class MainWindow
                 if (output is not null) await capture(Root, System.IO.Path.Combine(output, $"Gaming-{scene}-{theme}-{size.Width}x{size.Height}.png"));
             }
             if (scene == "off") continue;
+            if (scene != "few") await Compact("Gaming-" + scene, playing ? ["Example Game", "PC", "GPU"] : ["PC", "GPU", "Game"]);
             SetDashboard(true);
             // Without a pointer the hidden window would draw the keyboard focus over the captures.
             BackButton.Focus(FocusState.Pointer);
@@ -148,10 +149,7 @@ public sealed partial class MainWindow
             {
                 Root.RequestedTheme = theme;
                 (Root.Width, Root.Height) = (size.Width, size.Height);
-                var quotas = QuotaPages().SelectMany(p => p.Composition.Rows).Select(r => new MetricId(r.Id)).Distinct()
-                    .Select(id => _subscriptions.FirstOrDefault(s => s.MetricId == id) ??
-                        new MetricSubscription(id, new MetricConnectionAttempt(), "fixture-never-connected")).ToArray();
-                foreach (var reading in quotas) Seed(reading);
+                var quotas = Quotas();
                 for (int i = 0; i < 4; i++)
                 {
                     Root.Measure(size);
@@ -182,6 +180,74 @@ public sealed partial class MainWindow
             ShowOverview();
             Require(sizes.Min() > 18 && Sizes().All(size => size is 18 or 40), "the numbers are larger on the dashboard only");
             DashboardButton.Focus(FocusState.Pointer);
+        }
+        MetricSubscription[] Quotas()
+        {
+            var readings = QuotaPages().SelectMany(p => p.Composition.Rows).Select(r => new MetricId(r.Id)).Distinct()
+                .Select(id => _subscriptions.FirstOrDefault(s => s.MetricId == id) ??
+                    new MetricSubscription(id, new MetricConnectionAttempt(), "fixture-never-connected")).ToArray();
+            foreach (var reading in readings) Seed(reading);
+            return readings;
+        }
+        // At the size it opens with, and at the smallest one.
+        async Task Compact(string scene, params string[] order)
+        {
+            var before = OverviewPanel.Children.ToArray();
+            ToggleCompact();
+            Require(_compact && _glanceStop is null, "compact, without readers");
+            var first = AppWindow.Size;
+            // Changing the view of a hidden window withdraws the readings that a visible one keeps.
+            RenderGlance(Quotas());
+            ShowOverview();
+            FollowCards();
+            Require(scene == "AI" ? AppWindow.Size.Height > first.Height : AppWindow.Size.Equals(first),
+                "it opens around the cards of its view and grows with their first readings");
+            // A visible window starts one line below the area it reports.
+            var opened = new Size(AppWindow.ClientSize.Width / _scale, AppWindow.ClientSize.Height / _scale - 1);
+            var limits = (OverlappedPresenter)AppWindow.Presenter;
+            var smallest = new Size((limits.PreferredMinimumWidth!.Value - AppWindow.Size.Width + AppWindow.ClientSize.Width) / _scale,
+                (limits.PreferredMinimumHeight!.Value - AppWindow.Size.Height + AppWindow.ClientSize.Height) / _scale - 1);
+            foreach (var theme in new[] { ElementTheme.Dark, ElementTheme.Light })
+            foreach (var size in new[] { opened, smallest })
+            {
+                Root.RequestedTheme = theme;
+                (Root.Width, Root.Height) = (size.Width, size.Height);
+                // Without a pointer the hidden window would draw the keyboard focus over the captures.
+                ExpandButton.Focus(FocusState.Pointer);
+                for (int i = 0; i < 3; i++)
+                {
+                    Root.Measure(size);
+                    Root.Arrange(new Rect(0, 0, size.Width, size.Height));
+                    Root.UpdateLayout();
+                    ShowOverview();
+                    await Task.Delay(35);
+                }
+                Require(OverviewPanel.Children.Cast<QuotaCard>().Select(card => ((TextBlock)card.FindName("Title")).Text).SequenceEqual(order),
+                    "what matters most goes first");
+                Require(Header.ActualHeight + Footer.ActualHeight == 0 || Header.Visibility == Visibility.Collapsed && Footer.Visibility == Visibility.Collapsed,
+                    "only the cards are left");
+                Require(size != opened || OverviewScroll.ScrollableHeight == 0 || OverviewPanel.DesiredSize.Height > 360, "it opens as tall as its cards, within reason");
+                Require(OverviewPanel.Children[0].ActualSize.Y <= OverviewViewport.ActualHeight, "the first card is whole even at the smallest size");
+                Require(OverviewScroll.IsTabStop == OverviewScroll.ScrollableHeight > 0, "keyboard scrolling only when needed");
+                if (output is not null) await capture(Root, System.IO.Path.Combine(output, $"Compact-{scene}-{theme}-{size.Width}x{size.Height}.png"));
+            }
+            if (scene == "AI")
+            {
+                // The reading just asked for can bring its card to the front.
+                var (_, asked) = _glanceCards.Single(c => c.Page.Grant == "antigravity-callback");
+                var refresh = (Button)asked.FindName("Refresh");
+                Require(refresh.Focus(FocusState.Keyboard), "its button takes the keyboard");
+                asked.Apply(new("Antigravity CLI", MetricState.Fresh, "Fresh",
+                    [new("Gemini week", "1", " % left", 1, null, null, MetricState.Fresh, "Fresh", "synthetic", Low: true) { Left = 1 }]));
+                ShowOverview();
+                Require(ReferenceEquals(OverviewPanel.Children[0], asked) && ReferenceEquals(FocusManager.GetFocusedElement(Root.XamlRoot), refresh),
+                    "a card keeps the keyboard focus when it changes place");
+            }
+            ToggleCompact();
+            ShowOverview();
+            Require(!_compact && Header.Visibility == Visibility.Visible && Footer.Visibility == Visibility.Visible &&
+                OverviewPanel.Children.ToHashSet().SetEquals(before), "the widget gets its controls back");
+            CompactButton.Focus(FocusState.Pointer);
         }
         double[] Sizes() => OverviewPanel.Children.OfType<QuotaCard>().SelectMany(card => ((Grid)card.FindName("Meters")).Children.Cast<QuotaMeter>())
             .Select(m => ((TextBlock)m.FindName("ValueText")).FontSize).ToArray();

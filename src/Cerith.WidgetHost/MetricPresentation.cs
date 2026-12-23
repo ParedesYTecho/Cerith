@@ -173,10 +173,19 @@ internal static class MetricPresentation
     }
 
     // A bar only for an AI percentage the source actually reported; no value or an Error has none.
+    // Past its own limit a source has a full bar, and the number says by how much.
     internal static double? ReportedPercent(MetricDescriptor? descriptor, MetricSnapshot? snapshot) =>
         descriptor is { Unit: "%" } && descriptor.Id.Value.StartsWith("ai.", StringComparison.Ordinal) &&
-        snapshot is { State: MetricState.Fresh or MetricState.Stale, Value: { Kind: MetricValueKind.Double } value } &&
-        value.AsDouble() is >= 0 and <= 100 and var percent ? percent : null;
+        snapshot is { State: MetricState.Fresh or MetricState.Stale } && Number(snapshot) is >= 0 and var percent
+            ? Math.Min(percent, 100) : null;
+
+    internal static double? Number(MetricSnapshot reading) => reading.Value switch
+    {
+        { Kind: MetricValueKind.Double } value => value.AsDouble(),
+        { Kind: MetricValueKind.Decimal } value => (double)value.AsDecimal(),
+        { Kind: MetricValueKind.Int64 } value => value.AsInt64(),
+        _ => null
+    };
 
     private static string FormatWindow(TimeSpan window)
     {

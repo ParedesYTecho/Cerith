@@ -8,6 +8,7 @@ using Cerith.Core;
 using Microsoft.UI.Windowing;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Media.Imaging;
+using Windows.Graphics;
 using Windows.Graphics.Imaging;
 using Windows.Storage.Streams;
 
@@ -160,7 +161,27 @@ public sealed partial class MainWindow
             Require(Escape() && !OnDashboard);
             Require(_workspace == space && ReferenceEquals(readers, _subscriptions));
         }
+        // Compact opens where the widget is, whole and no taller, until the user gives it a place of its own.
+        var work = DisplayArea.GetFromWindowId(AppWindow.Id, DisplayAreaFallback.Nearest).WorkArea;
+        AppWindow.MoveAndResize(new(work.X + 40, work.Y + work.Height - 100, 380, 345));
         ToggleCompact();
+        Require(AppWindow.Position.X == work.X + 40 && AppWindow.Size.Height <= 345);
+        Require(AppWindow.Position.Y + AppWindow.Size.Height == work.Y + work.Height);
+        ToggleCompact();
+        AppWindow.Move(new(work.X + 90, work.Y + 10));
+        ToggleCompact();
+        Require(AppWindow.Position.Equals(new PointInt32(work.X + 90, work.Y + 10)));
+        var own = new PointInt32(work.X + 200, work.Y + 60);
+        AppWindow.Move(own);
+        ToggleCompact();
+        Require(AppWindow.Position.Equals(new PointInt32(work.X + 90, work.Y + 10)));
+        ToggleCompact();
+        Require(AppWindow.Position.Equals(own));
+        AppWindow.Resize(new(480, 300));
+        var chosen = AppWindow.Size;
+        ToggleCompact();
+        ToggleCompact();
+        Require(_compact && AppWindow.Size.Equals(chosen));
         Selector.Visibility = Visibility.Visible;
         Require(HandlePresentationEscape(false, () => true) && _compact);
         Require(!Escape() && _compact);

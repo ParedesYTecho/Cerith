@@ -28,8 +28,6 @@ public sealed class CompositionTemplatesTests
         CollectionAssert.AreEqual(
             WidgetWorkspaceProjection.Create(MetricComposition.Default, WidgetWorkspace.Game).Details.ToArray(),
             defaultGaming.Rows.ToArray());
-        CollectionAssert.AreEqual(new[] { "game.fps.display.interval", "game.frametime.display.interval" },
-            WidgetWorkspaceProjection.Create(gaming, WidgetWorkspace.Game).Compact.Select(r => r.Id).ToArray());
         foreach (var layout in new[] { pc, gaming })
         {
             Assert.AreEqual(3, layout.Rows.Length);
@@ -40,7 +38,7 @@ public sealed class CompositionTemplatesTests
     }
 
     [TestMethod]
-    public void FramePacingPairsRateWithTheLongestIntervalInCompactWithoutReplacingAiOrEnablingGaming()
+    public void FramePacingPairsRateWithTheLongestIntervalWithoutReplacingAiOrEnablingGaming()
     {
         var saved = MetricComposition.Default;
         var original = saved.Rows.ToArray();
@@ -50,12 +48,10 @@ public sealed class CompositionTemplatesTests
 
         var parsed = MetricComposition.Parse(Encoding.UTF8.GetBytes(new MetricComposition(draft).Serialize()));
         var game = WidgetWorkspaceProjection.Create(parsed, WidgetWorkspace.Game);
-        CollectionAssert.AreEqual(new[] { "game.fps.display.interval", "game.frametime.display.interval.max" },
-            game.Compact.Select(row => row.Id).ToArray());
-        CollectionAssert.AreEqual(new[] { "game.frametime.display.interval", "game.fps.display.p01" },
-            game.Details.Skip(2).Select(row => row.Id).ToArray());
+        CollectionAssert.AreEqual(new[] { "game.fps.display.interval", "game.frametime.display.interval.max",
+            "game.frametime.display.interval", "game.fps.display.p01" }, game.Details.Select(row => row.Id).ToArray());
         // Different precision could make a 6.24 ms peak appear lower than a 6.23 ms mean.
-        Assert.AreEqual(game.Details[2].Format, game.Compact[1].Format);
+        Assert.AreEqual(game.Details[2].Format, game.Details[1].Format);
         CollectionAssert.AreEqual(AiRows(original), AiRows(parsed.Rows));
         var enabled = new HashSet<string> { "codex" };
         Assert.AreEqual(WorkspaceViewState.ChooseSources, game.State(SourcePolicyState.Valid, enabled, true));

@@ -18,6 +18,8 @@ public sealed partial class MainWindow
         Action<MetricSubscription, string, string, double> seed,
         Func<FrameworkElement, string, Task> capture, string? output)
     {
+        // The quota cards need a running reader; this one never reads.
+        _readTask = new TaskCompletionSource().Task;
         Install(Prepare(new MetricComposition([
             new(CompositionKind.Text, "game.fps.display.interval", "0"),
             new(CompositionKind.Text, "game.frametime.display.interval.max", "0.00"),
@@ -33,51 +35,48 @@ public sealed partial class MainWindow
             Root.RequestedTheme = theme;
             ToggleCompact();
             var game = space == WidgetWorkspace.Game;
-            var rows = CompactPanel.Children.OfType<MetricReadout>().ToArray();
-            Require(rows.Length == 2);
             var firstIndex = game ? 0 : 2;
             Apply(0, game ? "Display rate" : "Remaining · five hours", game ? "FPS" : "%", game ? 118 : 75);
             Apply(1, game ? "Longest display interval" : "Remaining · seven days", game ? "ms" : "%", game ? 24.36 : 52);
-
-            await Size(300, 250);
-            Require(CompactShell.ScrollableHeight == 0 && !CompactShell.IsTabStop);
+            await Size(320, 284);
+            if (!game) RenderGlance(_subscriptions.ToArray());
+            await Size(320, 284);
+            Require(OverviewPanel.Children is [QuotaCard { HasReadings: true }]);
+            Require(OverviewScroll.ScrollableHeight == 0 && !OverviewScroll.IsTabStop);
             Require(ExpandButton.Focus(FocusState.Keyboard));
             var fitsDestination = FocusManager.FindNextElement(FocusNavigationDirection.Next, options);
-            Require(fitsDestination is not null && !ReferenceEquals(fitsDestination, CompactShell));
+            Require(fitsDestination is not null && !ReferenceEquals(fitsDestination, OverviewScroll));
             await Capture("fit");
 
-            await Size(260, 170);
-            Require(CompactShell.ScrollableHeight > 0 && CompactShell.IsTabStop);
+            await Size(320, 110);
+            Require(OverviewScroll.ScrollableHeight > 0 && OverviewScroll.IsTabStop);
             Require(Focused(ExpandButton)); // resizing alone does not move focus into the scroller
-            Require(ReferenceEquals(FocusManager.FindNextElement(FocusNavigationDirection.Next, options), CompactShell));
-            var peer = FrameworkElementAutomationPeer.CreatePeerForElement(CompactShell);
-            Require(peer is not null && peer.GetName() == "Compact readings" && peer.GetHelpText().Contains("Escape", StringComparison.Ordinal));
+            Require(ReferenceEquals(FocusManager.FindNextElement(FocusNavigationDirection.Next, options), OverviewScroll));
             await Capture("enter");
 
-            Require(CompactShell.Focus(FocusState.Keyboard) && Focused(CompactShell));
+            Require(OverviewScroll.Focus(FocusState.Keyboard) && Focused(OverviewScroll));
             await Capture("focus");
-            CompactShell.ChangeView(null, CompactShell.ScrollableHeight, null, true);
-            await Size(260, 170);
-            Require(CompactShell.VerticalOffset > 0 && Focused(CompactShell));
+            OverviewScroll.ChangeView(null, OverviewScroll.ScrollableHeight, null, true);
+            await Size(320, 110);
+            Require(OverviewScroll.VerticalOffset > 0 && Focused(OverviewScroll));
             await Capture("bottom");
 
-            await Size(300, 250);
-            Require(CompactShell.ScrollableHeight == 0 && CompactShell.IsTabStop && Focused(CompactShell));
+            await Size(320, 284);
+            Require(OverviewScroll.ScrollableHeight == 0 && OverviewScroll.IsTabStop && Focused(OverviewScroll));
             Require(CompactPinButton.Focus(FocusState.Keyboard));
-            await Size(300, 250);
-            Require(!CompactShell.IsTabStop && Focused(CompactPinButton));
-            await Size(260, 170);
+            await Size(320, 284);
+            Require(!OverviewScroll.IsTabStop && Focused(CompactPinButton));
+            await Size(320, 110);
             Require(Focused(CompactPinButton)); // don't displace a different target
-            Require(CompactShell.Focus(FocusState.Keyboard) && Focused(CompactShell));
+            Require(OverviewScroll.Focus(FocusState.Keyboard) && Focused(OverviewScroll));
             Require(HandlePresentationEscape(false, () => false));
-            Require(!_compact && !CompactShell.IsTabStop && Focused(CompactReturnTarget));
-            Require(!AppWindow.IsVisible && _tray is null && _readTask.IsCompleted);
+            Require(!_compact && Focused(CompactReturnTarget));
+            Require(!AppWindow.IsVisible && _tray is null && _glanceStop is null);
 
             void Apply(int row, string label, string unit, double value)
             {
                 var subscription = _subscriptions[firstIndex + row];
                 seed(subscription, label, unit, value);
-                rows[row].Apply(subscription);
             }
 
             Task Capture(string key) => output is null
@@ -99,6 +98,7 @@ public sealed partial class MainWindow
                 Root.Measure(size);
                 Root.Arrange(new Rect(0, 0, width, height));
                 Root.UpdateLayout();
+                ShowOverview();
                 await Task.Delay(35);
             }
         }
