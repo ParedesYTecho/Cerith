@@ -750,11 +750,11 @@ public sealed partial class MainWindow : Window
             Math.Clamp(bounds.Y, work.Y, work.Y + work.Height - height), width, height);
     }
 
-    private void StartSubscriptions(bool checkPolicy = false)
+    private void StartSubscriptions()
     {
         if (!_closing && _compositionStop is { } stop)
         {
-            if (checkPolicy) WatchPolicyConfirmation();
+            WatchPolicyConfirmation();
             _readTask = Task.WhenAll(_subscriptions.Select(s => s.RunAsync(stop.Token)));
             UpdateWorkspaceViews();
         }
@@ -887,7 +887,7 @@ public sealed partial class MainWindow : Window
             }
             else if (load.State != CompositionLoadState.Missing)
                 Warn("Existing layout cannot be loaded. Its file is preserved; saving disabled.");
-            StartSubscriptions(checkPolicy: true);
+            StartSubscriptions();
         }
         catch (OperationCanceledException) when (_closing) { }
         catch (Exception error)
@@ -902,7 +902,7 @@ public sealed partial class MainWindow : Window
                     _baseline = new(CompositionLoadState.Unreadable, null, null);
                     Warn("Layout load failed; saving disabled.");
                 }
-                StartSubscriptions(checkPolicy: true);
+                StartSubscriptions();
             }
         }
         finally
@@ -989,6 +989,7 @@ public sealed partial class MainWindow : Window
         if (ids is null)
         {
             ShowSelection(ReadSources());
+            WatchPolicyConfirmation();
             return;
         }
         _operation = SaveSourcesAsync(baseline, ids);
@@ -1021,7 +1022,7 @@ public sealed partial class MainWindow : Window
                 UpdateWorkspaceViews();
                 ShowSourceNotice(_workspacePolicyConfirmed ? null : UnappliedSources);
                 // A permissions change can have stopped the readers. A save starts them again.
-                if (_readTask.IsCompleted) StartSubscriptions(checkPolicy: true);
+                if (_readTask.IsCompleted) StartSubscriptions();
                 else WatchPolicyConfirmation();
             }
         }
