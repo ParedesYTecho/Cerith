@@ -408,7 +408,7 @@ All components bind by exact `MetricId` and share one subscription per id.
 
 The app opens as you left it: the widget's place and size, the Gaming or AI view and, if it was in Compact, its place, the size you chose and its pin. `window.json`, beside the layout database, keeps them when you close the app and when Windows signs out or shuts down.
 
-- The window appears directly in that mode and place. Compact still grows as its first readings arrive.
+- The window appears directly in that mode and place ([before and after](assets/start-compact-dark.png)). Compact still grows as its first readings arrive.
 - A widget place that no longer fits a connected display is not restored. Compact opens on the nearest display instead.
 - When the last view has no source left and the other one does, the other one opens.
 - A minimized or maximized widget keeps the place saved before. A `--secondary-display` start neither uses nor changes the file.
