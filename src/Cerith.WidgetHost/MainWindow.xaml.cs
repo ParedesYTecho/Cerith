@@ -107,6 +107,8 @@ public sealed partial class MainWindow : Window
         TitleDrag.SizeChanged += (_, e) => FitWordmark(e.NewSize.Width);
         ApplyCaptionTheme(this);
         Install(Prepare(_active));
+        // Before it is shown: otherwise every start flashes a black window of the size Windows chose.
+        PlaceAtStart();
         Root.Loaded += OnLoaded;
         AppWindow.Closing += OnClosing;
         _tray = new TrayIcon(this, () => _compact, ToggleCompact, ShowHistory,
@@ -779,9 +781,19 @@ public sealed partial class MainWindow : Window
     {
         Root.Loaded -= OnLoaded;
         if (_closing) return;
-        UpdateMinimumForScale();
         if (Root.XamlRoot is { } xamlRoot)
             xamlRoot.Changed += OnXamlRootChanged;
+        // Again, now that the scale of its display is certain.
+        PlaceAtStart();
+        var policy = ReadSources();
+        ShowSelection(policy);
+        StartSupervision();
+        _operation = InitializeAsync();
+    }
+
+    private void PlaceAtStart()
+    {
+        UpdateMinimumForScale();
         var saved = _startupDisplay is null ? RestorableState() : null;
         _preferCompact = saved?.Compact == true;
         if (saved is not null)
@@ -790,10 +802,6 @@ public sealed partial class MainWindow : Window
             AppWindow.Resize(new SizeInt32(
                 Math.Min((int)Math.Ceiling(420d * _scale), _startupDisplay?.WorkArea.Width ?? int.MaxValue),
                 Math.Min((int)Math.Ceiling(520d * _scale), _startupDisplay?.WorkArea.Height ?? int.MaxValue)));
-        var policy = ReadSources();
-        ShowSelection(policy);
-        StartSupervision();
-        _operation = InitializeAsync();
     }
 
     private WindowState? RestorableState()
@@ -868,6 +876,8 @@ public sealed partial class MainWindow : Window
         finally
         {
             SetBusy(false);
+            // The control that had the focus was off while loading, and Windows rings whatever gets it next.
+            if (!WorkspaceAction.Focus(FocusState.Pointer)) SourcesButton.Focus(FocusState.Pointer);
             if (readyToRestore) RestoreCompact();
         }
     }

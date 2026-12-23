@@ -113,7 +113,7 @@ public partial class App
                     throw new InvalidOperationException("Fixture peer not owned by this process; refusing to run");
             }
             guard.Verify(null);
-            var presets = QuotaPreset.Added([], ["codex", "claude-callback", "claude-desktop", "antigravity-callback"]);
+            var presets = QuotaPreset.For(["codex", "claude-callback", "claude-desktop", "antigravity-callback"]);
             if (presets.Length != 4) throw new InvalidDataException("Expected 4 enabled fixture routes");
             foreach (var theme in new[] { ElementTheme.Dark, ElementTheme.Light })
             foreach (var size in resetFormat is not null ? new[] { new Size(360, 340), new Size(360, 480) } :

@@ -21,7 +21,7 @@ public sealed class QuotaGlanceTests
 
     public TestContext TestContext { get; set; } = null!;
 
-    private static QuotaPreset Page(string grant) => QuotaPreset.Added([], [grant]).Single();
+    private static QuotaPreset Page(string grant) => QuotaPreset.For([grant]).Single();
 
     private void Percent(string id, double? value, MetricState state = MetricState.Fresh, int minutesOld = 0,
         TimeSpan? window = null, string source = "synthetic", string? code = null) =>
@@ -189,7 +189,7 @@ public sealed class QuotaGlanceTests
         using var life = CancellationTokenSource.CreateLinkedTokenSource(TestContext.CancellationToken);
         using var bus = new MetricBus(4);
         var server = new NamedPipeMetricServer(pipe, bus, new MetricRegistry()).RunAsync(life.Token);
-        var pages = QuotaPreset.Added([], ["codex", "claude-callback"]);
+        var pages = QuotaPreset.For(["codex", "claude-callback"]);
         var borrowed = new MetricSubscription(new(pages[0].Composition.Rows[0].Id), new MetricConnectionAttempt(), pipe);
         var borrowedRun = borrowed.RunAsync(life.Token);
         MetricSubscription[] seen = [];
@@ -225,7 +225,7 @@ public sealed class QuotaGlanceTests
     [TestMethod]
     public void EveryMeterOfASourceHasItsOwnShortName()
     {
-        foreach (var page in QuotaPreset.Added([], SourcePermissions.Supported))
+        foreach (var page in QuotaPreset.For(SourcePermissions.Supported))
         {
             var names = page.VisibleRows(_ => true).Where(i => !page.IsResetRow(i))
                 .Select(i => MetricLabels.Meter(new(page.Composition.Rows[i].Id), "?", null)).ToArray();

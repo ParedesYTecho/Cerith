@@ -121,7 +121,7 @@ public sealed class AntigravityCallbackTests
     [TestMethod]
     public void PreviewWaitsForActualGroupsAndWithdrawsThemWithoutInventingPercentages()
     {
-        var page = QuotaPreset.Added([], [Route.Grant]).Single();
+        var page = QuotaPreset.For([Route.Grant]).Single();
         var descriptors = Route.Descriptors.ToDictionary(d => d.Id.Value);
         var clock = new Clock();
         var receipts = new StatusLineRelay.Receipts(Route, clock);
@@ -169,7 +169,7 @@ public sealed class AntigravityCallbackTests
     public void ExpiryOnlyHidesOlderRowsOfItsOwnWindowWhenPipesAdvanceSeparately(bool resetFirst)
     {
         const string reset = "ai.antigravity-callback.quota.gemini-weekly.reset";
-        var page = QuotaPreset.Added([], [Route.Grant]).Single();
+        var page = QuotaPreset.For([Route.Grant]).Single();
         var descriptors = Route.Descriptors.ToDictionary(d => d.Id.Value);
         var clock = new Clock();
         var receipts = new StatusLineRelay.Receipts(Route, clock);

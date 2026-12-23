@@ -161,7 +161,6 @@ public sealed class WidgetWorkspaceProjectionTests
     {
         var enabled = Grants("codex", "hardware", "history", "claude-desktop", "opencode-activity",
             "antigravity-callback", "deepseek-balance-import", "antigravity", "mistral-billing");
-        Assert.IsTrue(QuotaPreset.Added(enabled, enabled).IsEmpty, "A no-change save is not an inspection.");
         var available = WidgetWorkspaceProjection.QuotaPages(WidgetWorkspace.Ai, SourcePolicyState.Valid, enabled, true);
         CollectionAssert.AreEqual(new[] { "antigravity-callback", "claude-desktop", "codex", "mistral-billing" },
             available.Select(p => p.Grant).ToArray());

@@ -30,7 +30,7 @@ internal sealed record WidgetWorkspaceProjection(
     internal static ImmutableArray<QuotaPreset> QuotaPages(WidgetWorkspace workspace, SourcePolicyState policy,
         IReadOnlySet<string> enabled, bool confirmed) =>
         workspace == WidgetWorkspace.Ai && policy == SourcePolicyState.Valid && confirmed
-            ? QuotaPreset.Added(Array.Empty<string>(), enabled) : [];
+            ? QuotaPreset.For(enabled) : [];
 
     // These are reusable hints for Sources, not a second permission or dispatch list.
     // Unknown, retired and recording-only grants do not make a workspace ready.

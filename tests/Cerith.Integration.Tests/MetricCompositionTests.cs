@@ -22,23 +22,21 @@ namespace Cerith.Integration.Tests;
 public sealed class MetricCompositionTests(TestContext testContext)
 {
     [TestMethod]
-    public void QuotaPreviewShowsOnlyNewAutomaticGrantsInStableOrder()
+    public void QuotaPagesCoverOnlyAutomaticGrantsInStableOrder()
     {
         string[] selected = ["codex", "hardware", "history", "claude-callback", "antigravity-callback",
             "antigravity", "claude-statusline", "deepseek-balance-import", "untrusted", "codex"];
-        var previews = QuotaPreset.Added(["codex", "zcode"], selected);
-        CollectionAssert.AreEqual(new[] { "antigravity-callback", "claude-callback" },
-            previews.Select(p => p.Grant).ToArray());
-        CollectionAssert.AreEqual(previews.ToArray(), QuotaPreset.Added(["codex"], selected.Reverse()).ToArray());
-        Assert.AreEqual(0, QuotaPreset.Added(selected, selected).Length);
-        Assert.AreEqual(0, QuotaPreset.Added(selected, ["history"]).Length);
-        Assert.AreEqual(0, QuotaPreset.Added([], ["CODEX", "claude", "antigravity-cli", "opencode-activity"]).Length);
+        var pages = QuotaPreset.For(selected);
+        CollectionAssert.AreEqual(new[] { "antigravity-callback", "claude-callback", "codex" }, pages.Select(p => p.Grant).ToArray());
+        CollectionAssert.AreEqual(pages.ToArray(), QuotaPreset.For(selected.Reverse()).ToArray());
+        Assert.AreEqual(0, QuotaPreset.For(["history"]).Length);
+        Assert.AreEqual(0, QuotaPreset.For(["CODEX", "claude", "antigravity-cli", "opencode-activity"]).Length);
     }
 
     [TestMethod]
     public void IndependentQuotaPagesStayWithinTheLayoutBudgetWithoutExposingPrivateFields()
     {
-        var pages = QuotaPreset.Added([], SourcePermissions.Supported);
+        var pages = QuotaPreset.For(SourcePermissions.Supported);
         Assert.IsTrue(pages.Sum(p => p.Composition.Rows.Length) > MetricComposition.MaximumRows);
         foreach (var page in pages)
         {
@@ -111,7 +109,7 @@ public sealed class MetricCompositionTests(TestContext testContext)
             Assert.IsTrue(registry.TryRegister(descriptor));
 
         int checkedResets = 0;
-        foreach (var page in QuotaPreset.Added([], SourcePermissions.Supported))
+        foreach (var page in QuotaPreset.For(SourcePermissions.Supported))
         {
             var rows = page.Composition.Rows;
             var waiting = page.VisibleRows(_ => false);
@@ -141,7 +139,7 @@ public sealed class MetricCompositionTests(TestContext testContext)
     [TestMethod]
     public void OpenCodeGoShowsOnlyTheReportedInstantAndClearsItWhenTheSourceWithdrawsIt()
     {
-        var page = QuotaPreset.Added([], ["opencode-go"]).Single();
+        var page = QuotaPreset.For(["opencode-go"]).Single();
         var now = new DateTimeOffset(2026, 10, 1, 8, 0, 0, TimeSpan.Zero);
         var points = OpenCodeGoQuotaParser.Parse("""
             {"usage":{"rolling":{"percent":0,"resetsAt":"2026-10-01T14:37:05+02:00"},
@@ -163,7 +161,7 @@ public sealed class MetricCompositionTests(TestContext testContext)
     public async Task CopilotAccountResetReachesThePreviewByPipeWithItsOwnLabelAndLocalOffset()
     {
         const string resetId = "ai.github_copilot.quota.account.reset_at";
-        var page = QuotaPreset.Added([], ["github-copilot"]).Single();
+        var page = QuotaPreset.For(["github-copilot"]).Single();
         Assert.IsTrue(page.Composition.Rows.Any(r => r.Id == resetId));
         var row = page.Composition.Rows.Single(r => r.Id == resetId);
         var spec = new MetricPresentationSpec(new MetricId(row.Id), row.Format);
@@ -213,7 +211,7 @@ public sealed class MetricCompositionTests(TestContext testContext)
     [TestMethod]
     public void OnlyTheReportedCounterReplacesItsPercentagePlaceholder()
     {
-        var page = QuotaPreset.Added([], ["antigravity-callback"]).Single();
+        var page = QuotaPreset.For(["antigravity-callback"]).Single();
         var values = new bool[page.Composition.Rows.Length];
         var pending = page.VisibleRows(i => values[i]);
         Assert.AreEqual(4, pending.Length);
@@ -226,7 +224,7 @@ public sealed class MetricCompositionTests(TestContext testContext)
         Assert.AreEqual(second, mixed[1]);
         values[first + 1] = false;
         CollectionAssert.AreEqual(pending.ToArray(), page.VisibleRows(i => values[i]).ToArray());
-        var codex = QuotaPreset.Added([], ["codex"]).Single();
+        var codex = QuotaPreset.For(["codex"]).Single();
         Assert.AreEqual(2, codex.VisibleRows(_ => false).Length);
     }
 
@@ -240,7 +238,7 @@ public sealed class MetricCompositionTests(TestContext testContext)
         var full = new MetricComposition(Enumerable.Range(0, MetricComposition.MaximumRows)
             .Select(i => new CompositionRow(CompositionKind.Text, $"test.{i}", "0.0")));
         var pipe = "cerith-preview-" + Guid.NewGuid().ToString("N");
-        var page = QuotaPreset.Added([], ["claude-callback"]).Single();
+        var page = QuotaPreset.For(["claude-callback"]).Single();
         using var stop = new CancellationTokenSource(TimeSpan.FromSeconds(15));
         using var bus = new MetricBus(1);
         var registry = new MetricRegistry();
@@ -311,7 +309,7 @@ public sealed class MetricCompositionTests(TestContext testContext)
     [DataRow(true)]
     public async Task QuotaInspectionBorrowsTheLiveRowButDrainsOnlyItsOwnReaders(bool revoke)
     {
-        var page = QuotaPreset.Added([], [ClaudeDesktopUsage.Grant]).Single();
+        var page = QuotaPreset.For([ClaudeDesktopUsage.Grant]).Single();
         var pipe = "cerith-inspect-" + Guid.NewGuid().ToString("N");
         using var stop = new CancellationTokenSource(TimeSpan.FromSeconds(15));
         using var dismiss = CancellationTokenSource.CreateLinkedTokenSource(stop.Token);
