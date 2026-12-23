@@ -15,85 +15,97 @@ namespace Cerith.WidgetHost;
 public sealed partial class SourceSelector : UserControl
 {
     private readonly Dictionary<string, CheckBox> _boxes = new(StringComparer.Ordinal);
+    // How to prepare a source, shown under it once it is chosen.
+    private readonly Dictionary<string, Expander> _guides = new(StringComparer.Ordinal);
+    // An old grant is shown only while it is on.
+    private readonly StackPanel _retired = new();
+    private SourcePermissions? _policy;
     internal event Action<string[]?>? Completed;
 
     public SourceSelector()
     {
         InitializeComponent();
-        foreach (var id in SourcePermissions.Supported)
+        foreach (var id in SourcePermissions.Supported.OrderBy(id => id is "hardware" or "gaming" or "history" ? "" : Describe(id).Name, StringComparer.Ordinal))
         {
             var (name, detail) = Describe(id);
-            var text = new StackPanel { Spacing = 2 };
-            text.Children.Add(new TextBlock { Text = name, TextWrapping = TextWrapping.Wrap });
-            text.Children.Add(new TextBlock
-            {
-                Text = detail, Style = (Style)Application.Current.Resources["CerithCaptionTextStyle"], FontSize = 12
-            });
-            var box = new CheckBox
-            {
-                Content = text, HorizontalAlignment = HorizontalAlignment.Stretch,
-                HorizontalContentAlignment = HorizontalAlignment.Stretch, MinWidth = 0, Padding = new Thickness(8, 5, 0, 5)
-            };
+            var box = new CheckBox { Content = new TextBlock { Text = name, TextWrapping = TextWrapping.Wrap }, MinWidth = 0 };
             AutomationProperties.SetAutomationId(box, "Source-" + id);
             AutomationProperties.SetName(box, name);
-            AutomationProperties.SetHelpText(box, detail);
+            AutomationProperties.SetHelpText(box, Group(id) == ImportChoices ? $"{detail} {ImportConsent.Text}" : detail);
             box.Click += (_, _) => DescribeDraft();
             _boxes.Add(id, box);
-            var group = id switch
+            // Beside the text of its own box, so the square stays level with the name.
+            var note = new TextBlock
             {
-                "hardware" or "gaming" or "opencode-activity" or "history" or "antigravity" or ClaudeDesktopUsage.Grant => LocalChoices,
-                _ when ManualQuota.IsCallbackGrant(id) => LocalChoices,
-                _ when ManualQuota.IsGrant(id) => ImportChoices,
-                _ => AccountChoices
+                Text = detail, Style = (Style)Application.Current.Resources["CerithCaptionTextStyle"], FontSize = 12, Margin = new(28, -4, 0, 6)
             };
-            group.Children.Add(box);
-            if (id == "claude-callback") group.Children.Add(ClaudeGuide());
-            if (id == "antigravity-callback") group.Children.Add(AntigravityGuide());
-            if (id == OpenRouterDaily.Grant) group.Children.Add(OpenRouterGuide());
+            note.Tapped += (_, _) =>
+            {
+                if (!box.IsEnabled) return;
+                box.IsChecked = box.IsChecked != true;
+                DescribeDraft();
+            };
+            var row = id == "antigravity" ? _retired : new StackPanel();
+            row.Children.Add(box);
+            row.Children.Add(note);
+            if (Guide(id) is { } steps)
+            {
+                _guides.Add(id, SetupGuide(id + "-guide", "Set up " + name, steps));
+                row.Children.Add(_guides[id]);
+            }
+            Group(id).Children.Add(row);
         }
     }
 
-    private static Expander ClaudeGuide() => SetupGuide("ClaudeGuide", "Claude: Desktop or Code?", """
-        Desktop only? Select Claude Desktop cache and save. No reset times. Samples expire after 30 minutes.
+    private StackPanel Group(string id) => id switch
+    {
+        "hardware" or "gaming" or "history" => PcChoices,
+        "codex" or "cursor" or "github-copilot" or "opencode-activity" or "antigravity" or ClaudeDesktopUsage.Grant => AiChoices,
+        _ when ManualQuota.IsCallbackGrant(id) => AiChoices,
+        _ when ManualQuota.IsGrant(id) => ImportChoices,
+        _ => MoreAiChoices
+    };
 
-        For reset times, select Claude Code and save. Then press Refresh on its card in AI. Needs Claude Code 2.1.273 or later on PATH, signed in from a terminal: the Desktop sign-in is separate.
+    private static string? Guide(string id) => id switch
+    {
+        "claude-callback" => """
+            You need Claude Code 2.1.273 or later on PATH, signed in from a terminal. The sign-in of Claude Desktop does not count.
 
-        Optional automatic updates: only if your status line is free and not managed. In Claude Code settings, use a statusLine object of type "command". Use a trusted full path to Cerith.TelemetryService.exe (forward slashes, no spaces or shell symbols) followed by:
-        --statusline claude-callback
+            After saving, press Refresh on its card in AI for each new reading.
 
-        The command displays no text. Keep Cerith open. Updates can arrive after a response in a trusted project.
-        """);
+            Optional automatic updates, only if your status line is free and not managed: in Claude Code settings, add a statusLine object of type "command". Its command is the trusted full path to Cerith.TelemetryService.exe (forward slashes, no spaces or shell symbols) followed by:
+            --statusline claude-callback
 
-    private static Expander AntigravityGuide() => SetupGuide("AntigravityGuide", "Antigravity: setup and widget IDs", """
-        Select Antigravity CLI and save. Then press Refresh on its card in AI. Needs agy 1.5.29 or later on PATH, signed in. Cerith cannot read the Desktop app's panel.
+            It displays no text and needs Cerith open. Updates can arrive after a response in a trusted project.
+            """,
+        "antigravity-callback" => """
+            You need agy 1.5.29 or later on PATH, signed in. Cerith cannot read the panel of the desktop app.
 
-        Optional automatic updates during interactive CLI sessions: keep any existing custom status line. If the slot is free, in CLI settings, use a statusLine object of type "command" with stack_with_default set to true. Use a trusted full path to Cerith.TelemetryService.exe without spaces or shell symbols followed by:
-        --statusline antigravity-callback
+            After saving, press Refresh on its card in AI for each new reading.
 
-        To keep a pool in your layout, add a Text row with its ID:
+            Optional automatic updates during interactive CLI sessions, only if your status line is free: in the CLI settings, add a statusLine object of type "command" with stack_with_default set to true. Its command is the trusted full path to Cerith.TelemetryService.exe (no spaces or shell symbols) followed by:
+            --statusline antigravity-callback
+            """,
+        OpenRouterDaily.Grant => $"""
+            In Windows Credential Manager > Windows Credentials, add a generic credential:
 
-        ai.antigravity-callback.quota.gemini-5h.remaining
-        ai.antigravity-callback.quota.gemini-weekly.remaining
-        ai.antigravity-callback.quota.3p-5h.remaining
-        ai.antigravity-callback.quota.3p-weekly.remaining
+            Address: {OpenRouterDaily.CredentialTarget}
+            User name: Cerith
+            Password: a regular OpenRouter API key, never a management key.
 
-        For counts or reset times, replace .remaining with .remaining_count or .reset. Missing values are not zero.
-        """);
+            Cerith checks openrouter.ai at most once a minute and never runs a model. Some accounts and endpoints are exempt from this daily allowance.
+            """,
+        "mistral-billing" => """
+            In Windows Credential Manager > Windows Credentials, add a generic credential:
 
-    private static Expander OpenRouterGuide() => SetupGuide("OpenRouterGuide", "OpenRouter: one-time setup", $"""
-        In Windows Credential Manager > Windows Credentials, add a generic credential:
+            Address: Cerith/Mistral/Billing
+            User name: Cerith
+            Password: a Mistral API key with permission to read your organization's usage.
 
-        Address: {OpenRouterDaily.CredentialTarget}
-        User name: Cerith
-        Password: a regular OpenRouter API key, never a management key.
-
-        Select OpenRouter and save. Cerith checks openrouter.ai at most once a minute. It never runs a model.
-
-        See AI > Quotas. To keep it in your layout, add a Text row:
-        {OpenRouterDaily.Remaining.Value}
-
-        This daily allowance is not credit or guaranteed access. Some accounts and endpoints are exempt.
-        """);
+            Cerith checks mistral.ai at most once a minute and never runs a model.
+            """,
+        _ => null
+    };
 
     private static Expander SetupGuide(string id, string title, string instructions)
     {
@@ -113,8 +125,11 @@ public sealed partial class SourceSelector : UserControl
         return guide;
     }
 
-    internal void Open(SourcePermissions policy, bool confirmed)
+    private static Visibility MoreBelow(double scrollable, double offset) => scrollable - offset > 1 ? Visibility.Visible : Visibility.Collapsed;
+
+    internal void Open(SourcePermissions policy, bool confirmed, bool atAi = false)
     {
+        _policy = policy;
         bool editable = policy.State != SourcePolicyState.Invalid;
         foreach (var (id, box) in _boxes)
         {
@@ -123,21 +138,25 @@ public sealed partial class SourceSelector : UserControl
             if (id == "antigravity")
             {
                 // Preserve an old grant until explicitly removed, but never offer it as a new source.
-                box.Visibility = box.IsChecked == true ? Visibility.Visible : Visibility.Collapsed;
+                _retired.Visibility = Chosen(id) ? Visibility.Visible : Visibility.Collapsed;
                 box.IsEnabled = editable && box.IsChecked == true;
             }
         }
         Save.IsEnabled = editable;
         PolicyNote.Text = !editable
-            ? "Cannot read sources.json. It was preserved. Repair it before saving. An earlier service may still be collecting."
-            : confirmed ? "Saved choices loaded here. Changes wait for Save."
-            : "Unconfirmed. A previous service may still collect. Stop older versions and other sessions first.";
-        AutomationProperties.SetHelpText(Summary, editable ? "The draft count excludes recording and retired methods." : PolicyNote.Text);
-        if (editable) DescribeDraft();
-        else Summary.Text = "Saving disabled.";
-        Scroll.ChangeView(null, 0, null, true);
+            ? "Cerith cannot read sources.json. The file was kept; repair it before saving. An earlier service may still be collecting."
+            : confirmed ? "" : "The local service has not confirmed your saved choices. An older Cerith, or one in another Windows session, may still be collecting. Close it first.";
+        PolicyNote.Visibility = PolicyNote.Text.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
+        // A source that is on is never hidden.
+        MoreAi.IsExpanded = _boxes.Keys.Any(id => Chosen(id) && Group(id) == MoreAiChoices);
+        Imports.IsExpanded = _boxes.Keys.Any(id => Chosen(id) && Group(id) == ImportChoices);
+        DescribeDraft();
+        if (!editable) Summary.Text = "Saving is off.";
+        UpdateLayout();
+        // Who comes from the empty AI page finds the plans in sight, unless there is a warning to read first.
+        Scroll.ChangeView(null, atAi && PolicyNote.Text.Length == 0 ? AiTitle.ActualOffset.Y : 0, null, true);
         // At large text sizes the first option can be entirely below the disclosure.
-        AutomationProperties.SetHelpText(Scroll, PolicyNote.Text);
+        AutomationProperties.SetHelpText(Scroll, $"{PolicyNote.Text} {Consent.Text} {AiConsent.Text}".Trim());
         Scroll.Focus(FocusState.Programmatic);
     }
 
@@ -146,13 +165,17 @@ public sealed partial class SourceSelector : UserControl
 
     private void DescribeDraft()
     {
-        var count = _boxes.Count(pair => pair.Value.IsChecked == true && CountsAsSource(pair.Key));
-        var recording = _boxes["history"].IsChecked == true ? "History on" : "No recording";
-        Summary.Text = $"Draft: {count} · {recording}";
+        foreach (var (id, guide) in _guides) guide.Visibility = Chosen(id) ? Visibility.Visible : Visibility.Collapsed;
+        var count = _boxes.Keys.Count(id => Chosen(id) && CountsAsSource(id));
+        Summary.Text = (_boxes.Keys.Any(id => Chosen(id) != _policy!.Enabled.Contains(id)) ? "After saving: " : "") +
+            (count switch { 0 => "No sources on", 1 => "1 source on", _ => $"{count} sources on" }) +
+            (Chosen("history") ? " · Recording history" : " · Not recording");
     }
 
+    private bool Chosen(string id) => _boxes[id].IsChecked == true;
+
     private void OnSave(object sender, RoutedEventArgs args) =>
-        Completed?.Invoke(_boxes.Where(pair => pair.Value.IsChecked == true).Select(pair => pair.Key).ToArray());
+        Completed?.Invoke(SourcePermissions.Supported.Where(Chosen).ToArray());
 
     private void OnCancel(object sender, RoutedEventArgs args) => Completed?.Invoke(null);
 
@@ -163,35 +186,36 @@ public sealed partial class SourceSelector : UserControl
         Completed?.Invoke(null);
     }
 
+    // Every text says what is read, how, and who is contacted, because choosing a source is the consent to it.
     private static (string Name, string Detail) Describe(string id) => id switch
     {
-        "hardware" => ("Hardware", "Read sensors, memory, disks, network counters, battery charge and Windows uptime. Choose which to show in Configure metrics."),
-        "gaming" => ("Gaming", "PresentMon can identify non-game foreground apps."),
-        "opencode-activity" => ("OpenCode activity", "Read local model, provider, time and token counts."),
-        "history" => ("Record local history", "Open or upgrade the database. Save eligible readings. Turning this off keeps past data."),
-        ClaudeDesktopUsage.Grant => ("Claude Desktop cache", "Read cached 5h and 7d remaining percentages. No CLI needed. Account unverified. No network or history."),
-        "antigravity-cli" => ("Antigravity CLI import", "Read a local snapshot only. No CLI, account or network access."),
-        "claude-callback" => ("Claude Code", "5h and 7d plan limits with reset times. Refresh in AI asks your signed-in Claude Code once, and it contacts Anthropic. The status line is optional."),
-        "claude-statusline" => ("Claude status line import", "Read a local snapshot only. No hook or account access."),
-        "muse-import" => ("Muse Code import", "Read a local snapshot only. No CLI, account or network access."),
-        "kimi-snapshot" => ("Kimi Code import", "Read a local snapshot only. No CLI, account or network access."),
-        "antigravity-callback" => ("Antigravity CLI", "Gemini and third-party limits. Refresh in AI asks your signed-in agy CLI once, and it contacts Google. The status line is optional."),
-        "antigravity-statusline" => ("Antigravity status line import", "Read local group percentages or counts. No hook or account access."),
-        "claude-usage-report" => ("Claude weekly report import", "Read a local shared or per-model quota snapshot. No account access."),
-        "deepseek-balance-import" => ("DeepSeek API balance import", "Read private USD or CNY amounts locally. History can keep them. No account access."),
-        "codex" => ("Codex", "Use the ChatGPT sign-in file saved by Codex to request quota from OpenAI. API keys are not supported."),
-        "cursor" => ("Cursor", "Use your Cursor desktop sign-in to request usage from Cursor. Plan limits are for individual plans only."),
-        "antigravity" => ("Antigravity (retired permission)", "No quota is read. Uncheck and save to remove this old permission. No replacement is enabled."),
-        "ark-coding-plan" => ("Ark Coding Plan", "Run Ark CLI with a personal SSO profile. It may contact Ark and renew its session."),
-        "ark-agent-plan" => ("Ark Agent Plan", "Run the signed Ark CLI from the default Windows npm location. It may contact Ark."),
-        "zcode" => ("ZCode", "Use the selected Z.ai or BigModel API key to request coding plan limits."),
-        "github-copilot" => ("GitHub Copilot", "Use GitHub CLI (gh) signed in to github.com to check your account and request quota."),
-        "opencode-go" => ("OpenCode Go", "Use your configured OpenCode Go API key to request quota from OpenCode."),
-        "kiro" => ("Kiro", "Run kiro-cli 3.9.0+ with its existing sign-in. It may contact Kiro. The IDE alone is not enough."),
-        "command-code" => ("Command Code", "Use an API key from the environment or CLI auth file to request quota and plan details from Command Code."),
-        "qoder-cn" => ("Qoder CN", "Run the signed Qoder CN CLI on PATH, not Qoder International. It may contact Qoder."),
-        "mistral-billing" => ("Mistral API and Vibe Code", "Uses the Cerith/Mistral/Billing generic credential from Windows Credential Manager. The API key needs organization usage permission. Reads budgets, never runs a model."),
-        OpenRouterDaily.Grant => ("OpenRouter free models", "Check daily requests left (UTC) with OpenRouter using a dedicated Windows credential. Not credits or guaranteed access."),
+        "hardware" => ("Hardware", "CPU, graphics card, memory, disks, network, battery and uptime."),
+        "gaming" => ("Gaming", "FPS and frame times of full-screen games, through PresentMon. It can also see which other app is in front."),
+        "history" => ("Record local history", "Saves the readings of your sources, and which games you play and when, in a database on this PC. It may upgrade an older one. Turning it off keeps past data."),
+        "opencode-activity" => ("OpenCode activity", "Model, provider, time and token counts, read from its database on this PC."),
+        ClaudeDesktopUsage.Grant => ("Claude Desktop", "5-hour and weekly percentages the app saved on this PC in the last 30 minutes. No reset times, network or history. Cerith cannot check whose account they belong to."),
+        "claude-callback" => ("Claude Code", "5-hour and weekly limits with reset times. Refresh on its card asks your signed-in Claude Code once, and it contacts Anthropic."),
+        "antigravity-callback" => ("Antigravity CLI", "Limits of Gemini and other models with reset times. Refresh on its card asks your signed-in CLI (agy) once, and it contacts Google."),
+        "codex" => ("Codex", "Plan limits with reset times. Uses the ChatGPT sign-in file saved by Codex to ask OpenAI. API keys are not supported."),
+        "cursor" => ("Cursor", "Usage of individual plans. Uses the sign-in of the Cursor app to ask Cursor's servers."),
+        "github-copilot" => ("GitHub Copilot", "Plan quota. Uses GitHub CLI (gh), signed in to github.com, to check your account and ask GitHub."),
+        "antigravity" => ("Antigravity (retired permission)", "Nothing is read. Turn it off and save to remove this old permission. No replacement is enabled."),
+        "ark-coding-plan" => ("Ark Coding Plan", "Plan limits. Runs the Ark CLI every 30 seconds with a personal SSO profile. It may contact Ark and renew its session."),
+        "ark-agent-plan" => ("Ark Agent Plan", "Plan limits. Runs the signed Ark CLI from the default Windows npm location every minute. It may contact Ark."),
+        "zcode" => ("ZCode", "Coding plan limits. Uses the selected Z.ai or BigModel API key to ask that service."),
+        "opencode-go" => ("OpenCode Go", "Plan quota. Uses your configured OpenCode Go API key to ask OpenCode."),
+        "kiro" => ("Kiro", "Credits left in your plan. Runs kiro-cli 3.9.0 or later every minute with its existing sign-in. It may contact Kiro. The IDE alone is not enough."),
+        "command-code" => ("Command Code", "Quota and plan. Uses an API key from the environment or the CLI's file to ask Command Code."),
+        "qoder-cn" => ("Qoder CN", "Credits left in your plan. Runs the signed Qoder CN CLI on PATH every 5 minutes. It may contact Qoder. Not for Qoder International."),
+        "mistral-billing" => ("Mistral API and Vibe Code", "Budgets of your organization. Asks Mistral with an API key you save in Windows."),
+        OpenRouterDaily.Grant => ("OpenRouter free models", "Free requests left today (UTC), not credits or guaranteed access. Asks OpenRouter with an API key you save in Windows."),
+        "antigravity-cli" => ("Antigravity CLI import", "Quota groups from the CLI."),
+        "antigravity-statusline" => ("Antigravity status line import", "Percentages or counts per group."),
+        "claude-statusline" => ("Claude status line import", "Shared plan limits."),
+        "claude-usage-report" => ("Claude weekly report import", "Shared or per-model weekly limits."),
+        "muse-import" => ("Muse Code import", "Percentage used in each limit window."),
+        "kimi-snapshot" => ("Kimi Code import", "Percentage used in each limit window."),
+        "deepseek-balance-import" => ("DeepSeek API balance import", "Private amounts in USD or CNY. Record local history can keep them."),
         _ => throw new InvalidOperationException("Missing source disclosure.")
     };
 }

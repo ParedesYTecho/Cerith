@@ -22,6 +22,7 @@ namespace Cerith.WidgetHost;
 public sealed partial class MainWindow : Window
 {
     private const string UnconfirmedSources = "The service has not confirmed these choices. Stop any older version or other session.";
+    private const string UnappliedSources = "Saved, but not applied yet: Cerith may still read your earlier choices. Close any older version or other session of Cerith.";
     private readonly MetricCompositionStore _store = new(MetricCompositionStore.DefaultPath);
     private readonly CancellationTokenSource _lifetime = new();
     private CancellationTokenSource? _compositionStop;
@@ -102,9 +103,13 @@ public sealed partial class MainWindow : Window
         Title = "Cerith";
         ExtendsContentIntoTitleBar = true;
         SetTitleBar(TitleDrag);
+        // As tall as the title row, so the buttons of Windows stand level with those of Cerith.
+        AppWindow.TitleBar.PreferredHeightOption = TitleBarHeightOption.Tall;
         TitleDrag.SizeChanged += (_, e) => FitWordmark(e.NewSize.Width);
         ApplyCaptionTheme(this);
         Install(Prepare(_active));
+        // Before it is shown: otherwise every start flashes a black window of the size Windows chose.
+        PlaceAtStart();
         Root.Loaded += OnLoaded;
         AppWindow.Closing += OnClosing;
         _tray = new TrayIcon(this, () => _compact, ToggleCompact, ShowHistory,
@@ -237,13 +242,13 @@ public sealed partial class MainWindow : Window
 
     private bool CanShowWorkspace => CanShow(_workspace);
 
-    private bool CanShow(WidgetWorkspace workspace) => _installed?.View(workspace) is { Details.IsEmpty: false } view &&
-        _workspacePolicy?.Enabled.Any(SourceSelector.CountsAsSource) == true &&
-        WorkspaceState(view) != WorkspaceViewState.ConfigureMetrics;
+    // The saved choices include a source for a row of this view. Without one it stays out of the dashboard and Compact.
+    private bool HasSource(WidgetWorkspace workspace) => _installed?.View(workspace) is { Details.IsEmpty: false } view &&
+        WorkspaceState(view) is WorkspaceViewState.Configured or WorkspaceViewState.ConfirmSources;
 
-    // The dashboard shows both workspaces at once. One without any enabled source stays out of it, and out of Compact.
-    private bool HasSource(WidgetWorkspace workspace) =>
-        CanShow(workspace) && WorkspaceState(_installed!.View(workspace)) != WorkspaceViewState.ChooseSources;
+    // The cards of the PC keep their place while the service confirms the choices. In AI nothing is shown until then.
+    private bool CanShow(WidgetWorkspace workspace) =>
+        HasSource(workspace) && (workspace == WidgetWorkspace.Game || _workspacePolicyConfirmed);
 
     // Compact has no room for the warning that the service has not confirmed the choices, so it waits for it.
     private bool CanCompact => _workspacePolicyConfirmed && HasSource(_workspace) ||
@@ -302,7 +307,7 @@ public sealed partial class MainWindow : Window
     private void ShowOverview()
     {
         if (!OverviewShown) return;
-        var pc = Shows(WidgetWorkspace.Game) && (!OnDashboard || HasSource(WidgetWorkspace.Game)) ? PcCards().ToArray() : Array.Empty<UIElement>();
+        var pc = Shows(WidgetWorkspace.Game) && CanShow(WidgetWorkspace.Game) ? PcCards().ToArray() : Array.Empty<UIElement>();
         var content = Shows(WidgetWorkspace.Ai) ? pc.Concat(AiCards()).ToArray() : pc;
         foreach (var card in content.OfType<QuotaCard>()) card.Large = OnDashboard;
         OverviewPanel.Fill(OnDashboard ? OverviewViewport.ActualHeight : 0);
@@ -361,7 +366,7 @@ public sealed partial class MainWindow : Window
         // Compact shows few of them without scrolling, so the sources closest to a limit go before the others.
         return _glanceCards.OrderBy(c => c.Card.HasReadings ? 0 : 1).ThenBy(c => _compact ? c.Card.Left ?? double.MaxValue : 0)
             .Select(c => (UIElement)c.Card)
-            .Concat((OnDashboard ? HasSource(WidgetWorkspace.Ai) : CanShow(WidgetWorkspace.Ai))
+            .Concat(CanShow(WidgetWorkspace.Ai)
                 ? _installed!.Overview.Select(o => o.Element).Where(r => !covered.Contains(r.MetricId.Value)) : Array.Empty<MetricReadout>());
     }
 
@@ -552,30 +557,33 @@ public sealed partial class MainWindow : Window
         bool showReadings = CanShowWorkspace;
         bool game = _workspace == WidgetWorkspace.Game;
         var guidance = _installed is { } prepared ? WorkspaceState(prepared.View(_workspace)) : WorkspaceViewState.ChooseSources;
-        var hint = guidance switch
+        var (title, hint, action) = guidance switch
         {
-            WorkspaceViewState.ChooseSources => "In Sources, enable " +
-                (game ? "Hardware or Gaming" : "an AI source") +
-                ". Use Cerith's Save and restart. Only reported readings appear.",
-            WorkspaceViewState.CheckSources => "Open Sources to check the saved choices.",
-            WorkspaceViewState.ConfirmSources => "Waiting for the local service to confirm your sources.",
-            WorkspaceViewState.ConfigureMetrics when _baseline.State is CompositionLoadState.Missing or CompositionLoadState.Valid
-                => "Open Configure metrics to add readings to this workspace.",
-            WorkspaceViewState.ConfigureMetrics => "The saved layout could not be edited. Its file was preserved.",
-            _ => ""
+            WorkspaceViewState.ChooseSources when game =>
+                ("See your PC and your games", "Turn on Hardware or Gaming. Cerith reads only what you choose.", "Choose sources"),
+            WorkspaceViewState.ChooseSources =>
+                ("See what is left of your AI plans", "Turn on the plans you use. Cerith reads only what you choose.", "Choose sources"),
+            WorkspaceViewState.CheckSources =>
+                ("Your sources need attention", "Cerith cannot read your saved choices. Open Sources to see why.", "Open Sources"),
+            WorkspaceViewState.ConfirmSources =>
+                ("Almost ready", "Waiting for the local service to confirm your sources.", ""),
+            _ when _baseline.State is not (CompositionLoadState.Missing or CompositionLoadState.Valid) =>
+                ("Nothing to show here", "The saved layout cannot be edited. Its file was kept.", ""),
+            // Every plan has a card. Activity and imports do not.
+            _ when !game => ("One more step", "The sources you turned on have no card of their own. Choose their readings in Configure metrics.", "Configure metrics"),
+            _ => ("Nothing to show here", _installed?.View(_workspace).Details.IsEmpty == false
+                ? "The metrics of this view belong to sources that are off." : "This view has no metrics yet.", "Configure metrics")
         };
         var quotas = QuotaPages();
         bool glance = GlanceShown;
-        if (guidance == WorkspaceViewState.ConfigureMetrics && _installed?.View(_workspace).Details.IsEmpty == false)
-            hint = "Your layout only contains readings from disabled sources. " + hint;
         WorkspacePicker.SetQuotas(quotas);
         WorkspacePicker.Visibility = OnDashboard ? Visibility.Collapsed : Visibility.Visible;
         WorkspacePicker.IsEnabled = !_closing && !_busy;
-        WorkspaceTitle.Text = game ? "Gaming performance" : "AI quota and activity";
-        WorkspaceHint.Text = _compact ? "No readings to show. Expand to choose sources or edit metrics." : hint;
-        WorkspaceStatus.Text = guidance == WorkspaceViewState.ChooseSources ? hint : "";
-        WorkspaceStatus.Visibility = !OnDashboard && showReadings && WorkspaceStatus.Text.Length > 0
-            ? Visibility.Visible : Visibility.Collapsed;
+        WorkspaceTitle.Text = title;
+        WorkspaceHint.Text = _compact ? "Expand to choose sources or metrics." : hint;
+        WorkspaceAction.Content = action;
+        WorkspaceAction.Visibility = action.Length > 0 && !_compact ? Visibility.Visible : Visibility.Collapsed;
+        WorkspaceAction.IsEnabled = !_closing && !_busy;
         SourceIntro.Visibility = !OnDashboard && !showReadings && !glance ? Visibility.Visible : Visibility.Collapsed;
         DetailsView.Visibility = DetailsShown ? Visibility.Visible : Visibility.Collapsed;
         OverviewView.Visibility = OverviewShown ? Visibility.Visible : Visibility.Collapsed;
@@ -719,17 +727,17 @@ public sealed partial class MainWindow : Window
             Math.Clamp(bounds.Y, work.Y, work.Y + work.Height - height), width, height);
     }
 
-    private void StartSubscriptions(bool checkStartupPolicy = false)
+    private void StartSubscriptions()
     {
         if (!_closing && _compositionStop is { } stop)
         {
-            if (checkStartupPolicy) WatchStartupPolicyConfirmation(IsConfirmed);
+            WatchPolicyConfirmation();
             _readTask = Task.WhenAll(_subscriptions.Select(s => s.RunAsync(stop.Token)));
             UpdateWorkspaceViews();
         }
     }
 
-    private void WatchStartupPolicyConfirmation(Func<SourcePermissions, bool> confirm)
+    private void WatchPolicyConfirmation()
     {
         if (_workspacePolicyConfirmed || _workspacePolicy is not { State: SourcePolicyState.Valid } policy) return;
         var readers = _subscriptions;
@@ -745,10 +753,10 @@ public sealed partial class MainWindow : Window
             }
             if (reader.ConnectionState == MetricConnectionState.Unavailable) checkedReaders.Remove(reader);
             // Waiting can also mean an expired frame. Check each accepted connection once.
-            if (reader.ConnectionState != MetricConnectionState.Waiting || !checkedReaders.Add(reader) || !confirm(policy)) return;
+            if (reader.ConnectionState != MetricConnectionState.Waiting || !checkedReaders.Add(reader) || !IsConfirmed(policy)) return;
             Detach();
             _workspacePolicyConfirmed = true;
-            if (SourceNotice.Text == UnconfirmedSources) ShowSourceNotice(null);
+            if (SourceNotice.Text is UnconfirmedSources or UnappliedSources) ShowSourceNotice(null);
             // Do not move or activate the window after the user has started interacting.
             UpdateWorkspaceViews();
         }
@@ -776,9 +784,19 @@ public sealed partial class MainWindow : Window
     {
         Root.Loaded -= OnLoaded;
         if (_closing) return;
-        UpdateMinimumForScale();
         if (Root.XamlRoot is { } xamlRoot)
             xamlRoot.Changed += OnXamlRootChanged;
+        // Again, now that the scale of its display is certain.
+        PlaceAtStart();
+        var policy = ReadSources();
+        ShowSelection(policy);
+        StartSupervision();
+        _operation = InitializeAsync();
+    }
+
+    private void PlaceAtStart()
+    {
+        UpdateMinimumForScale();
         var saved = _startupDisplay is null ? RestorableState() : null;
         _preferCompact = saved?.Compact == true;
         if (saved is not null)
@@ -787,10 +805,6 @@ public sealed partial class MainWindow : Window
             AppWindow.Resize(new SizeInt32(
                 Math.Min((int)Math.Ceiling(420d * _scale), _startupDisplay?.WorkArea.Width ?? int.MaxValue),
                 Math.Min((int)Math.Ceiling(520d * _scale), _startupDisplay?.WorkArea.Height ?? int.MaxValue)));
-        var policy = ReadSources();
-        ShowSelection(policy);
-        StartSupervision();
-        _operation = InitializeAsync();
     }
 
     private WindowState? RestorableState()
@@ -843,7 +857,7 @@ public sealed partial class MainWindow : Window
             }
             else if (load.State != CompositionLoadState.Missing)
                 Warn("Existing layout cannot be loaded. Its file is preserved; saving disabled.");
-            StartSubscriptions(checkStartupPolicy: true);
+            StartSubscriptions();
             readyToRestore = load.State is CompositionLoadState.Missing or CompositionLoadState.Valid;
         }
         catch (OperationCanceledException) when (_closing) { }
@@ -859,12 +873,14 @@ public sealed partial class MainWindow : Window
                     _baseline = new(CompositionLoadState.Unreadable, null, null);
                     Warn("Layout load failed; saving disabled.");
                 }
-                StartSubscriptions(checkStartupPolicy: true);
+                StartSubscriptions();
             }
         }
         finally
         {
             SetBusy(false);
+            // The control that had the focus was off while loading, and Windows rings whatever gets it next.
+            if (!WorkspaceAction.Focus(FocusState.Pointer)) SourcesButton.Focus(FocusState.Pointer);
             if (readyToRestore) RestoreCompact();
         }
     }
@@ -911,13 +927,21 @@ public sealed partial class MainWindow : Window
         SourceNotice.Visibility = message is null ? Visibility.Collapsed : Visibility.Visible;
     }
 
-    private void OnSources(object sender, RoutedEventArgs args)
+    private void OnWorkspaceAction(object sender, RoutedEventArgs args)
+    {
+        if (_installed is { } prepared && WorkspaceState(prepared.View(_workspace)) == WorkspaceViewState.ConfigureMetrics) OnConfigure(sender, args);
+        else OpenSources(_workspace == WidgetWorkspace.Ai);
+    }
+
+    private void OnSources(object sender, RoutedEventArgs args) => OpenSources(atAi: false);
+
+    private void OpenSources(bool atAi)
     {
         if (_closing || _busy) return;
         _editingSources = ReadSources();
         ShowNormalShell(false);
         Selector.Visibility = Visibility.Visible;
-        Selector.Open(_editingSources, IsConfirmed(_editingSources));
+        Selector.Open(_editingSources, IsConfirmed(_editingSources), atAi);
     }
 
     private void FinishSources(string[]? ids)
@@ -930,6 +954,7 @@ public sealed partial class MainWindow : Window
         if (ids is null)
         {
             ShowSelection(ReadSources());
+            WatchPolicyConfirmation();
             return;
         }
         _operation = SaveSourcesAsync(baseline, ids);
@@ -937,6 +962,11 @@ public sealed partial class MainWindow : Window
 
     private async Task SaveSourcesAsync(SourcePermissions baseline, string[] ids)
     {
+        if (!OnDashboard && WidgetWorkspaceProjection.Gained(baseline.Enabled, ids) is { } view)
+        {
+            ChangeWorkspace(view);
+            WorkspacePicker.SelectWorkspace(view);
+        }
         SetBusy(true);
         bool saved = false;
         try
@@ -948,26 +978,25 @@ public sealed partial class MainWindow : Window
             if (!IsConfirmed(policy)) SingleInstance.Signal(SingleInstance.ServiceName);
             if (_closing) return;
             ShowSelection(policy);
-            ShowSourceNotice("Saved. Waiting for the service; previous collection may continue.");
+            ShowSourceNotice("Saved. Applying your choices…");
             for (var attempt = 0; attempt < 40 && !IsConfirmed(policy); attempt++)
                 await Task.Delay(250, _lifetime.Token);
             if (!_closing)
             {
-                var confirmed = IsConfirmed(policy);
-                _workspacePolicyConfirmed = confirmed;
+                _workspacePolicyConfirmed = IsConfirmed(policy);
                 UpdateWorkspaceViews();
-                ShowSourceNotice(confirmed
-                    ? "This session loaded your choices. Readings depend on availability."
-                    : "Saved but unconfirmed. Previous collection may continue. Stop older pairs and restart Cerith.");
-                if (confirmed) await PreviewQuotasAsync(policy, QuotaPreset.Added(baseline.Enabled, policy.Enabled));
+                ShowSourceNotice(_workspacePolicyConfirmed ? null : UnappliedSources);
+                // A permissions change can have stopped the readers. A save starts them again.
+                if (_readTask.IsCompleted) StartSubscriptions();
+                else WatchPolicyConfirmation();
             }
         }
         catch (OperationCanceledException) when (_closing) { }
         catch (Exception)
         {
             if (!_closing) ShowSourceNotice(saved
-                ? "Saved but unconfirmed. Previous collection may continue. Restart both processes."
-                : "Could not save. Previous choices may still apply. Reopen Sources to check the file.");
+                ? "Saved, but not applied yet: Cerith may still read your earlier choices. Restart Cerith."
+                : "Your choices could not be saved. Open Sources to see which ones apply.");
         }
         finally
         {
@@ -1003,7 +1032,7 @@ public sealed partial class MainWindow : Window
         }
     }
 
-    private async Task PreviewQuotasAsync(SourcePermissions saved, ImmutableArray<QuotaPreset> pages, int? selected = null)
+    private async Task PreviewQuotasAsync(SourcePermissions saved, ImmutableArray<QuotaPreset> pages, int selected)
     {
         // A failed check ends this inspection even if the same grants reappear while a page drains.
         bool valid = true;
@@ -1011,35 +1040,21 @@ public sealed partial class MainWindow : Window
             current.Enabled.SetEquals(saved.Enabled) && IsConfirmed(saved);
         bool Visible() => AppWindow.IsVisible &&
             AppWindow.Presenter is not OverlappedPresenter { State: OverlappedPresenterState.Minimized };
-        bool inspecting = selected.HasValue;
-        if (!inspecting && !Confirmed()) return;
-        if (!inspecting && (pages.IsEmpty || _compact || !Visible()))
-        {
-            // A prior preview may have stopped on a permissions change. A confirmed re-save
-            // can reconnect the layout without requiring an artificial off/on toggle.
-            if (_readTask.IsCompleted) StartSubscriptions();
-            return;
-        }
-
-        // Saving sources can restart the service. Only an explicit inspection can borrow
-        // readers from the existing layout and keep its trends and session alerts running.
-        var restore = inspecting ? null : Prepare(_active);
         ShowNormalShell(false);
         AppWindow.Changed += OnWindowChanged;
         try
         {
-            if (!inspecting) await StopSubscriptions();
-            if (_closing || !Visible() || !Confirmed()) return;
+            if (!Visible() || !Confirmed()) return;
             QuotaPreview.Visibility = Visibility.Visible;
-            await QuotaPreview.ShowAsync(pages, MetricIpcProtocol.LocalPipeName, Confirmed, _lifetime.Token,
-                inspecting ? _subscriptions : null, selected ?? 0);
+            // Borrow the readers of the layout, so its trends and session alerts keep running.
+            await QuotaPreview.ShowAsync(pages, MetricIpcProtocol.LocalPipeName, Confirmed, _lifetime.Token, _subscriptions, selected);
         }
         catch (Exception) when (!_closing) { Warn("The quota preview could not be displayed. Your layout is unchanged."); }
         finally
         {
             AppWindow.Changed -= OnWindowChanged;
             QuotaPreview.Visibility = Visibility.Collapsed;
-            if (!_closing && inspecting && !Confirmed())
+            if (!_closing && !Confirmed())
             {
                 // Never reveal the old rows after revocation or resume them automatically.
                 await StopSubscriptions();
@@ -1051,14 +1066,6 @@ public sealed partial class MainWindow : Window
                     Install(Prepare(_active));
                     ShowSourceNotice("Service or permissions changed. Reopen Sources and save to reconnect.");
                 }
-            }
-            if (!_closing && restore is not null)
-            {
-                Install(restore);
-                var current = ReadSources();
-                ShowSelection(current);
-                if (current.State == SourcePolicyState.Valid && IsConfirmed(current)) StartSubscriptions();
-                else ShowSourceNotice("Service or permissions changed. Reopen Sources and save to reconnect.");
             }
             if (!_closing) ShowNormalShell(true);
         }

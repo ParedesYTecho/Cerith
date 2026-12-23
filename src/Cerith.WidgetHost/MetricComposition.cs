@@ -135,11 +135,8 @@ internal sealed record QuotaPreset(string Grant, string Label, MetricComposition
         return null;
     }
 
-    internal static ImmutableArray<QuotaPreset> Added(IEnumerable<string> before, IEnumerable<string> selected)
-    {
-        var added = selected.Except(before, StringComparer.Ordinal).ToHashSet(StringComparer.Ordinal);
-        return Presets.Where(p => added.Contains(p.Grant)).ToImmutableArray();
-    }
+    internal static ImmutableArray<QuotaPreset> For(IEnumerable<string> enabled) =>
+        Presets.Where(p => enabled.Contains(p.Grant, StringComparer.Ordinal)).ToImmutableArray();
 
     internal bool IsResetRow(int index) => ResetOwner(Composition.Rows[index].Id) == Grant;
 

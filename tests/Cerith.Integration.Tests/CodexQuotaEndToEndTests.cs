@@ -64,7 +64,7 @@ public sealed class CodexQuotaEndToEndTests
             using var http = new HttpClient(handler);
             var registry = new MetricRegistry();
             using var provider = new CodexQuotaProvider(registry, bus, route, http, clock);
-            var page = QuotaPreset.Added([], ["codex"]).Single();
+            var page = QuotaPreset.For(["codex"]).Single();
             var pipe = "Cerith.Codex.E2E." + Guid.NewGuid().ToString("N");
             var connection = new MetricConnectionAttempt();
             var meters = page.Composition.Rows.Select(r => new MetricSubscription(new(r.Id), connection, pipe, clock)).ToArray();

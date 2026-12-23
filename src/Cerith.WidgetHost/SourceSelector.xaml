@@ -2,30 +2,52 @@
     x:Class="Cerith.WidgetHost.SourceSelector"
     xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
     xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    xmlns:local="using:Cerith.WidgetHost"
     KeyDown="OnKeyDown">
+    <UserControl.Resources>
+        <Style x:Key="GroupTitle" TargetType="TextBlock">
+            <Setter Property="FontSize" Value="16" />
+            <Setter Property="FontWeight" Value="SemiBold" />
+            <Setter Property="Margin" Value="0,14,0,0" />
+            <Setter Property="Foreground" Value="{ThemeResource CerithTextBrush}" />
+            <Setter Property="AutomationProperties.HeadingLevel" Value="Level2" />
+        </Style>
+    </UserControl.Resources>
     <Grid Padding="20,0,20,10" RowDefinitions="*,Auto,Auto" RowSpacing="8">
         <ScrollViewer x:Name="Scroll" HorizontalScrollBarVisibility="Disabled" Margin="0,0,-16,0"
-                      IsTabStop="True" AutomationProperties.Name="Source permissions">
+                      IsTabStop="True" FocusVisualMargin="-10,0,2,-4" AutomationProperties.Name="Source permissions">
             <StackPanel Margin="0,0,16,0" Spacing="6">
-                <TextBlock Text="Sources" FontSize="20" FontWeight="SemiBold"
+                <TextBlock x:Name="Heading" Text="Sources" FontSize="20" FontWeight="SemiBold"
                            Foreground="{ThemeResource CerithTextBrush}" AutomationProperties.HeadingLevel="Level1" />
-                <TextBlock x:Name="PolicyNote" Style="{StaticResource CerithCaptionTextStyle}" FontSize="12"
-                           AutomationProperties.LiveSetting="Polite" />
-                <TextBlock Text="Choose what Cerith can read, even when hidden. Save requests a telemetry restart here."
-                           Style="{StaticResource CerithLabelTextStyle}" />
-                <StackPanel x:Name="LocalChoices" Spacing="4" />
-                <Border Height="1" Background="{ThemeResource CerithSeparatorBrush}" Margin="0,8" />
-                <TextBlock Text="AI allowances" FontSize="16" FontWeight="SemiBold" TextWrapping="Wrap"
-                           Foreground="{ThemeResource CerithTextBrush}" AutomationProperties.HeadingLevel="Level2" />
-                <TextBlock Text="Each choice allows account access for that provider only. Requests may use your existing sign-in."
-                           Style="{StaticResource CerithLabelTextStyle}" />
-                <StackPanel x:Name="AccountChoices" Spacing="4" />
-                <Border Height="1" Background="{ThemeResource CerithSeparatorBrush}" Margin="0,8" />
-                <TextBlock Text="Local imports (manual)" FontSize="16" FontWeight="SemiBold" TextWrapping="Wrap"
-                           Foreground="{ThemeResource CerithTextBrush}" AutomationProperties.HeadingLevel="Level2" />
-                <StackPanel x:Name="ImportChoices" Spacing="4" />
+                <TextBlock x:Name="PolicyNote" Style="{StaticResource CerithLabelTextStyle}" Visibility="Collapsed"
+                           Foreground="{ThemeResource CerithStaleBrush}" AutomationProperties.LiveSetting="Polite" />
+                <TextBlock x:Name="Consent" Style="{StaticResource CerithLabelTextStyle}"
+                           Text="Cerith reads only what you turn on, and keeps reading while it is hidden. Changes apply when you save." />
+                <TextBlock Text="This PC" Style="{StaticResource GroupTitle}" />
+                <StackPanel x:Name="PcChoices" Spacing="2" />
+                <TextBlock x:Name="AiTitle" Text="AI" Style="{StaticResource GroupTitle}" />
+                <!-- Also what the empty AI page opens at, so it repeats what matters of the first lines. -->
+                <TextBlock x:Name="AiConsent" Style="{StaticResource CerithLabelTextStyle}"
+                           Text="Each choice may ask its own provider about your plan every minute or so, even while Cerith is hidden, using a sign-in or key saved on this PC. Nothing changes until you save." />
+                <StackPanel x:Name="AiChoices" Spacing="2" />
+                <Expander x:Name="MoreAi" Header="More AI plans" HorizontalAlignment="Stretch" HorizontalContentAlignment="Stretch"
+                          Margin="0,6,0,0" AutomationProperties.AutomationId="MoreAi" AutomationProperties.Name="More AI plans"
+                          AutomationProperties.HeadingLevel="Level2">
+                    <StackPanel x:Name="MoreAiChoices" Spacing="2" />
+                </Expander>
+                <Expander x:Name="Imports" Header="Manual imports" HorizontalAlignment="Stretch" HorizontalContentAlignment="Stretch"
+                          AutomationProperties.AutomationId="ManualImports" AutomationProperties.Name="Manual imports"
+                          AutomationProperties.HeadingLevel="Level2">
+                    <StackPanel Spacing="2">
+                        <TextBlock x:Name="ImportConsent" Style="{StaticResource CerithLabelTextStyle}" Margin="0,0,0,4"
+                                   Text="Each choice reads one snapshot file that you prepare yourself. No client, account or network access." />
+                        <StackPanel x:Name="ImportChoices" Spacing="2" />
+                    </StackPanel>
+                </Expander>
             </StackPanel>
         </ScrollViewer>
+        <Rectangle Height="32" VerticalAlignment="Bottom" IsHitTestVisible="False" Fill="{ThemeResource CerithFadeBrush}"
+                   Visibility="{x:Bind local:SourceSelector.MoreBelow(Scroll.ScrollableHeight, Scroll.VerticalOffset), Mode=OneWay}" />
         <Border Grid.Row="1" BorderThickness="0,1,0,0" BorderBrush="{ThemeResource CerithSeparatorBrush}" Padding="0,6,0,0">
             <TextBlock x:Name="Summary" Style="{StaticResource CerithLabelTextStyle}"
                        AutomationProperties.LiveSetting="Polite" />
@@ -34,7 +56,7 @@
             <Button x:Name="Cancel" MinWidth="96" Padding="4,6" Content="Cancel" HorizontalAlignment="Stretch" Click="OnCancel" />
             <Button x:Name="Save" Grid.Column="1" Padding="4,6" HorizontalAlignment="Stretch" Click="OnSave"
                     Style="{StaticResource AccentButtonStyle}" AutomationProperties.AutomationId="SourcesSave">
-                <TextBlock Text="Save and restart" TextWrapping="Wrap" TextAlignment="Center" />
+                <TextBlock Text="Save" TextWrapping="Wrap" TextAlignment="Center" />
             </Button>
         </Grid>
     </Grid>

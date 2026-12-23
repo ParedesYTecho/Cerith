@@ -616,7 +616,7 @@ public sealed class MistralBillingTests
                         usedClient.Descriptor, used.Current).ValueText);
                     Assert.AreEqual(At.AddMonths(1).AddDays(2), reset.Current.Value!.Value.AsDateTimeOffset());
                     Assert.AreEqual("timestamp", resetClient.Descriptor!.SemanticType);
-                    var preview = QuotaPreset.Added([], [Grant]).Single();
+                    var preview = QuotaPreset.For([Grant]).Single();
                     var rows = preview.Composition.Rows;
                     Assert.AreEqual(4, rows.Length);
                     Assert.AreEqual(ApiUsed.Value, rows[0].Id);

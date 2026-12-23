@@ -81,7 +81,7 @@ A recognized provider status (unavailable, error or stopped) withdraws the
 previous receipt and shows no count. Even on a silent
 pipe, the widget checks UTC at most ten seconds apart while the dispatcher
 is running. A different UTC day, a future observation or an expired receipt
-clears the count. Clock changes cannot extend its original monotonic deadline. The temporary preview
+clears the count. Clock changes cannot extend its original monotonic deadline. The **Quotas** page
 reflects expiry on its next refresh (normally once a second).
 
 Changes to the selected credential clear the reading, cancel pending work
@@ -99,9 +99,8 @@ separately enabled, schema v5 preserves the metric ID, one-day window, value
 and separate series on reopen. Its public catalog leaves the separate source
 and unit labels blank: the ID itself identifies OpenRouter and requests.
 
-Synthetic WinUI views: [one-time setup, dark](assets/openrouter-daily-guide-dark.png)
-and [zero requests, light](assets/openrouter-daily-zero-light.png). The latter
-shows a reported zero, not the dash displayed when a credential is missing.
+Synthetic WinUI view: [zero requests, light](assets/openrouter-daily-zero-light.png).
+It shows a reported zero, not the dash displayed when a credential is missing.
 
 ### Clock-jump regression (offline)
 

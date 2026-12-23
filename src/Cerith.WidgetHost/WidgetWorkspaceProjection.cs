@@ -30,7 +30,7 @@ internal sealed record WidgetWorkspaceProjection(
     internal static ImmutableArray<QuotaPreset> QuotaPages(WidgetWorkspace workspace, SourcePolicyState policy,
         IReadOnlySet<string> enabled, bool confirmed) =>
         workspace == WidgetWorkspace.Ai && policy == SourcePolicyState.Valid && confirmed
-            ? QuotaPreset.Added(Array.Empty<string>(), enabled) : [];
+            ? QuotaPreset.For(enabled) : [];
 
     // These are reusable hints for Sources, not a second permission or dispatch list.
     // Unknown, retired and recording-only grants do not make a workspace ready.
@@ -43,6 +43,13 @@ internal sealed record WidgetWorkspaceProjection(
         _ when ManualQuota.IsGrant(grant) || ManualQuota.IsCallbackGrant(grant) => WidgetWorkspace.Ai,
         _ => null
     };
+
+    // The view to open after saving Sources: the only one that gained a source. Otherwise stay on the current one.
+    internal static WidgetWorkspace? Gained(IEnumerable<string> before, IEnumerable<string> after)
+    {
+        var views = after.Except(before).Select(ForSource).OfType<WidgetWorkspace>().Distinct().ToArray();
+        return views.Length == 1 ? views[0] : null;
+    }
 
     internal WorkspaceViewState State(SourcePolicyState policy, IReadOnlySet<string> enabled, bool runningConfirmsPolicy)
     {

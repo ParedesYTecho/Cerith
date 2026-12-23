@@ -124,6 +124,15 @@ public sealed class WidgetWorkspaceProjectionTests
     }
 
     [TestMethod]
+    public void SavingSourcesOpensTheOnlyViewThatGainedOne()
+    {
+        Assert.AreEqual(WidgetWorkspace.Ai, WidgetWorkspaceProjection.Gained([], ["codex", "claude-callback", "history"]));
+        Assert.AreEqual(WidgetWorkspace.Game, WidgetWorkspaceProjection.Gained(["codex"], ["codex", "hardware"]));
+        Assert.IsNull(WidgetWorkspaceProjection.Gained([], ["codex", "hardware"]), "both gained one");
+        Assert.IsNull(WidgetWorkspaceProjection.Gained(["codex", "hardware"], ["hardware", "history"]), "recording is not a source");
+    }
+
+    [TestMethod]
     public void CompactStartupOnlyChoosesAWorkspaceWithBothRowsAndConfirmedSources()
     {
         var layout = new MetricComposition([Text("ai.codex.quota.primary.remaining")]);
@@ -152,7 +161,6 @@ public sealed class WidgetWorkspaceProjectionTests
     {
         var enabled = Grants("codex", "hardware", "history", "claude-desktop", "opencode-activity",
             "antigravity-callback", "deepseek-balance-import", "antigravity", "mistral-billing");
-        Assert.IsTrue(QuotaPreset.Added(enabled, enabled).IsEmpty, "A no-change save is not an inspection.");
         var available = WidgetWorkspaceProjection.QuotaPages(WidgetWorkspace.Ai, SourcePolicyState.Valid, enabled, true);
         CollectionAssert.AreEqual(new[] { "antigravity-callback", "claude-desktop", "codex", "mistral-billing" },
             available.Select(p => p.Grant).ToArray());

@@ -36,7 +36,8 @@ internal sealed class ServiceSupervisor(string servicePath)
     internal static TimeSpan Delay(int failures) => failures <= 0 ? TimeSpan.Zero
         : TimeSpan.FromSeconds(Math.Min(Math.Pow(2, failures), MaximumDelay.TotalSeconds));
 
-    internal static int NextFailures(int failures, TimeSpan uptime) => uptime >= StableUptime ? 0 : failures + 1;
+    // The service ends with code 0 only when it was asked to, for example to load new sources. That is no failure.
+    internal static int NextFailures(int failures, TimeSpan uptime, bool asked) => asked || uptime >= StableUptime ? 0 : failures + 1;
 
     // An unclaimed child may still be starting. Never pile up processes while it lives.
     internal static bool NeedsStart(Process? child, bool claimed) => !claimed && child is not { HasExited: false };
@@ -57,7 +58,7 @@ internal sealed class ServiceSupervisor(string servicePath)
         {
             if (NeedsStart(_started, SingleInstance.ServiceClaimed))
             {
-                if (sinceStart is not null) failures = NextFailures(failures, sinceStart.Elapsed);
+                if (sinceStart is not null) failures = NextFailures(failures, sinceStart.Elapsed, _started is { ExitCode: 0 });
                 await Task.Delay(Delay(failures), cancellationToken).ConfigureAwait(false);
                 if (!SingleInstance.ServiceClaimed)
                 {

@@ -65,7 +65,7 @@ public sealed class OpenRouterDailyTests
         Assert.AreEqual(remaining, snapshot.Value!.Value.AsInt64());
         var descriptor = new MetricDescriptor(Id, "Free tier", "quota_remaining_count", MetricValueKind.Int64, unit: "requests");
         Assert.AreEqual($"{remaining} requests", MetricPresentation.Create(new(Id, "0.00"), descriptor, snapshot).ValueText);
-        var page = QuotaPreset.Added([], [Grant]).Single();
+        var page = QuotaPreset.For([Grant]).Single();
         Assert.IsFalse((page with { Grant = "mistral-billing" }).CanDisplay(0, descriptor));
         Assert.IsFalse(page.CanDisplay(0, new(Id, "Bad", "quota_remaining", MetricValueKind.Double, unit: "%")));
     }

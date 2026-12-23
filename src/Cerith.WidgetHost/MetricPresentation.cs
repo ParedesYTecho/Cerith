@@ -139,7 +139,7 @@ internal static class MetricPresentation
                 : snapshot.ErrorCode switch
                 {
                     "desktop_revoked" => "Desktop cache · Disabled",
-                    "desktop_missing" => "Desktop cache · No file",
+                    "desktop_missing" => "Desktop cache · Nothing saved yet",
                     "desktop_expired" => "Desktop cache · Expired",
                     "desktop_missing_meter" => "Desktop cache · No current meter",
                     "desktop_invalid_meter" => "Desktop cache · Invalid percentage",

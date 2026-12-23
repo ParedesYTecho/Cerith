@@ -21,7 +21,7 @@ public sealed partial class QuotaPreviewPane : UserControl
     public QuotaPreviewPane() => InitializeComponent();
 
     internal async Task ShowAsync(ImmutableArray<QuotaPreset> presets, string pipe, Func<bool> confirmed,
-        CancellationToken stop, MetricSubscription[]? layout = null, int selected = 0)
+        CancellationToken stop, MetricSubscription[] layout, int selected)
     {
         _dismissed = false;
         Picker.ItemsSource = presets.Select(p => p.Label).ToArray();

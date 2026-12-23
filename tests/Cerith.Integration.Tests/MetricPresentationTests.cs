@@ -230,9 +230,9 @@ public sealed class MetricPresentationTests
     [TestMethod]
     public void OnlyDeclaredQuotaResetRowsOptIntoCompactFormatting()
     {
-        var codex = QuotaPreset.Added([], ["codex"]).Single();
-        var cursor = QuotaPreset.Added([], ["cursor"]).Single();
-        var qoder = QuotaPreset.Added([], ["qoder-cn"]).Single();
+        var codex = QuotaPreset.For(["codex"]).Single();
+        var cursor = QuotaPreset.For(["cursor"]).Single();
+        var qoder = QuotaPreset.For(["qoder-cn"]).Single();
         Assert.AreEqual(2, Enumerable.Range(0, codex.Composition.Rows.Length).Count(codex.IsResetRow));
         Assert.AreEqual(1, Enumerable.Range(0, cursor.Composition.Rows.Length).Count(cursor.IsResetRow));
         Assert.IsFalse(Enumerable.Range(0, qoder.Composition.Rows.Length).Any(qoder.IsResetRow));
@@ -272,7 +272,7 @@ public sealed class MetricPresentationTests
     public void NativeQuotaPreviewDoesNotRoundAwayTheLastFraction(string grant, string semantic,
         string source, MetricState state)
     {
-        var row = QuotaPreset.Added([], [grant])[0].Composition.Rows[0];
+        var row = QuotaPreset.For([grant])[0].Composition.Rows[0];
         var id = new MetricId(row.Id);
         var descriptor = new MetricDescriptor(id, "Remaining", semantic, MetricValueKind.Double, unit: "%");
         foreach (var (amount, expected) in new[]
@@ -294,7 +294,7 @@ public sealed class MetricPresentationTests
     [TestMethod]
     public void NativeComplementHidesSubtractionNoiseWithoutLosingTinyRemainders()
     {
-        var row = QuotaPreset.Added([], ["codex"])[0].Composition.Rows[0];
+        var row = QuotaPreset.For(["codex"])[0].Composition.Rows[0];
         var id = new MetricId(row.Id);
         var descriptor = new MetricDescriptor(id, "Remaining", "quota_remaining", MetricValueKind.Double, unit: "%");
         string Read(double amount) => MetricPresentation.Create(new(id, row.Format), descriptor,

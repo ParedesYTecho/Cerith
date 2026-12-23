@@ -1,12 +1,17 @@
 #nullable enable
 using System;
 using System.IO;
+using System.Linq;
+using System.Reflection;
 using System.Runtime.CompilerServices;
 using System.Threading;
 using System.Threading.Tasks;
 using Cerith.Core;
 using Microsoft.UI.Windowing;
 using Microsoft.UI.Xaml;
+using Microsoft.UI.Xaml.Automation;
+using Microsoft.UI.Xaml.Automation.Peers;
+using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Media.Imaging;
 using Windows.Graphics;
 using Windows.Graphics.Imaging;
@@ -59,7 +64,12 @@ public partial class App : Application
             var policy = SourcePermissions.Load(evidence);
             var fixture = new MainWindow(policy);
             string? shots = mode == "--capture-compact" ? Directory.CreateTempSubdirectory("Cerith-CompactKeyboard-").FullName : null;
-            int checks = mode == "--verify" ? fixture.VerifyPresentationEscape()
+            SourcePermissions Saved(string sources)
+            {
+                File.WriteAllText(Path.Combine(folder.FullName, "sources.json"), sources);
+                return SourcePermissions.Load(evidence);
+            }
+            int checks = mode == "--verify" ? fixture.VerifyPresentationEscape() + fixture.VerifySources(Saved)
                 : await fixture.VerifyCompactKeyboard(Seed, Capture, shots);
             if (shots != null) Console.WriteLine(shots);
             Console.WriteLine($"PASS {checks} checks (hidden WinUI surface)");
@@ -199,9 +209,71 @@ public sealed partial class MainWindow
         Require(!CompactButton.IsEnabled && SourcesButton.IsEnabled);
         Require(Escape() && !_compact);
         Require(CompactReturnTarget == SourcesButton && CompactReturnTarget.IsEnabled && CompactReturnTarget.IsTabStop);
+        Require(SourceIntro.Visibility == Visibility.Visible && WorkspaceAction is { Visibility: Visibility.Visible, IsEnabled: true, Content: "Choose sources" });
         Require(!AppWindow.IsVisible && _tray is null && _readTask.IsCompleted);
         _closing = true;
         _compositionStop?.Dispose();
+        return checks;
+    }
+
+    // Sources is the consent of the user: nothing that is on is out of sight, a draft is never told as a fact,
+    // and Save returns exactly what the boxes show.
+    internal int VerifySources(Func<string, SourcePermissions> load)
+    {
+        int checks = 0;
+        void Require(bool pass, string what)
+        {
+            if (!pass) throw new InvalidOperationException($"Failed: {what}");
+            checks++;
+        }
+        T Part<T>(string name) => (T)Selector.FindName(name);
+        string Footer() => Part<TextBlock>("Summary").Text;
+        string[]? saved = null;
+        Selector.Completed += ids => saved = ids;
+        Selector.Visibility = Visibility.Visible;
+        var groups = new[] { "PcChoices", "AiChoices", "MoreAiChoices", "ImportChoices" }.Select(Part<StackPanel>).ToArray();
+        var rows = groups.SelectMany(group => group.Children.Cast<StackPanel>().Select(row =>
+            (Group: group.Name, Row: row, Box: (CheckBox)row.Children[0], Id: AutomationProperties.GetAutomationId(row.Children[0])["Source-".Length..]))).ToArray();
+        Require(rows.Select(r => r.Id).Order().SequenceEqual(SourcePermissions.Supported.Order()), "every source has one row");
+        foreach (var on in new[] { [], ["zcode"], ["kimi-snapshot", "history"], ["antigravity", "claude-callback"], SourcePermissions.Supported.ToArray() })
+        {
+            Selector.Open(load($$"""{"version":1,"enabled":[{{string.Join(',', on.Select(id => $"\"{id}\""))}}]}"""), confirmed: true, atAi: on.Length == 1);
+            var scene = $"with {(on.Length > 2 ? "every source" : string.Join(" and ", on.DefaultIfEmpty("nothing")))} on";
+            foreach (var (group, row, box, id) in rows)
+            {
+                var inSight = row.Visibility == Visibility.Visible &&
+                    (group switch { "MoreAiChoices" => "MoreAi", "ImportChoices" => "Imports", _ => null } is not { } fold || Part<Expander>(fold).IsExpanded);
+                if (box.IsChecked != on.Contains(id) || box.IsChecked == true && !inSight || id == "antigravity" && inSight != on.Contains(id))
+                    throw new InvalidOperationException($"Failed: {id} {scene}");
+                if (row.Children.OfType<Expander>().SingleOrDefault() is { } guide)
+                    Require(guide.Visibility == Visibility.Visible == on.Contains(id), $"the guide of {id} {scene}");
+            }
+            Selector.UpdateLayout();
+            var top = Part<TextBlock>(on.Length == 1 ? "AiTitle" : "Heading").TransformToVisual(Part<ScrollViewer>("Scroll")).TransformPoint(default).Y;
+            Require(top is >= 0 and < 20, $"it opens at the right place {scene}: {top}");
+            Require(Footer() == (on.Length switch { 0 => "No sources on · Not recording", 1 => "1 source on · Not recording", 2 when on.Contains("history") => "1 source on · Recording history",
+                2 => "1 source on · Not recording", _ => $"{on.Length - 2} sources on · Recording history" }), $"the footer {scene}: {Footer()}");
+            typeof(SourceSelector).GetMethod("OnSave", BindingFlags.Instance | BindingFlags.NonPublic)!.Invoke(Selector, [this, null]);
+            Require(saved!.Order().SequenceEqual(on.Order()), $"Save returns the same choices {scene}");
+        }
+        Selector.Open(load("""{"version":1,"enabled":["history"]}"""), confirmed: true);
+        foreach (var (id, footer) in new[] { ("codex", "After saving: 1 source on · Recording history"), ("history", "After saving: 1 source on · Not recording"),
+            ("codex", "After saving: No sources on · Not recording"), ("history", "No sources on · Recording history") })
+        {
+            new CheckBoxAutomationPeer(rows.Single(r => r.Id == id).Box).Toggle();
+            Require(Footer() == footer, $"the footer after changing {id}: {Footer()}");
+        }
+        Selector.Open(load("{"), confirmed: false);
+        Require(rows.All(r => !r.Box.IsEnabled) && !Part<Button>("Save").IsEnabled && Part<TextBlock>("PolicyNote").Visibility == Visibility.Visible,
+            "a file that cannot be read is explained and never overwritten");
+        Selector.Visibility = Visibility.Collapsed;
+        // A source without a card leaves the page empty, and must not look as if it were off.
+        _workspacePolicy = load("""{"version":1,"enabled":["opencode-activity"]}""");
+        _workspacePolicyConfirmed = true;
+        _workspace = WidgetWorkspace.Ai;
+        UpdateWorkspaceViews();
+        Require(SourceIntro.Visibility == Visibility.Visible && WorkspaceTitle.Text == "One more step" && WorkspaceAction.Content is "Configure metrics",
+            $"an AI source without a card: {WorkspaceTitle.Text}");
         return checks;
     }
 }
