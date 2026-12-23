@@ -60,15 +60,17 @@ public sealed partial class MainWindow : Window
     private bool _loading;
     private bool _compact;
     private bool _preferCompact;
-    private RectInt32? _normalBounds;
+    private WindowPlace? _normalBounds;
     private double _normalHeight;
     // Where the user last left Compact, and whether they also chose its size.
-    private RectInt32? _compactBounds;
+    private WindowPlace? _compactBounds;
     private bool _compactSized;
     // What Compact last chose by itself: its place, its size in DIPs and the height of the cards it was for.
     private (PointInt32 Place, double Width, double Height, double Cards) _compactFit = (default, 0, double.PositiveInfinity, 0);
-    private RectInt32? _dashboardBounds;
+    private WindowPlace? _dashboardBounds;
     private bool _dashboardMaximized;
+    // The dashboard was open at the last close and waits for something to show.
+    private bool _preferDashboard;
     private bool _overviewPending;
     private bool _windowDisplayed;
     private sealed record PreparedComposition(MetricComposition Composition, MetricSubscription[] Subscriptions,
@@ -530,6 +532,7 @@ public sealed partial class MainWindow : Window
     {
         if (OnDashboard == show) return;
         OnDashboard = show;
+        _preferDashboard = false;
         BackButton.Visibility = DashboardActions.Visibility = show ? Visibility.Visible : Visibility.Collapsed;
         Footer.Visibility = show ? Visibility.Collapsed : Visibility.Visible;
         // The button just used is gone; its counterpart keeps the keyboard focus.
@@ -539,21 +542,22 @@ public sealed partial class MainWindow : Window
         ScheduleOverview();
     }
 
-    // The dashboard needs more room than the widget. Each keeps the place the user last gave it in this session.
+    // The dashboard needs more room than the widget. Each keeps the place the user last gave it.
     private void ResizeForDashboard(bool show)
     {
-        var current = CurrentBounds;
+        var current = Here();
         var presenter = AppWindow.Presenter as OverlappedPresenter;
         if (show)
         {
             // A maximized window already has the room, and there is no widget place to go back to.
             _normalBounds = presenter is { State: not OverlappedPresenterState.Restored } ? null : current;
             if (_normalBounds is null) return;
-            var work = (_startupDisplay ?? DisplayArea.GetFromWindowId(AppWindow.Id, DisplayAreaFallback.Nearest)).WorkArea;
             int width = Math.Max(current.Width, (int)(1180 * _scale));
             int height = Math.Max(current.Height, (int)(720 * _scale));
-            Place(_dashboardBounds ?? Within(work, new(current.X, current.Y, width, height)));
-            if (_dashboardMaximized) presenter?.Maximize();
+            Place(_dashboardBounds ?? current with { Width = width, Height = height });
+            _dashboardBounds = Here();
+            // Maximizing shows a window: one that is still starting waits until it is on screen.
+            if (_dashboardMaximized && Root.IsLoaded) presenter?.Maximize();
         }
         else if (_normalBounds is { } normal)
         {
@@ -561,7 +565,7 @@ public sealed partial class MainWindow : Window
             if (presenter is { State: not OverlappedPresenterState.Restored }) presenter.Restore();
             // A window maximized by dragging it to another display would still restore on the first one.
             _dashboardBounds = _dashboardMaximized
-                ? Within(DisplayArea.GetFromRect(current, DisplayAreaFallback.Nearest).WorkArea, CurrentBounds) : current;
+                ? WindowStateStore.Fit(Here(), WorkArea(current), 0) : current;
             Place(normal);
         }
     }
@@ -628,7 +632,9 @@ public sealed partial class MainWindow : Window
         ChangeWorkspace(WidgetWorkspaceProjection.Gained(Array.Empty<string>(), policy.Enabled) ??
             (_saved is { Ai: true } ? WidgetWorkspace.Ai : WidgetWorkspace.Game));
         WorkspacePicker.SelectWorkspace(_workspace);
-        if (_saved is { CompactPlace: { } kept }) (_compactBounds, _compactSized) = (new(kept.X, kept.Y, kept.Width, kept.Height), _saved.CompactSized);
+        if (_saved is { CompactPlace: { } kept }) (_compactBounds, _compactSized) = (kept, _saved.CompactSized);
+        (_dashboardBounds, _dashboardMaximized, _preferDashboard) =
+            (_saved?.DashboardPlace, _saved is { DashboardMaximized: true }, _saved is { Dashboard: true });
         _preferCompact = _saved is { Compact: true };
         RestoreCompact();
     }
@@ -636,6 +642,11 @@ public sealed partial class MainWindow : Window
     // Also once the saved layout is loaded: Compact can have nothing else to show. It has no room for a warning.
     private void RestoreCompact()
     {
+        if (_preferDashboard)
+        {
+            if (CanShowDashboard) SetDashboard(true);
+            return;
+        }
         if (!_preferCompact || _compact || StorageWarning.Visibility == Visibility.Visible) return;
         ToggleCompact();
         CompactPinButton.IsChecked = _compact && _saved is { Pinned: true };
@@ -654,7 +665,7 @@ public sealed partial class MainWindow : Window
         ChangeWorkspace(view);
         WorkspacePicker.SelectWorkspace(view);
         // The window fits the cards of the new view, unless the person chose its size.
-        if (!_compactSized && Restored) FitCompact(CurrentBounds);
+        if (!_compactSized && Restored) FitCompact(Here());
         if (CompactViewButton.Visibility != Visibility.Visible) ExpandButton.Focus(FocusState.Programmatic);
     }
 
@@ -670,7 +681,8 @@ public sealed partial class MainWindow : Window
         if (!_compact && OnDashboard) SetDashboard(false);
         if (AppWindow.Presenter is OverlappedPresenter { State: OverlappedPresenterState.Maximized } maximized) maximized.Restore();
         // Compact and the widget each keep the place the user last gave them in this session.
-        var current = CurrentBounds;
+        _preferDashboard = false;
+        var current = Here();
         if (_compact) KeepCompact();
         else (_normalBounds, _normalHeight) = (current, current.Height / _scale);
         _compact = !_compact;
@@ -697,7 +709,7 @@ public sealed partial class MainWindow : Window
         else CompactReturnTarget.Focus(focus);
     }
 
-    private void PlaceCompact(RectInt32 otherwise)
+    private void PlaceCompact(WindowPlace otherwise)
     {
         if (_compactBounds is { } kept && _compactSized) Place(kept);
         else FitCompact(_compactBounds ?? otherwise);
@@ -708,7 +720,7 @@ public sealed partial class MainWindow : Window
     private void KeepCompact()
     {
         if (!Restored) return;
-        var now = CurrentBounds;
+        var now = Here();
         _compactSized = Math.Abs(now.Width / _scale - _compactFit.Width) > 1 || Math.Abs(now.Height / _scale - _compactFit.Height) > 1;
         if (_compactSized || AppWindow.Position != _compactFit.Place) _compactBounds = now;
     }
@@ -720,7 +732,7 @@ public sealed partial class MainWindow : Window
 
     // Wide enough to keep "Received 14 min ago" beside a long name, and as tall as its cards, within reason:
     // no taller than the widget, and whole on its display.
-    private void FitCompact(RectInt32 place)
+    private void FitCompact(WindowPlace place)
     {
         const double width = CardLayout.MinimumWidth + 16;
         // The scale of the display where it opens decides the size.
@@ -730,11 +742,12 @@ public sealed partial class MainWindow : Window
         OverviewPanel.Measure(new(width + CompactMargin, double.PositiveInfinity));
         var cards = OverviewPanel.DesiredSize.Height;
         _compactFit.Height = Math.Min(CompactHeight(Math.Min(cards, 360)), _normalHeight);
-        Place(Within(DisplayArea.GetFromRect(place, DisplayAreaFallback.Nearest).WorkArea, place with
+        Place(place with
         {
             Width = (int)Math.Ceiling((width + 2 * CompactMargin) * _scale) + AppWindow.Size.Width - AppWindow.ClientSize.Width,
-            Height = (int)Math.Ceiling(_compactFit.Height * _scale)
-        }));
+            Height = (int)Math.Ceiling(_compactFit.Height * _scale),
+            Scale = _scale
+        });
         _compactFit = (AppWindow.Position, AppWindow.Size.Width / _scale, AppWindow.Size.Height / _scale, cards);
     }
 
@@ -747,7 +760,7 @@ public sealed partial class MainWindow : Window
         if (OverviewPanel.DesiredSize.Height <= _compactFit.Cards + 1) return;
         KeepCompact();
         if (_compactSized) _compactFit.Cards = OverviewPanel.DesiredSize.Height;
-        else FitCompact(CurrentBounds);
+        else FitCompact(Here());
     }
 
     private void OnTogglePin(object sender, RoutedEventArgs args) => ApplyPin();
@@ -760,27 +773,29 @@ public sealed partial class MainWindow : Window
 
     private bool Restored => AppWindow.Presenter is not OverlappedPresenter { State: not OverlappedPresenterState.Restored };
 
-    private RectInt32 CurrentBounds => new(AppWindow.Position.X, AppWindow.Position.Y, AppWindow.Size.Width, AppWindow.Size.Height);
+    private double WindowScale => OverlayPopup.GetDpiForWindow(WinRT.Interop.WindowNative.GetWindowHandle(this)) / 96d;
 
-    private void Place(RectInt32 bounds)
+    private WindowPlace Here() => new(AppWindow.Position.X, AppWindow.Position.Y, AppWindow.Size.Width, AppWindow.Size.Height, WindowScale);
+
+    private static RectInt32 Rect(WindowPlace place) => new(place.X, place.Y, place.Width, place.Height);
+
+    // The work area of the display that holds this place, or of the nearest one when that display is gone.
+    private WindowPlace WorkArea(WindowPlace place)
     {
-        // The display where a place was remembered can be gone or smaller. The title bar must stay within reach.
-        var title = new PointInt32(bounds.X + bounds.Width / 2, bounds.Y + 24);
-        var display = _startupDisplay ?? (DisplayArea.GetFromPoint(title, DisplayAreaFallback.None) is null
-            ? DisplayArea.GetFromRect(bounds, DisplayAreaFallback.Nearest) : null);
-        if (display is not null) bounds = Within(display.WorkArea, bounds);
-        // Windows rescales a window that crosses to a display with another scale, so cross first and size it there.
-        AppWindow.Move(new(bounds.X, bounds.Y));
-        UpdateMinimumForScale();
-        AppWindow.MoveAndResize(bounds);
+        var work = (_startupDisplay ?? DisplayArea.GetFromRect(Rect(place), DisplayAreaFallback.Nearest)).WorkArea;
+        // The invisible resize border of a window snapped to an edge lies outside, and must not push it away from that edge.
+        var border = (int)(7 * WindowScale);
+        return new(work.X - border, work.Y, work.Width + 2 * border, work.Height + border);
     }
 
-    private static RectInt32 Within(RectInt32 work, RectInt32 bounds)
+    private void Place(WindowPlace place)
     {
-        var width = Math.Min(bounds.Width, work.Width);
-        var height = Math.Min(bounds.Height, work.Height);
-        return new(Math.Clamp(bounds.X, work.X, work.X + work.Width - width),
-            Math.Clamp(bounds.Y, work.Y, work.Y + work.Height - height), width, height);
+        var work = WorkArea(place);
+        // Windows rescales a window that crosses to a display with another scale, so cross first and size it there.
+        var there = WindowStateStore.Fit(place, work, 0);
+        AppWindow.Move(new(there.X, there.Y));
+        UpdateMinimumForScale();
+        AppWindow.MoveAndResize(Rect(WindowStateStore.Fit(place, work, _scale)));
     }
 
     private void StartSubscriptions()
@@ -844,8 +859,9 @@ public sealed partial class MainWindow : Window
         if (Root.XamlRoot is { } xamlRoot)
             xamlRoot.Changed += OnXamlRootChanged;
         // Again, now that the scale of its display is certain.
-        if (_compact) PlaceCompact(CurrentBounds);
-        else PlaceAtStart();
+        if (_compact) PlaceCompact(Here());
+        else if (!OnDashboard) PlaceAtStart();
+        else if (_dashboardMaximized) (AppWindow.Presenter as OverlappedPresenter)?.Maximize();
         StartSupervision();
         _operation = InitializeAsync();
     }
@@ -854,30 +870,39 @@ public sealed partial class MainWindow : Window
     {
         if (_saved is { } saved)
         {
-            var bounds = new RectInt32(saved.X, saved.Y, saved.Width, saved.Height);
-            var work = DisplayArea.GetFromRect(bounds, DisplayAreaFallback.Nearest).WorkArea;
-            Place(bounds.Width > work.Width || bounds.Height > work.Height ? Within(work, bounds) : bounds);
+            Place(new(saved.X, saved.Y, saved.Width, saved.Height, saved.Scale));
             return;
         }
         UpdateMinimumForScale();
-        AppWindow.Resize(new SizeInt32(
-            Math.Min((int)Math.Ceiling(420d * _scale), _startupDisplay?.WorkArea.Width ?? int.MaxValue),
-            Math.Min((int)Math.Ceiling(520d * _scale), _startupDisplay?.WorkArea.Height ?? int.MaxValue)));
+        Place(Here() with { Width = (int)Math.Ceiling(420d * _scale), Height = (int)Math.Ceiling(520d * _scale), Scale = _scale });
     }
 
     private WindowState? WindowToSave()
     {
         if (_compact) KeepCompact();
         // A minimized or maximized widget has no place of its own to save, so the last one stays.
-        var widget = _compact || OnDashboard ? _normalBounds : Restored ? CurrentBounds : null;
-        return (widget is { } at ? new WindowState(at.X, at.Y, at.Width, at.Height, false) : _saved) is not { } state ? null : state with
+        var widget = _compact || OnDashboard ? _normalBounds : Restored ? Here() : null;
+        var (dashboard, maximized) = (_dashboardBounds, _dashboardMaximized);
+        if (OnDashboard && AppWindow.Presenter is OverlappedPresenter { State: var shown })
+        {
+            if (shown != OverlappedPresenterState.Minimized) maximized = shown == OverlappedPresenterState.Maximized;
+            if (shown == OverlappedPresenterState.Restored) dashboard = Here();
+            // Maximized on another display: that display is where it was left.
+            else if (maximized && (dashboard is null || WorkArea(dashboard) != WorkArea(Here())))
+                dashboard = WindowStateStore.Fit(Here(), WorkArea(Here()), 0);
+        }
+        var saved = widget is { } at ? new WindowState(at.X, at.Y, at.Width, at.Height, false, Scale: at.Scale) : _saved;
+        return saved is not { } state ? null : state with
         {
             Compact = _preferCompact,
             Ai = _workspace == WidgetWorkspace.Ai,
             // A warning closes Compact, and its pin, only for this session.
             Pinned = _compact ? CompactPinButton.IsChecked == true : _saved is { Pinned: true },
-            CompactPlace = _compactBounds is { } kept ? new(kept.X, kept.Y, kept.Width, kept.Height) : null,
-            CompactSized = _compactSized
+            CompactPlace = _compactBounds,
+            CompactSized = _compactSized,
+            DashboardPlace = dashboard,
+            DashboardMaximized = maximized,
+            Dashboard = OnDashboard || _preferDashboard
         };
     }
 
@@ -939,6 +964,7 @@ public sealed partial class MainWindow : Window
             RestoreCompact();
             // The control that had the focus was off while loading, and Windows rings whatever gets it next.
             if (_compact) ExpandButton.Focus(FocusState.Pointer);
+            else if (OnDashboard) BackButton.Focus(FocusState.Pointer);
             else if (!WorkspaceAction.Focus(FocusState.Pointer)) SourcesButton.Focus(FocusState.Pointer);
         }
     }
@@ -1202,13 +1228,14 @@ public sealed partial class MainWindow : Window
     private void UpdateMinimumForScale()
     {
         // The scale of the window itself: XAML can learn about a move to another display a moment later.
-        _scale = OverlayPopup.GetDpiForWindow(WinRT.Interop.WindowNative.GetWindowHandle(this)) / 96d;
+        _scale = WindowScale;
+        // A minimum larger than the display would keep part of the window out of reach.
+        var work = (_startupDisplay ?? DisplayArea.GetFromWindowId(AppWindow.Id, DisplayAreaFallback.Nearest)).WorkArea;
         if (AppWindow.Presenter is OverlappedPresenter presenter)
         {
-            presenter.PreferredMinimumWidth = Math.Min((int)Math.Ceiling((_compact ? 336d : 360d) * _scale), _startupDisplay?.WorkArea.Width ?? int.MaxValue);
+            presenter.PreferredMinimumWidth = Math.Min((int)Math.Ceiling((_compact ? 336d : 360d) * _scale), work.Width);
             // The tallest single card, a measured game, stays whole. Fewer cards can need less.
-            presenter.PreferredMinimumHeight = Math.Min((int)Math.Ceiling((_compact ? Math.Min(CompactHeight(125), _compactFit.Height) : 340d) * _scale),
-                _startupDisplay?.WorkArea.Height ?? int.MaxValue);
+            presenter.PreferredMinimumHeight = Math.Min((int)Math.Ceiling((_compact ? Math.Min(CompactHeight(125), _compactFit.Height) : 340d) * _scale), work.Height);
         }
     }
 

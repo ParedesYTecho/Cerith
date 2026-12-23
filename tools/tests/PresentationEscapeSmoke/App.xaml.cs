@@ -176,7 +176,8 @@ public sealed partial class MainWindow
         AppWindow.MoveAndResize(new(work.X + 40, work.Y + work.Height - 60, 380, 345));
         ToggleCompact();
         Require(AppWindow.Position.X == work.X + 40 && AppWindow.Size.Height <= 345);
-        Require(AppWindow.Position.Y + AppWindow.Size.Height == work.Y + work.Height);
+        // The invisible border of the window lies outside.
+        Require(AppWindow.Position.Y + AppWindow.Size.Height == work.Y + work.Height + (int)(7 * _scale));
         ToggleCompact();
         AppWindow.Move(new(work.X + 90, work.Y + 10));
         ToggleCompact();
@@ -210,6 +211,23 @@ public sealed partial class MainWindow
         StorageWarning.Visibility = Visibility.Collapsed;
         RestoreCompact();
         Require(_compact && WindowToSave() == left);
+        // The dashboard left open comes back in its own place, and the widget keeps the one it had.
+        ToggleCompact();
+        var widget = (AppWindow.Position, AppWindow.Size);
+        Require(TrySetDashboard(true));
+        AppWindow.MoveAndResize(new(work.X + 30, work.Y + 20, 700, 500));
+        var dashboard = (AppWindow.Position, AppWindow.Size);
+        var open = WindowStateStore.Parse(WindowStateStore.Serialize(WindowToSave()!))!;
+        Require(open is { Dashboard: true, DashboardPlace.Width: 700 } && open.Width == widget.Size.Width && open.X == widget.Position.X);
+        SetDashboard(false);
+        AppWindow.Move(new(work.X + 5, work.Y + 5));
+        (_dashboardBounds, _normalBounds, _saved) = (null, null, open);
+        PlaceAtStart();
+        RestoreView();
+        Require(OnDashboard && (AppWindow.Position, AppWindow.Size).Equals(dashboard) && WindowToSave() == open);
+        SetDashboard(false);
+        Require((AppWindow.Position, AppWindow.Size).Equals(widget) && WindowToSave() is { Dashboard: false, DashboardPlace.Width: 700 });
+        ToggleCompact();
         Selector.Visibility = Visibility.Visible;
         Require(HandlePresentationEscape(false, () => true) && _compact);
         Require(!Escape() && _compact);
@@ -340,15 +358,17 @@ public sealed partial class MainWindow
         RestoreCompact();
         Require(_compact, "Compact comes back with the saved layout");
         ToggleCompact();
-        // A place comes back as it was while its title bar is within reach and it fits.
+        // A place comes back as it was while it is whole on its display, and is brought inside when it is not.
+        // The invisible border of a snapped window lies outside, and it keeps its edge.
         var work = DisplayArea.Primary.WorkArea;
-        foreach (var (x, height, kept) in new[] { (-100, 560, true), (-400, 560, false), (100, work.Height + 200, false) })
+        var border = (int)(7 * _scale);
+        foreach (var (x, height, kept) in new[] { (30, 560, true), (-border, 560, true), (-100, 560, false), (-400, 560, false), (100, work.Height + 200, false) })
         {
             _saved = new(work.X + x, work.Y + 40, 440, height, false);
             PlaceAtStart();
-            var at = CurrentBounds;
+            var at = new RectInt32(AppWindow.Position.X, AppWindow.Position.Y, AppWindow.Size.Width, AppWindow.Size.Height);
             Require(kept ? at.Equals(new RectInt32(work.X + x, work.Y + 40, 440, height))
-                : at.X >= work.X && at.Y >= work.Y && at.Width == 440 && at.Height == Math.Min(height, work.Height), $"a saved place at {x}, {height} high");
+                : at.X >= work.X - border && at.Y >= work.Y && at.Width == 440 && at.Height == Math.Min(height, work.Height + border), $"a saved place at {x}, {height} high");
         }
         _closing = true;
         _compositionStop?.Dispose();
