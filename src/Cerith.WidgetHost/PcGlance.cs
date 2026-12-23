@@ -54,7 +54,7 @@ internal static class PcGlance
 
         GlanceMeter Meter(string title, CompositionRow row, MetricDescriptor about, MetricSnapshot reading, MetricSparklineSequence? trend)
         {
-            var percent = about.Unit == "%" ? Number(reading) : null;
+            var percent = about.Unit == "%" ? MetricPresentation.Number(reading) : null;
             string? caption = null;
             if (TotalOf(row.Id) is { } id && all.Any(r => r.Id == id) && read(id) is
                 { Descriptor: { } whole, Snapshot: { State: MetricState.Fresh, Value: not null } total } &&
@@ -62,7 +62,7 @@ internal static class PcGlance
             {
                 caption = "of " + MetricPresentation.Create(new(whole.Id, row.Format), whole, total).ValueText;
                 // The bar only draws the two reported amounts against each other; it states no new number.
-                percent = Number(reading) / Number(total) * 100;
+                percent = MetricPresentation.Number(reading) / MetricPresentation.Number(total) * 100;
             }
             var traced = MetricSparklineSequence.Traces(about) ? trend : null;
             return GlanceCard.Meter(title, MetricLabels.PcMeter(row.Id, about.DisplayName), row.Format, about, reading, now,
@@ -90,13 +90,6 @@ internal static class PcGlance
 
     private static string? TotalOf(string id) =>
         id.EndsWith(".used.bytes", StringComparison.Ordinal) ? id[..^".used.bytes".Length] + ".total.bytes" : null;
-
-    private static double? Number(MetricSnapshot reading) => reading.Value switch
-    {
-        { Kind: MetricValueKind.Double } value => value.AsDouble(),
-        { Kind: MetricValueKind.Int64 } value => value.AsInt64(),
-        _ => null
-    };
 
     private static string Part(string id)
     {

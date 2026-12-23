@@ -119,7 +119,13 @@ internal sealed record GlanceCard(string Title, MetricState State, string? Statu
         if (reading.State is MetricState.Fresh or MetricState.Stale && MetricLabels.Balance(meter.Id) is { } balance) unit += " " + balance;
         // An older date must not borrow the freshness of the amount above it.
         if (caption is { } old && old.Stale && reading.State == MetricState.Fresh) caption = old with { Text = old.Text + " · stale" };
-        var left = renewed ? null : MetricLabels.Balance(meter.Id) switch { "left" => percent, "used" => 100 - percent, _ => null };
+        // Without a percentage, only a count of zero says how much is left.
+        var left = renewed ? null : MetricLabels.Balance(meter.Id) switch
+        {
+            "left" => percent ?? (reading.State is MetricState.Fresh or MetricState.Stale && MetricPresentation.Number(reading) == 0 ? 0 : null),
+            "used" => 100 - percent,
+            _ => null
+        };
         var low = left <= LowPercent;
         var name = $"{title}, {meter.DisplayName}, {number}{unit}, {(low ? "low, " : "")}" +
             (caption is { } extra ? extra.Text + ", " + (extra.Exact is null ? "" : extra.Exact + ", ") : "") +

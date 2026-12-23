@@ -131,6 +131,28 @@ public sealed class QuotaGlanceTests
     }
 
     [TestMethod]
+    public void AnAllowanceAtItsLimitIsLowHoweverTheSourceCountsIt()
+    {
+        void Report(string id, MetricValue value, string unit, string semantic) => _readings[id] =
+            (new(new(id), "Provider meter", semantic, value.Kind, unit: unit),
+                new(new(id), value, Now, MetricState.Fresh, MetricConfidence.Measured, "synthetic"));
+        (string, double?, double?, bool) Seen(string grant) =>
+            Card(grant) is { Meters: [var meter] } card ? (meter.Value, meter.Percent, card.Left, meter.Low) : default;
+
+        Report("ai.mistral.billing.vibe.used_percent", MetricValue.From(97m), "%", "quota_used");
+        Assert.AreEqual(("97", 97d, 3d, true), Seen("mistral-billing"));
+        // Past its own limit the bar is full, the number says by how much, and nothing is left.
+        Percent("ai.commandcode.quota.5h.used_percent", 104);
+        Assert.AreEqual(("104", 100d, 0d, true), Seen("command-code"));
+        // A count has no known total: only zero says how much is left.
+        const string requests = "ai.openrouter.quota.free_utc_day.requests.remaining";
+        Report(requests, MetricValue.From(0L), "requests", "quota_remaining_count");
+        Assert.AreEqual(("0", null, 0d, true), Seen("openrouter-daily"));
+        Report(requests, MetricValue.From(1L), "requests", "quota_remaining_count");
+        Assert.AreEqual(("1", null, null, false), Seen("openrouter-daily"));
+    }
+
+    [TestMethod]
     public void TheTightestAllowanceOrdersItsCardUntilItsResetPasses()
     {
         Assert.IsNull(Card("codex").Left);

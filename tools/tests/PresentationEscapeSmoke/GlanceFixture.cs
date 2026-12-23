@@ -6,9 +6,11 @@ using System.Reflection;
 using System.Threading;
 using System.Threading.Tasks;
 using Cerith.Core;
+using Microsoft.UI.Windowing;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Automation;
 using Microsoft.UI.Xaml.Controls;
+using Microsoft.UI.Xaml.Input;
 using Microsoft.UI.Xaml.Shapes;
 using Windows.Foundation;
 
@@ -196,11 +198,17 @@ public sealed partial class MainWindow
             var first = AppWindow.Size;
             // Changing the view of a hidden window withdraws the readings that a visible one keeps.
             RenderGlance(Quotas());
-            FitCompact(CurrentBounds);
-            Require(scene == "AI" || AppWindow.Size.Equals(first), "it opens around the cards of its view, not of the previous one");
-            var opened = new Size(AppWindow.ClientSize.Width / _scale, AppWindow.ClientSize.Height / _scale);
+            ShowOverview();
+            FollowCards();
+            Require(scene == "AI" ? AppWindow.Size.Height > first.Height : AppWindow.Size.Equals(first),
+                "it opens around the cards of its view and grows with their first readings");
+            // A visible window starts one line below the area it reports.
+            var opened = new Size(AppWindow.ClientSize.Width / _scale, AppWindow.ClientSize.Height / _scale - 1);
+            var limits = (OverlappedPresenter)AppWindow.Presenter;
+            var smallest = new Size((limits.PreferredMinimumWidth!.Value - AppWindow.Size.Width + AppWindow.ClientSize.Width) / _scale,
+                (limits.PreferredMinimumHeight!.Value - AppWindow.Size.Height + AppWindow.ClientSize.Height) / _scale - 1);
             foreach (var theme in new[] { ElementTheme.Dark, ElementTheme.Light })
-            foreach (var size in new[] { opened, new Size(opened.Width, 162) })
+            foreach (var size in new[] { opened, smallest })
             {
                 Root.RequestedTheme = theme;
                 (Root.Width, Root.Height) = (size.Width, size.Height);
@@ -218,9 +226,22 @@ public sealed partial class MainWindow
                     "what matters most goes first");
                 Require(Header.ActualHeight + Footer.ActualHeight == 0 || Header.Visibility == Visibility.Collapsed && Footer.Visibility == Visibility.Collapsed,
                     "only the cards are left");
-                Require(size != opened || OverviewScroll.ScrollableHeight < 1 || opened.Height >= 412, "it opens as tall as its cards, within reason");
+                Require(size != opened || OverviewScroll.ScrollableHeight == 0 || OverviewPanel.DesiredSize.Height > 360, "it opens as tall as its cards, within reason");
+                Require(OverviewPanel.Children[0].ActualSize.Y <= OverviewViewport.ActualHeight, "the first card is whole even at the smallest size");
                 Require(OverviewScroll.IsTabStop == OverviewScroll.ScrollableHeight > 0, "keyboard scrolling only when needed");
                 if (output is not null) await capture(Root, System.IO.Path.Combine(output, $"Compact-{scene}-{theme}-{size.Width}x{size.Height}.png"));
+            }
+            if (scene == "AI")
+            {
+                // The reading just asked for can bring its card to the front.
+                var (_, asked) = _glanceCards.Single(c => c.Page.Grant == "antigravity-callback");
+                var refresh = (Button)asked.FindName("Refresh");
+                Require(refresh.Focus(FocusState.Keyboard), "its button takes the keyboard");
+                asked.Apply(new("Antigravity CLI", MetricState.Fresh, "Fresh",
+                    [new("Gemini week", "1", " % left", 1, null, null, MetricState.Fresh, "Fresh", "synthetic", Low: true) { Left = 1 }]));
+                ShowOverview();
+                Require(ReferenceEquals(OverviewPanel.Children[0], asked) && ReferenceEquals(FocusManager.GetFocusedElement(Root.XamlRoot), refresh),
+                    "a card keeps the keyboard focus when it changes place");
             }
             ToggleCompact();
             ShowOverview();
