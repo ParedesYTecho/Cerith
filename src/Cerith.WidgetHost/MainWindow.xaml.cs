@@ -344,7 +344,7 @@ public sealed partial class MainWindow : Window
         // Layout rows the cards do not cover, such as activity or an import, keep their own readout below.
         var covered = pages.SelectMany(p => p.Composition.Rows).Select(r => r.Id).ToHashSet(StringComparer.Ordinal);
         // Sources with a reading first; the order changes only when one gains or loses all its readings.
-        // Compact has room for two cards, so the sources closest to a limit go before the others.
+        // Compact shows few of them without scrolling, so the sources closest to a limit go before the others.
         return _glanceCards.OrderBy(c => c.Card.HasReadings ? 0 : 1).ThenBy(c => _compact ? c.Card.Left ?? double.MaxValue : 0)
             .Select(c => (UIElement)c.Card)
             .Concat((OnDashboard ? HasSource(WidgetWorkspace.Ai) : CanShow(WidgetWorkspace.Ai))
