@@ -941,6 +941,7 @@ public sealed partial class MainWindow : Window
             RestoreCompact();
             // The control that had the focus was off while loading, and Windows rings whatever gets it next.
             if (_compact) ExpandButton.Focus(FocusState.Pointer);
+            else if (OnDashboard) BackButton.Focus(FocusState.Pointer);
             else if (!WorkspaceAction.Focus(FocusState.Pointer)) SourcesButton.Focus(FocusState.Pointer);
         }
     }
