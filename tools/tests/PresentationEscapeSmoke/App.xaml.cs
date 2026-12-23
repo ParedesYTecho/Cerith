@@ -173,7 +173,7 @@ public sealed partial class MainWindow
         }
         // Compact opens where the widget is, whole and no taller, until the user gives it a place of its own.
         var work = DisplayArea.GetFromWindowId(AppWindow.Id, DisplayAreaFallback.Nearest).WorkArea;
-        AppWindow.MoveAndResize(new(work.X + 40, work.Y + work.Height - 100, 380, 345));
+        AppWindow.MoveAndResize(new(work.X + 40, work.Y + work.Height - 60, 380, 345));
         ToggleCompact();
         Require(AppWindow.Position.X == work.X + 40 && AppWindow.Size.Height <= 345);
         Require(AppWindow.Position.Y + AppWindow.Size.Height == work.Y + work.Height);
