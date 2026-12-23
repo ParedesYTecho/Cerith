@@ -27,7 +27,7 @@ public partial class App
             File.WriteAllText(System.IO.Path.Combine(folder.FullName, "sources.json"),
                 """{"version":1,"enabled":["hardware","codex","claude-desktop","claude-callback","antigravity-callback"]}""");
             var window = new MainWindow(SourcePermissions.Load(profile.FullName));
-            File.WriteAllText(System.IO.Path.Combine(folder.FullName, "sources.json"), """{"version":1,"enabled":["hardware","gaming","codex"]}""");
+            File.WriteAllText(System.IO.Path.Combine(folder.FullName, "sources.json"), """{"version":1,"enabled":["hardware","gaming","codex","claude-desktop","claude-callback","antigravity-callback"]}""");
             int checks = await window.VerifyGlance(SourcePermissions.Load(profile.FullName), Capture, output);
             Console.WriteLine($"PASS {checks} checks; {output}");
             return 0;
@@ -135,6 +135,39 @@ public sealed partial class MainWindow
                     "CPU, RAM and GPU use keep their recent line");
                 if (output is not null) await capture(Root, System.IO.Path.Combine(output, $"Gaming-{scene}-{theme}-{size.Width}x{size.Height}.png"));
             }
+            if (scene == "off") continue;
+            SetDashboard(true);
+            // Without a pointer the hidden window would draw the keyboard focus over the captures.
+            BackButton.Focus(FocusState.Pointer);
+            foreach (var theme in new[] { ElementTheme.Dark, ElementTheme.Light })
+            foreach (var size in new[] { new Size(1180, 720), new Size(1920, 1040), new Size(1080, 1880), new Size(404, 512), new Size(344, 331) })
+            {
+                Root.RequestedTheme = theme;
+                (Root.Width, Root.Height) = (size.Width, size.Height);
+                var quotas = QuotaPages().SelectMany(p => p.Composition.Rows).Select(r => new MetricId(r.Id)).Distinct()
+                    .Select(id => _subscriptions.FirstOrDefault(s => s.MetricId == id) ??
+                        new MetricSubscription(id, new MetricConnectionAttempt(), "fixture-never-connected")).ToArray();
+                foreach (var reading in quotas) Seed(reading);
+                for (int i = 0; i < 4; i++)
+                {
+                    Root.Measure(size);
+                    Root.Arrange(new Rect(0, 0, size.Width, size.Height));
+                    Root.UpdateLayout();
+                    ShowOverview();
+                    RenderGlance(quotas);
+                    await Task.Delay(35);
+                }
+                Require(_glanceStop is null && OverviewPanel.Children.Count == 7, "every part and every source, without readers");
+                var large = size.Width > 1000;
+                Require(large == OverviewPanel.Zoom > 1.2 && large == OverviewScroll.ScrollableHeight < 1, "the cards grow to fill a large window and scroll in a small one");
+                var places = OverviewPanel.Children.Select(card => card.TransformToVisual(OverviewViewport)
+                    .TransformBounds(new Rect(0, 0, card.ActualSize.X, card.ActualSize.Y))).ToArray();
+                Require(places.All(p => p.Left >= 0 && p.Right <= OverviewViewport.ActualWidth + 0.5 && (!large || p.Bottom <= OverviewViewport.ActualHeight + 0.5)), $"no card is cut at {size.Width}x{size.Height} in {OverviewViewport.ActualWidth:0}x{OverviewViewport.ActualHeight:0}, zoom {OverviewPanel.Zoom}: " + string.Join("; ", places.Select(p => $"{p.Left:0},{p.Top:0},{p.Right:0},{p.Bottom:0}")));
+                Require(places.Zip(places.Skip(1)).All(p => p.Second.Top >= p.First.Bottom || p.Second.Left >= p.First.Right), "cards are read column by column");
+                if (output is not null) await capture(Root, System.IO.Path.Combine(output, $"Dashboard-{scene}-{theme}-{size.Width}x{size.Height}.png"));
+            }
+            SetDashboard(false);
+            DashboardButton.Focus(FocusState.Pointer);
         }
         // A watch can end through the window's lifetime while the window still holds its token source.
         ChangeWorkspace(WidgetWorkspace.Ai);

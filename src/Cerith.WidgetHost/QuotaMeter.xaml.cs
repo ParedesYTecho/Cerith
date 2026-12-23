@@ -9,19 +9,25 @@ namespace Cerith.WidgetHost;
 public sealed partial class QuotaMeter : UserControl
 {
     private MetricSparklineSequence? _trend;
-    private (GlanceMeter Meter, bool Status)? _shown;
+    private (GlanceMeter Meter, CardArea Area, bool Status)? _shown;
 
     public QuotaMeter() => InitializeComponent();
 
-    internal void Apply(GlanceMeter meter, bool showStatus)
+    internal void Apply(GlanceMeter meter, CardArea area, bool showStatus)
     {
         // One reading of a card changes while the others stay; redraw only that one.
-        if (_shown == (meter, showStatus)) return;
-        _shown = (meter, showStatus);
+        if (_shown == (meter, area, showStatus)) return;
+        _shown = (meter, area, showStatus);
         LabelText.Text = meter.Low ? meter.Label + " · low" : meter.Label;
-        VisualStateManager.GoToState(this, meter.Low ? "Low" : "Enough", false);
+        VisualStateManager.GoToState(this, meter.Low ? "Low" : area.ToString(), false);
         ValueRun.Text = meter.Value;
-        ValueText.FontSize = meter.Lead ? 28 : 18;
+        ValueText.FontSize = meter.Lead ? 40 : 18;
+        UnitRun.FontSize = meter.Lead ? 16 : 12;
+        // The larger reading stands under its name instead of beside it.
+        Grid.SetRow(ValueText, meter.Lead ? 1 : 0);
+        Grid.SetColumn(ValueText, meter.Lead ? 0 : 1);
+        Grid.SetColumnSpan(ValueText, meter.Lead ? 2 : 1);
+        ValueText.HorizontalAlignment = meter.Lead ? HorizontalAlignment.Left : HorizontalAlignment.Stretch;
         // A short reason fits beside the dash, so the row keeps its height when the first value arrives.
         var beside = showStatus && !GlanceCard.HasValue(meter.State) && meter.Status.Length < 15;
         UnitRun.Text = beside ? " " + meter.Status.ToLowerInvariant() : meter.Unit;

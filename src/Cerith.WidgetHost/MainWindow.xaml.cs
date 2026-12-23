@@ -46,16 +46,17 @@ public sealed partial class MainWindow : Window
     private HistoryWindow? _history;
     private double _scale;
     private readonly DisplayArea? _startupDisplay;
-    private readonly List<MetricReadout> _overview = [];
     private readonly List<(QuotaPreset Page, QuotaCard Card)> _glanceCards = [];
     private readonly List<QuotaCard> _pcCards = [];
     private CancellationTokenSource? _glanceStop;
     private (SourcePermissions Policy, MetricSubscription[] Layout)? _glanceFor;
     private Task _glance = Task.CompletedTask;
     private bool _details;
+    private bool _dashboard;
     private bool _compact;
     private bool _preferCompact;
     private RectInt32? _normalBounds;
+    private RectInt32? _dashboardBounds;
     private bool _overviewPending;
     private bool _windowDisplayed;
     private sealed record PreparedComposition(MetricComposition Composition, MetricSubscription[] Subscriptions,
@@ -101,7 +102,7 @@ public sealed partial class MainWindow : Window
         Root.Loaded += OnLoaded;
         AppWindow.Closing += OnClosing;
         _tray = new TrayIcon(this, () => _compact, ToggleCompact, ShowHistory,
-            () => (CanSetScreen, OnScreen), TrySetScreen);
+            () => (CanSetDashboard, OnDashboard), TrySetDashboard);
     }
 
     internal static void ApplyCaptionTheme(Window window)
@@ -222,26 +223,33 @@ public sealed partial class MainWindow : Window
                 subscription.Updated += reading =>
                 {
                     trend.Apply(reading.Descriptor, reading.Snapshot);
-                    if (_workspace == WidgetWorkspace.Game) ScheduleOverview();
+                    if (Shows(WidgetWorkspace.Game)) ScheduleOverview();
                 };
         RenderWorkspace();
-        if (OnScreen)
-        {
-            if (CanShowWorkspace) BindScreen();
-            else SetScreen(false);
-        }
+        if (OnDashboard && !CanShowDashboard) SetDashboard(false);
     }
 
     private bool InCurrentWorkspace(MetricSubscription subscription) =>
         WidgetWorkspaceProjection.ForMetric(subscription.MetricId.Value) == _workspace;
 
-    private bool CanShowWorkspace => _installed?.View(_workspace) is { Details.IsEmpty: false } view &&
+    private bool CanShowWorkspace => CanShow(_workspace);
+
+    private bool CanShow(WidgetWorkspace workspace) => _installed?.View(workspace) is { Details.IsEmpty: false } view &&
         _workspacePolicy?.Enabled.Any(SourceSelector.CountsAsSource) == true &&
         WorkspaceState(view) != WorkspaceViewState.ConfigureMetrics;
 
+    // The dashboard shows both workspaces at once. One without any enabled source stays out of it.
+    private bool FitsDashboard(WidgetWorkspace workspace) =>
+        CanShow(workspace) && WorkspaceState(_installed!.View(workspace)) != WorkspaceViewState.ChooseSources;
+
+    private bool CanShowDashboard =>
+        FitsDashboard(WidgetWorkspace.Game) || FitsDashboard(WidgetWorkspace.Ai) || !EnabledQuotas().IsEmpty;
+
+    private bool Shows(WidgetWorkspace workspace) => OnDashboard || _workspace == workspace;
+
     private void ChangeWorkspace(WidgetWorkspace workspace)
     {
-        if (_closing || _busy || _compact || OnScreen || _workspace == workspace) return;
+        if (_closing || _busy || _compact || OnDashboard || _workspace == workspace) return;
         _tray?.DismissPreview();
         _workspace = workspace;
         RenderWorkspace();
@@ -254,11 +262,8 @@ public sealed partial class MainWindow : Window
         MetricsPanel.Children.Clear();
         OverviewPanel.Children.Clear();
         CompactPanel.Children.Clear();
-        _overview.Clear();
         foreach (var (element, subscription, _) in prepared.Elements)
             if (InCurrentWorkspace(subscription)) MetricsPanel.Children.Add(element);
-        foreach (var (readout, subscription) in prepared.Overview)
-            if (InCurrentWorkspace(subscription)) _overview.Add(readout);
         foreach (var (readout, subscription) in prepared.Compact)
         {
             subscription.Updated -= readout.Apply;
@@ -272,7 +277,7 @@ public sealed partial class MainWindow : Window
         ScheduleOverview();
     }
 
-    private bool OverviewShown => !_closing && !_compact && !OnScreen && (GlanceShown || !_details && CanShowWorkspace);
+    private bool OverviewShown => !_closing && !_compact && (OnDashboard || GlanceShown || !_details && CanShowWorkspace);
 
     private void ScheduleOverview()
     {
@@ -287,13 +292,14 @@ public sealed partial class MainWindow : Window
     }
 
     // In AI the overview is one card per enabled quota source, whatever rows the layout has.
-    private bool GlanceShown => !OnScreen && !(_details && CanShowWorkspace) && !QuotaPages().IsEmpty;
+    private bool GlanceShown => (OnDashboard || !(_details && CanShowWorkspace)) && !QuotaPages().IsEmpty;
 
     private void ShowOverview()
     {
         if (!OverviewShown) return;
-        IEnumerable<UIElement> cards = GlanceShown ? AiCards() : _workspace == WidgetWorkspace.Game ? PcCards() : _overview;
-        var content = cards.ToArray();
+        var pc = Shows(WidgetWorkspace.Game) && (!OnDashboard || FitsDashboard(WidgetWorkspace.Game)) ? PcCards().ToArray() : Array.Empty<UIElement>();
+        var content = Shows(WidgetWorkspace.Ai) ? pc.Concat(AiCards()).ToArray() : pc;
+        OverviewPanel.Arrange(OnDashboard ? OverviewViewport.ActualHeight : 0, OnDashboard ? pc.Length : 0);
         if (!OverviewPanel.Children.SequenceEqual(content))
         {
             if (!content.Any(OverviewPanel.Children.Contains)) OverviewScroll.ChangeView(null, 0, null, true);
@@ -340,7 +346,8 @@ public sealed partial class MainWindow : Window
         var covered = pages.SelectMany(p => p.Composition.Rows).Select(r => r.Id).ToHashSet(StringComparer.Ordinal);
         // Sources with a reading first; the order changes only when one gains or loses all its readings.
         return _glanceCards.OrderBy(c => c.Card.HasReadings ? 0 : 1).Select(c => (UIElement)c.Card)
-            .Concat(CanShowWorkspace ? _overview.Where(r => !covered.Contains(r.MetricId.Value)) : Array.Empty<MetricReadout>());
+            .Concat((OnDashboard ? FitsDashboard(WidgetWorkspace.Ai) : CanShow(WidgetWorkspace.Ai))
+                ? _installed!.Overview.Select(o => o.Element).Where(r => !covered.Contains(r.MetricId.Value)) : Array.Empty<MetricReadout>());
     }
 
     private void ClearGlance(string status)
@@ -424,7 +431,7 @@ public sealed partial class MainWindow : Window
         if (!_details) ScheduleOverview();
     }
 
-    private bool OnScreen => Screen.Visibility == Visibility.Visible;
+    private bool OnDashboard => _dashboard;
     private bool WindowDisplayed => AppWindow.IsVisible &&
         AppWindow.Presenter is not OverlappedPresenter { State: OverlappedPresenterState.Minimized };
     private bool ScreenVisible => NormalShell.Visibility == Visibility.Visible && WindowDisplayed;
@@ -435,30 +442,28 @@ public sealed partial class MainWindow : Window
         bool displayed = WindowDisplayed;
         if (_windowDisplayed == displayed) return;
         _windowDisplayed = displayed;
-        if (OnScreen) Screen.SetListening(ScreenVisible);
-        else if (displayed) ScheduleOverview();
+        if (displayed) ScheduleOverview();
         SyncGlance();
     }
 
     private void ShowNormalShell(bool visible)
     {
         NormalShell.Visibility = NormalActions.Visibility = visible ? Visibility.Visible : Visibility.Collapsed;
-        if (OnScreen) Screen.SetListening(ScreenVisible);
-        else if (visible) ScheduleOverview();
+        BackButton.Visibility = visible && OnDashboard ? Visibility.Visible : Visibility.Collapsed;
+        if (visible) ScheduleOverview();
         SyncGlance();
     }
 
-    private bool CanSetScreen => !_closing && !_busy && !_compact && ScreenButton.IsEnabled
+    private bool CanSetDashboard => !_closing && !_busy && !_compact && DashboardButton.IsEnabled
         && NormalShell.Visibility == Visibility.Visible && Selector.Visibility != Visibility.Visible;
 
-    private void OnToggleScreen(object sender, RoutedEventArgs args) => TrySetScreen(!OnScreen);
+    private void OnToggleDashboard(object sender, RoutedEventArgs args) => TrySetDashboard(!OnDashboard);
 
-    private bool TrySetScreen(bool show)
+    private bool TrySetDashboard(bool show)
     {
-        if (!CanSetScreen) return false;
-        if (show == OnScreen) return true;
-        SetScreen(show);
-        if (show && ScreenVisible) Screen.FocusReadings();
+        if (!CanSetDashboard) return false;
+        if (show == OnDashboard) return true;
+        SetDashboard(show);
         return true;
     }
 
@@ -474,37 +479,54 @@ public sealed partial class MainWindow : Window
         if (!_busy && _dialog is null && Selector.Visibility != Visibility.Visible && QuotaPreview.Visibility != Visibility.Visible)
         {
             if (_compact && CompactShell.Visibility == Visibility.Visible) leave = LeaveCompact;
-            else if (OnScreen && NormalShell.Visibility == Visibility.Visible) leave = LeaveScreen;
+            else if (OnDashboard && NormalShell.Visibility == Visibility.Visible) leave = LeaveDashboard;
         }
         return OverlayPreview.HandleEscape(repeated, dismissOverlay, leave);
 
         void LeaveCompact() => ToggleCompact(FocusState.Keyboard);
 
-        void LeaveScreen()
+        void LeaveDashboard()
         {
-            SetScreen(false);
-            ScreenButton.Focus(FocusState.Keyboard);
+            SetDashboard(false);
+            DashboardButton.Focus(FocusState.Keyboard);
         }
     }
 
-    private void SetScreen(bool show)
+    private void SetDashboard(bool show)
     {
-        Screen.Visibility = show ? Visibility.Visible : Visibility.Collapsed;
-        if (show) BindScreen();
-        else Screen.Clear();
-        ScreenLabel.Text = show ? "Back to widget" : "Second screen";
-        AutomationProperties.SetName(ScreenButton, ScreenLabel.Text);
-        ToolTipService.SetToolTip(ScreenButton, show
-            ? "Return to the widget (Escape)"
-            : "Turn this window into a panel. Move it to your preferred display.");
+        if (_dashboard == show) return;
+        _dashboard = show;
+        BackButton.Visibility = DashboardActions.Visibility = show ? Visibility.Visible : Visibility.Collapsed;
+        Footer.Visibility = show ? Visibility.Collapsed : Visibility.Visible;
+        // The button just used is gone; its counterpart keeps the keyboard focus.
+        (show ? BackButton : DashboardButton).Focus(FocusState.Programmatic);
+        ResizeForDashboard(show);
         UpdateWorkspaceViews();
-        if (!show && !_details) ScheduleOverview();
+        ScheduleOverview();
     }
 
-    private void BindScreen()
+    // The dashboard needs more room than the widget. Each keeps the place the user last gave it in this session.
+    private void ResizeForDashboard(bool show)
     {
-        if (_installed is { } prepared && prepared.View(_workspace).Details is { IsEmpty: false } rows)
-            Screen.Bind(new MetricComposition(PcGlance.Readings(rows) is { IsEmpty: false } own ? own : rows), _subscriptions, ScreenVisible);
+        var current = new RectInt32(AppWindow.Position.X, AppWindow.Position.Y, AppWindow.Size.Width, AppWindow.Size.Height);
+        var presenter = AppWindow.Presenter as OverlappedPresenter;
+        if (show)
+        {
+            if (presenter is { State: not OverlappedPresenterState.Restored }) return;
+            _normalBounds = current;
+            var work = (_startupDisplay ?? DisplayArea.GetFromWindowId(AppWindow.Id, DisplayAreaFallback.Nearest)).WorkArea;
+            int width = Math.Min(Math.Max(current.Width, (int)(1180 * _scale)), work.Width);
+            int height = Math.Min(Math.Max(current.Height, (int)(720 * _scale)), work.Height);
+            MoveWithinStartupDisplay(_dashboardBounds ?? new RectInt32(
+                Math.Clamp(current.X, work.X, work.X + work.Width - width),
+                Math.Clamp(current.Y, work.Y, work.Y + work.Height - height), width, height));
+        }
+        else if (_normalBounds is { } normal)
+        {
+            if (presenter is { State: OverlappedPresenterState.Restored }) _dashboardBounds = current;
+            else presenter?.Restore();
+            MoveWithinStartupDisplay(normal);
+        }
     }
 
     private void UpdateWorkspaceViews()
@@ -530,23 +552,21 @@ public sealed partial class MainWindow : Window
         if (guidance == WorkspaceViewState.ConfigureMetrics && _installed?.View(_workspace).Details.IsEmpty == false)
             hint = "Your layout only contains readings from disabled sources. " + hint;
         WorkspacePicker.SetQuotas(quotas);
-        WorkspacePicker.Visibility = OnScreen ? Visibility.Collapsed : Visibility.Visible;
+        WorkspacePicker.Visibility = OnDashboard ? Visibility.Collapsed : Visibility.Visible;
         WorkspacePicker.IsEnabled = !_closing && !_busy;
-        ScreenWorkspace.Visibility = OnScreen ? Visibility.Visible : Visibility.Collapsed;
-        ScreenWorkspace.Text = title + " panel";
         WorkspaceTitle.Text = game ? "Gaming performance" : "AI quota and activity";
         WorkspaceHint.Text = hint;
         WorkspaceStatus.Text = guidance == WorkspaceViewState.ChooseSources ? hint : "";
-        WorkspaceStatus.Visibility = !OnScreen && showReadings && WorkspaceStatus.Text.Length > 0
+        WorkspaceStatus.Visibility = !OnDashboard && showReadings && WorkspaceStatus.Text.Length > 0
             ? Visibility.Visible : Visibility.Collapsed;
-        SourceIntro.Visibility = !OnScreen && !showReadings && !glance ? Visibility.Visible : Visibility.Collapsed;
-        DetailsView.Visibility = !OnScreen && showReadings && _details ? Visibility.Visible : Visibility.Collapsed;
-        OverviewView.Visibility = glance || !OnScreen && showReadings && !_details ? Visibility.Visible : Visibility.Collapsed;
-        DetailsButton.Visibility = OnScreen ? Visibility.Collapsed : Visibility.Visible;
-        DetailsButton.IsEnabled = showReadings && !OnScreen;
+        SourceIntro.Visibility = !OnDashboard && !showReadings && !glance ? Visibility.Visible : Visibility.Collapsed;
+        DetailsView.Visibility = !OnDashboard && showReadings && _details ? Visibility.Visible : Visibility.Collapsed;
+        OverviewView.Visibility = OnDashboard || glance || showReadings && !_details ? Visibility.Visible : Visibility.Collapsed;
+        DetailsButton.Visibility = OnDashboard ? Visibility.Collapsed : Visibility.Visible;
+        DetailsButton.IsEnabled = showReadings && !OnDashboard;
         CompactButton.IsEnabled = showReadings && !_busy &&
             guidance is WorkspaceViewState.Configured or WorkspaceViewState.ConfirmSources;
-        ScreenButton.IsEnabled = showReadings && !_busy && !_closing;
+        DashboardButton.IsEnabled = CanShowDashboard && !_busy && !_closing;
         CompactWorkspace.Text = title;
         bool showCompact = showReadings && guidance != WorkspaceViewState.ConfirmSources;
         CompactPanel.Visibility = showCompact ? Visibility.Visible : Visibility.Collapsed;
@@ -554,7 +574,7 @@ public sealed partial class MainWindow : Window
         CompactStatus.Text = showReadings
             ? "Waiting for source confirmation. Expand to check Sources."
             : "No readings to show. Expand to choose sources or edit metrics.";
-        PresentMonHint.Visibility = game && _presentMonNeeded && !OnScreen ? Visibility.Visible : Visibility.Collapsed;
+        PresentMonHint.Visibility = game && _presentMonNeeded && !OnDashboard ? Visibility.Visible : Visibility.Collapsed;
         SyncGlance();
         if (glance) ScheduleOverview();
     }
@@ -575,6 +595,8 @@ public sealed partial class MainWindow : Window
 
     private void OnToggleCompact(object sender, RoutedEventArgs args) => ToggleCompact();
 
+    private Button SourcesTarget => OnDashboard ? DashboardSources : SourcesButton;
+
     private Button CompactReturnTarget => CompactButton.IsEnabled ? CompactButton : SourcesButton;
 
     private void ToggleCompact() => ToggleCompact(FocusState.Programmatic);
@@ -585,7 +607,7 @@ public sealed partial class MainWindow : Window
             (!_compact && !CompactButton.IsEnabled)) return;
         if (!_compact)
         {
-            if (OnScreen) SetScreen(false);
+            if (OnDashboard) SetDashboard(false);
             var position = AppWindow.Position;
             var size = AppWindow.Size;
             _normalBounds = new RectInt32(position.X, position.Y, size.Width, size.Height);
@@ -700,7 +722,6 @@ public sealed partial class MainWindow : Window
 
     private async Task StopSubscriptions()
     {
-        if (OnScreen) Screen.Clear();
         var stop = _compositionStop;
         _compositionStop = null;
         SyncGlance();
@@ -750,7 +771,7 @@ public sealed partial class MainWindow : Window
         // A forced-display launch, or a minimized or maximized window, must not replace the last normal bounds.
         if (_startupDisplay is not null
             || AppWindow.Presenter is OverlappedPresenter { State: not OverlappedPresenterState.Restored }) return;
-        var bounds = _compact && _normalBounds is { } normal
+        var bounds = (_compact || OnDashboard) && _normalBounds is { } normal
             ? normal
             : new RectInt32(AppWindow.Position.X, AppWindow.Position.Y, AppWindow.Size.Width, AppWindow.Size.Height);
         try { WindowStateStore.Save(WindowStateStore.DefaultPath, new WindowState(bounds.X, bounds.Y, bounds.Width, bounds.Height, _preferCompact)); }
@@ -761,7 +782,7 @@ public sealed partial class MainWindow : Window
     private void SetBusy(bool busy)
     {
         _busy = busy;
-        SourcesButton.IsEnabled = !_closing && !busy;
+        SourcesButton.IsEnabled = DashboardSources.IsEnabled = !_closing && !busy;
         ConfigureButton.IsEnabled = SourcesButton.IsEnabled && _baseline.State is (CompositionLoadState.Missing or CompositionLoadState.Valid);
         UpdateWorkspaceViews();
     }
@@ -841,7 +862,7 @@ public sealed partial class MainWindow : Window
         else if (!_workspacePolicyConfirmed)
             ShowSourceNotice(UnconfirmedSources);
         else ShowSourceNotice(null);
-        if (OnScreen && !CanShowWorkspace) SetScreen(false);
+        if (OnDashboard && !CanShowDashboard) SetDashboard(false);
         UpdateWorkspaceViews();
         ScheduleOverview();
     }
@@ -913,18 +934,20 @@ public sealed partial class MainWindow : Window
         finally
         {
             SetBusy(false);
-            if (!_closing && AppWindow.IsVisible) SourcesButton.Focus(FocusState.Programmatic);
+            if (!_closing && AppWindow.IsVisible) SourcesTarget.Focus(FocusState.Programmatic);
         }
     }
 
-    private ImmutableArray<QuotaPreset> QuotaPages() =>
+    private ImmutableArray<QuotaPreset> QuotaPages() => Shows(WidgetWorkspace.Ai) ? EnabledQuotas() : [];
+
+    private ImmutableArray<QuotaPreset> EnabledQuotas() =>
         _workspacePolicy is { } policy && !_readTask.IsCompleted
-            ? WidgetWorkspaceProjection.QuotaPages(_workspace, policy.State, policy.Enabled, _workspacePolicyConfirmed)
+            ? WidgetWorkspaceProjection.QuotaPages(WidgetWorkspace.Ai, policy.State, policy.Enabled, _workspacePolicyConfirmed)
             : [];
 
     private void OpenQuota(QuotaPreset page)
     {
-        if (_closing || _busy || _compact || OnScreen || !ScreenVisible || _workspacePolicy is not { } saved) return;
+        if (_closing || _busy || _compact || OnDashboard || !ScreenVisible || _workspacePolicy is not { } saved) return;
         var pages = QuotaPages();
         int selected = pages.IndexOf(page);
         if (selected >= 0) _operation = InspectQuotasAsync(saved, pages, selected);
@@ -938,7 +961,7 @@ public sealed partial class MainWindow : Window
         {
             SetBusy(false);
             if (!_closing && ScreenVisible && !WorkspacePicker.FocusQuotas())
-                SourcesButton.Focus(FocusState.Programmatic);
+                SourcesTarget.Focus(FocusState.Programmatic);
         }
     }
 

@@ -19,7 +19,7 @@ internal sealed class TrayIcon : IDisposable
     private const uint MfString = 0, MfGray = 1, MfChecked = 0x8, MfSeparator = 0x800;
     private const uint TpmRightButton = 2, TpmReturnCmd = 0x100;
     private const uint IdToggleVisible = 1, IdToggleCompact = 2, IdQuit = 3, IdStartup = 4, IdHistory = 5;
-    private const uint IdPreview = 6, IdHidePreview = 7, IdSetScreen = 8;
+    private const uint IdPreview = 6, IdHidePreview = 7, IdSetDashboard = 8;
     private static readonly IntPtr IdiApplication = 32512;
     private static readonly UIntPtr SubclassId = 1;
 
@@ -28,8 +28,8 @@ internal sealed class TrayIcon : IDisposable
     private readonly Func<bool> _isCompact;
     private readonly Action _toggleCompact;
     private readonly Action _showHistory;
-    private readonly Func<(bool Available, bool Open)> _screenState;
-    private readonly Func<bool, bool> _trySetScreen;
+    private readonly Func<(bool Available, bool Open)> _dashboardState;
+    private readonly Func<bool, bool> _trySetDashboard;
     private readonly IntPtr _hwnd;
     private readonly IntPtr _icon;
     private readonly bool _ownsIcon;
@@ -38,15 +38,15 @@ internal sealed class TrayIcon : IDisposable
     private bool _disposed;
 
     internal TrayIcon(Window window, Func<bool> isCompact, Action toggleCompact, Action showHistory,
-        Func<(bool Available, bool Open)> screenState, Func<bool, bool> trySetScreen)
+        Func<(bool Available, bool Open)> dashboardState, Func<bool, bool> trySetDashboard)
     {
         _window = window;
         _preview = new OverlayPreview(window);
         _isCompact = isCompact;
         _toggleCompact = toggleCompact;
         _showHistory = showHistory;
-        _screenState = screenState;
-        _trySetScreen = trySetScreen;
+        _dashboardState = dashboardState;
+        _trySetDashboard = trySetDashboard;
         _hwnd = WinRT.Interop.WindowNative.GetWindowHandle(window);
         _ownsIcon = ExtractIconExW(Environment.ProcessPath, 0, IntPtr.Zero, out _icon, 1) > 0 && _icon != IntPtr.Zero;
         if (!_ownsIcon) _icon = LoadIconW(IntPtr.Zero, IdiApplication);
@@ -127,9 +127,9 @@ internal sealed class TrayIcon : IDisposable
             AppendMenuW(menu, MfString, IdToggleVisible, visibility.ToString());
             AppendMenuW(menu, MfString, IdHistory, "History");
             AppendMenuW(menu, MfString, IdToggleCompact, _isCompact() ? "Expand" : "Compact");
-            var screen = _screenState();
-            AppendMenuW(menu, screen.Available ? MfString : MfGray, IdSetScreen,
-                screen.Open ? "Back to widget" : "Show second screen");
+            var dashboard = _dashboardState();
+            AppendMenuW(menu, dashboard.Available ? MfString : MfGray, IdSetDashboard,
+                dashboard.Open ? "Back to widget" : "Show dashboard");
             var startsWithWindows = StartupRegistration.IsEnabled();
             AppendMenuW(menu, startsWithWindows ? MfChecked : MfString, IdStartup, "Start with Windows");
             AppendMenuW(menu, MfSeparator, 0, null);
@@ -146,7 +146,7 @@ internal sealed class TrayIcon : IDisposable
             if (command == IdToggleVisible) ApplyVisibility(visibility);
             else if (command == IdHistory) _showHistory();
             else if (command == IdToggleCompact) _toggleCompact();
-            else if (command == IdSetScreen) ApplyScreen(!screen.Open);
+            else if (command == IdSetDashboard) ApplyDashboard(!dashboard.Open);
             else if (command == IdPreview && !_disposed) _preview.Start();
             else if (command == IdHidePreview) _preview.Dismiss();
             else if (command == IdStartup) ToggleStartup(!startsWithWindows);
@@ -155,9 +155,9 @@ internal sealed class TrayIcon : IDisposable
         finally { DestroyMenu(menu); }
     }
 
-    private void ApplyScreen(bool show)
+    private void ApplyDashboard(bool show)
     {
-        if (_disposed || !_trySetScreen(show)) return;
+        if (_disposed || !_trySetDashboard(show)) return;
         if (VisibilityAction() != TrayVisibilityAction.Hide) Show();
     }
 
