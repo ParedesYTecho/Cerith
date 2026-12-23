@@ -15,7 +15,7 @@
     </UserControl.Resources>
     <Grid Padding="20,0,20,10" RowDefinitions="*,Auto,Auto" RowSpacing="8">
         <ScrollViewer x:Name="Scroll" HorizontalScrollBarVisibility="Disabled" Margin="0,0,-16,0"
-                      IsTabStop="True" AutomationProperties.Name="Source permissions">
+                      IsTabStop="True" FocusVisualMargin="-10,0,2,-4" AutomationProperties.Name="Source permissions">
             <StackPanel Margin="0,0,16,0" Spacing="6">
                 <TextBlock Text="Sources" FontSize="20" FontWeight="SemiBold"
                            Foreground="{ThemeResource CerithTextBrush}" AutomationProperties.HeadingLevel="Level1" />
