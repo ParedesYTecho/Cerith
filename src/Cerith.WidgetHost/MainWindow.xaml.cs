@@ -299,7 +299,7 @@ public sealed partial class MainWindow : Window
         if (!OverviewShown) return;
         var pc = Shows(WidgetWorkspace.Game) && (!OnDashboard || FitsDashboard(WidgetWorkspace.Game)) ? PcCards().ToArray() : Array.Empty<UIElement>();
         var content = Shows(WidgetWorkspace.Ai) ? pc.Concat(AiCards()).ToArray() : pc;
-        OverviewPanel.Arrange(OnDashboard ? OverviewViewport.ActualHeight : 0, OnDashboard ? pc.Length : 0);
+        OverviewPanel.Fill(OnDashboard ? OverviewViewport.ActualHeight : 0);
         if (!OverviewPanel.Children.SequenceEqual(content))
         {
             if (!content.Any(OverviewPanel.Children.Contains)) OverviewScroll.ChangeView(null, 0, null, true);
@@ -512,8 +512,9 @@ public sealed partial class MainWindow : Window
         var presenter = AppWindow.Presenter as OverlappedPresenter;
         if (show)
         {
-            if (presenter is { State: not OverlappedPresenterState.Restored }) return;
-            _normalBounds = current;
+            // A maximized window already has the room, and there is no widget place to go back to.
+            _normalBounds = presenter is { State: not OverlappedPresenterState.Restored } ? null : current;
+            if (_normalBounds is null) return;
             var work = (_startupDisplay ?? DisplayArea.GetFromWindowId(AppWindow.Id, DisplayAreaFallback.Nearest)).WorkArea;
             int width = Math.Min(Math.Max(current.Width, (int)(1180 * _scale)), work.Width);
             int height = Math.Min(Math.Max(current.Height, (int)(720 * _scale)), work.Height);

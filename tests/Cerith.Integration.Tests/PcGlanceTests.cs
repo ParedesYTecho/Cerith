@@ -55,6 +55,7 @@ public sealed class PcGlanceTests
         var cards = StartingCards();
 
         CollectionAssert.AreEqual(new[] { "PC", "GPU", "Game" }, cards.Select(c => c.Title).ToArray());
+        CollectionAssert.AreEqual(new[] { CardArea.Hardware, CardArea.Hardware, CardArea.Game }, cards.Select(c => c.Area).ToArray());
         CollectionAssert.AreEqual(new[] { "CPU", "RAM" }, cards[0].Meters.Select(m => m.Label).ToArray());
         CollectionAssert.AreEqual(new[] { "Usage", "Memory", "Temperature", "Clock" }, cards[1].Meters.Select(m => m.Label).ToArray());
         var memory = cards[1].Meters[1];

@@ -1,5 +1,6 @@
 #nullable enable
 using System;
+using System.Collections.Generic;
 using System.Linq;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
@@ -15,23 +16,22 @@ public sealed partial class CardPanel : Panel
 
     private CardLayout _layout = new([], 0, 1);
     private double _room;
-    private int _split;
 
     internal double Zoom => _layout.Scale;
 
-    /// <summary>The height to fill, or 0 to keep the size of the cards, and the first card of the second group.</summary>
-    internal void Arrange(double room, int split)
+    /// <summary>The height to fill, or 0 to keep the size of the cards.</summary>
+    internal void Fill(double room)
     {
-        if (_room == room && _split == split) return;
-        (_room, _split) = (room, split);
+        if (_room == room) return;
+        _room = room;
         InvalidateMeasure();
     }
 
     protected override Size MeasureOverride(Size available)
     {
         // Cards are only ever as tall or shorter at their final width, so what fits here also fits there.
-        _layout = CardLayout.Fit(available.Width, _room, Heights(_room > 0 ? CardLayout.RoomyWidth : CardLayout.MinimumWidth), _split);
-        return new(available.Width, CardLayout.Tallest(Heights(_layout.ColumnWidth), _layout.Columns) * _layout.Scale);
+        _layout = CardLayout.Fit(available.Width, _room, Heights(_room > 0 ? CardLayout.RoomyWidth : CardLayout.MinimumWidth));
+        return new(available.Width, Math.Max(_room, CardLayout.Tallest(Heights(_layout.ColumnWidth), _layout.Columns) * _layout.Scale));
 
         double[] Heights(double width)
         {
@@ -43,29 +43,33 @@ public sealed partial class CardPanel : Panel
     protected override Size ArrangeOverride(Size final)
     {
         var (width, scale) = (_layout.ColumnWidth, _layout.Scale);
-        // Enlarged cards stay centred when they do not need the whole width.
-        var x = _room > 0 ? Math.Max(0, (final.Width - CardLayout.Width(_layout.Columns.Count, width) * scale) / 2) : 0;
-        var tallest = CardLayout.Tallest(Children.Select(card => card.DesiredSize.Height).ToArray(), _layout.Columns);
-        var i = 0;
+        var columns = new List<(UIElement[] Cards, double Height, int Lines)>();
         foreach (var count in _layout.Columns)
         {
-            // A shorter column gives its spare height to its recent lines, so the columns end level.
-            var column = Children.Skip(i).Take(count).ToArray();
-            var spare = tallest - column.Sum(card => card.DesiredSize.Height) - (count - 1) * CardLayout.Gap;
-            var extra = column.Count(Traced) is > 0 and var lines ? Math.Min(MaximumExtra, spare / lines) : 0;
+            var cards = Children.Skip(columns.Sum(column => column.Cards.Length)).Take(count).ToArray();
+            columns.Add((cards, cards.Sum(card => card.DesiredSize.Height) + (count - 1) * CardLayout.Gap, cards.Count(HasLine)));
+        }
+        // Recent lines take the spare height of their column, so the columns end level.
+        // If every column has one, they also use the room left below.
+        var bottom = Math.Max(columns.Max(column => column.Height),
+            Math.Min(_room / scale, columns.Min(column => column.Height + column.Lines * MaximumExtra)));
+        // Enlarged cards stay centred when they do not need the whole width.
+        var x = _room > 0 ? Math.Max(0, (final.Width - CardLayout.Width(columns.Count, width) * scale) / 2) : 0;
+        foreach (var (cards, height, lines) in columns)
+        {
+            var extra = lines > 0 ? Math.Min(MaximumExtra, (bottom - height) / lines) : 0;
             double y = 0;
-            foreach (var card in column)
+            foreach (var card in cards)
             {
-                var height = card.DesiredSize.Height + (Traced(card) ? extra : 0);
+                var own = card.DesiredSize.Height + (HasLine(card) ? extra : 0);
                 card.RenderTransform = scale == 1 ? null : new ScaleTransform { ScaleX = scale, ScaleY = scale };
-                card.Arrange(new(x, y, width, height));
-                y += (height + CardLayout.Gap) * scale;
+                card.Arrange(new(x, y, width, own));
+                y += (own + CardLayout.Gap) * scale;
             }
-            i += count;
             x += (width + CardLayout.ColumnGap) * scale;
         }
         return final;
 
-        static bool Traced(UIElement card) => card is QuotaCard { HasTrend: true };
+        static bool HasLine(UIElement card) => card is QuotaCard { HasTrend: true };
     }
 }

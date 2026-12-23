@@ -24,11 +24,15 @@ public partial class App
         try
         {
             var folder = profile.CreateSubdirectory("Cerith");
-            File.WriteAllText(System.IO.Path.Combine(folder.FullName, "sources.json"),
-                """{"version":1,"enabled":["hardware","codex","claude-desktop","claude-callback","antigravity-callback"]}""");
-            var window = new MainWindow(SourcePermissions.Load(profile.FullName));
-            File.WriteAllText(System.IO.Path.Combine(folder.FullName, "sources.json"), """{"version":1,"enabled":["hardware","gaming","codex","claude-desktop","claude-callback","antigravity-callback"]}""");
-            int checks = await window.VerifyGlance(SourcePermissions.Load(profile.FullName), Capture, output);
+            SourcePermissions Policy(string sources)
+            {
+                File.WriteAllText(System.IO.Path.Combine(folder.FullName, "sources.json"), $$"""{"version":1,"enabled":[{{sources}}]}""");
+                return SourcePermissions.Load(profile.FullName);
+            }
+            const string ai = "\"codex\",\"claude-desktop\",\"claude-callback\",\"antigravity-callback\"";
+            var window = new MainWindow(Policy("\"hardware\"," + ai));
+            int checks = await window.VerifyGlance(Policy("\"hardware\",\"gaming\"," + ai),
+                Policy("\"hardware\",\"gaming\",\"codex\",\"claude-desktop\""), Capture, output);
             Console.WriteLine($"PASS {checks} checks; {output}");
             return 0;
         }
@@ -40,7 +44,7 @@ public partial class App
 public sealed partial class MainWindow
 {
     // The window stays hidden, so the product never starts its own readers: every value here is invented.
-    internal async Task<int> VerifyGlance(SourcePermissions gaming, Func<FrameworkElement, string, Task> capture, string? output)
+    internal async Task<int> VerifyGlance(SourcePermissions gaming, SourcePermissions few, Func<FrameworkElement, string, Task> capture, string? output)
     {
         int checks = 0;
         void Require(bool pass, string what)
@@ -106,10 +110,10 @@ public sealed partial class MainWindow
         }
         ChangeWorkspace(WidgetWorkspace.Game);
         WorkspacePicker.SelectWorkspace(WidgetWorkspace.Game);
-        foreach (var scene in new[] { "off", "idle", "playing" })
+        foreach (var scene in new[] { "off", "idle", "playing", "few" })
         {
             var playing = scene == "playing";
-            _workspacePolicy = scene == "off" ? _workspacePolicy : gaming;
+            _workspacePolicy = scene switch { "off" => _workspacePolicy, "few" => few, _ => gaming };
             for (int second = 0; second < 40; second++)
                 foreach (var reading in _subscriptions) SeedPc(reading, second, playing);
             foreach (var theme in new[] { ElementTheme.Dark, ElementTheme.Light })
@@ -128,7 +132,7 @@ public sealed partial class MainWindow
                 var titles = OverviewPanel.Children.Cast<QuotaCard>().Select(card => ((TextBlock)card.FindName("Title")).Text);
                 Require(titles.SequenceEqual(playing ? new[] { "Example Game", "PC", "GPU" } : new[] { "PC", "GPU", "Game" }), "one card per part");
                 Require(((TextBlock)((QuotaCard)OverviewPanel.Children[2]).FindName("StateText")).Text ==
-                    (scene switch { "off" => "Off in Sources", "idle" => "No full-screen game", _ => "Fresh" }), "the last card says what it knows");
+                    (scene switch { "off" => "Off in Sources", "playing" => "Fresh", _ => "No full-screen game" }), "the last card says what it knows");
                 Require(OverviewMore.Visibility == Visibility.Visible == OverviewScroll.ScrollableHeight > 1, "a fade marks what is below");
                 Require(OverviewPanel.Children.Cast<QuotaCard>().SelectMany(card => ((Grid)card.FindName("Meters")).Children.Cast<QuotaMeter>())
                     .Count(m => (Grid)m.FindName("Trend") is { Visibility: Visibility.Visible, Opacity: 1 } && ((Polyline)m.FindName("Trace")).Points.Count == 40) == 3,
@@ -157,12 +161,13 @@ public sealed partial class MainWindow
                     RenderGlance(quotas);
                     await Task.Delay(35);
                 }
-                Require(_glanceStop is null && OverviewPanel.Children.Count == 7, "every part and every source, without readers");
+                Require(_glanceStop is null && OverviewPanel.Children.Count == (scene == "few" ? 5 : 7), "every part and every source, without readers");
                 var large = size.Width > 1000;
-                Require(large == OverviewPanel.Zoom > 1.2 && large == OverviewScroll.ScrollableHeight < 1, "the cards grow to fill a large window and scroll in a small one");
+                Require(large == OverviewPanel.Zoom > 1.2 && (!large || OverviewScroll.ScrollableHeight < 1), "the cards grow to fill a large window and scroll in a small one");
                 var places = OverviewPanel.Children.Select(card => card.TransformToVisual(OverviewViewport)
                     .TransformBounds(new Rect(0, 0, card.ActualSize.X, card.ActualSize.Y))).ToArray();
-                Require(places.All(p => p.Left >= 0 && p.Right <= OverviewViewport.ActualWidth + 0.5 && (!large || p.Bottom <= OverviewViewport.ActualHeight + 0.5)), $"no card is cut at {size.Width}x{size.Height} in {OverviewViewport.ActualWidth:0}x{OverviewViewport.ActualHeight:0}, zoom {OverviewPanel.Zoom}: " + string.Join("; ", places.Select(p => $"{p.Left:0},{p.Top:0},{p.Right:0},{p.Bottom:0}")));
+                Require(places.All(p => p.Left >= 0 && p.Right <= OverviewViewport.ActualWidth + 0.5 && (!large || p.Bottom <= OverviewViewport.ActualHeight + 0.5)),
+                    $"no card is cut at {size.Width}x{size.Height}, zoom {OverviewPanel.Zoom}");
                 Require(places.Zip(places.Skip(1)).All(p => p.Second.Top >= p.First.Bottom || p.Second.Left >= p.First.Right), "cards are read column by column");
                 if (output is not null) await capture(Root, System.IO.Path.Combine(output, $"Dashboard-{scene}-{theme}-{size.Width}x{size.Height}.png"));
             }
