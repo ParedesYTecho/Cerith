@@ -4,6 +4,7 @@
     xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
     Title="Configure metrics" PrimaryButtonText="Save and apply" CloseButtonText="Cancel"
     DefaultButton="Primary">
+    <Grid RowDefinitions="*,Auto">
     <ScrollViewer x:Name="EditorScroll" MaxHeight="520" VerticalScrollBarVisibility="Auto">
         <StackPanel Spacing="9">
             <Grid ColumnDefinitions="*,*" ColumnSpacing="8">
@@ -36,7 +37,7 @@
             </Grid>
             <TextBlock x:Name="LayoutNotice" TextWrapping="Wrap" Visibility="Collapsed"
                        AutomationProperties.LiveSetting="Polite" />
-            <ListView x:Name="RowsList" Height="156" SelectionMode="Single" SelectionChanged="OnSelected"
+            <ListView x:Name="RowsList" Height="220" SelectionMode="Single" SelectionChanged="OnSelected"
                       AutomationProperties.Name="Ordered metric rows">
                 <ListView.ItemTemplate>
                     <DataTemplate>
@@ -65,21 +66,25 @@
             <ComboBox x:Name="MetricField" Header="Metric" HorizontalAlignment="Stretch" SelectionChanged="OnMetricChosen"
                       PlaceholderText="Set by its exact ID" AutomationProperties.AutomationId="CompositionMetric" />
             <TextBlock x:Name="MetricNote" Style="{StaticResource CerithCaptionTextStyle}" FontSize="12"
-                       Text="From your enabled sources." AutomationProperties.LiveSetting="Polite" />
+                       AutomationProperties.LiveSetting="Polite" />
             <ComboBox x:Name="FormatField" Header="Decimals">
                 <ComboBoxItem Content="0"/><ComboBoxItem Content="0.0"/><ComboBoxItem Content="0.00"/><ComboBoxItem Content="0.000"/>
             </ComboBox>
-            <ComboBox x:Name="KindField" Header="Style in Composition details" SelectionChanged="OnKindChanged">
-                <ComboBoxItem Content="Text"/><ComboBoxItem Content="Bar"/><ComboBoxItem Content="Ring"/><ComboBoxItem Content="Sparkline"/>
-            </ComboBox>
-            <Grid x:Name="RangeFields" ColumnDefinitions="*,*" ColumnSpacing="8">
-                <TextBox x:Name="MinimumField" Header="Minimum" AutomationProperties.HelpText="Use a point for decimals." />
-                <TextBox x:Name="MaximumField" Grid.Column="1" Header="Maximum" AutomationProperties.HelpText="Use a point for decimals." />
-            </Grid>
             <Expander x:Name="Advanced" Header="Advanced" HorizontalAlignment="Stretch" HorizontalContentAlignment="Stretch">
-                <TextBox x:Name="IdField" Header="Exact metric ID" TextWrapping="Wrap" TextChanged="OnIdChanged" />
+                <StackPanel x:Name="AdvancedFields" Spacing="9">
+                    <ComboBox x:Name="KindField" Header="Style in Composition details" SelectionChanged="OnKindChanged">
+                        <ComboBoxItem Content="Text"/><ComboBoxItem Content="Bar"/><ComboBoxItem Content="Ring"/><ComboBoxItem Content="Sparkline"/>
+                    </ComboBox>
+                    <Grid x:Name="RangeFields" ColumnDefinitions="*,*" ColumnSpacing="8">
+                        <TextBox x:Name="MinimumField" AutomationProperties.HelpText="Use a point for decimals." />
+                        <TextBox x:Name="MaximumField" Grid.Column="1" AutomationProperties.HelpText="Use a point for decimals." />
+                    </Grid>
+                    <TextBox x:Name="IdField" Header="Exact metric ID" TextWrapping="Wrap" TextChanged="OnIdChanged" />
+                </StackPanel>
             </Expander>
-            <TextBlock x:Name="ValidationMessage" TextWrapping="Wrap" AutomationProperties.LiveSetting="Assertive" />
         </StackPanel>
     </ScrollViewer>
+    <TextBlock x:Name="ValidationMessage" Grid.Row="1" Margin="0,9,0,0" TextWrapping="Wrap" Visibility="Collapsed"
+               Foreground="{ThemeResource CerithErrorBrush}" AutomationProperties.LiveSetting="Assertive" />
+    </Grid>
 </ContentDialog>

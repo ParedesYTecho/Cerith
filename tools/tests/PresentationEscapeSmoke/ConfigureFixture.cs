@@ -68,6 +68,10 @@ public partial class App
                 var names = metric.Items.Cast<string>().ToList();
                 Require(names.Contains("GPU temperature") && names.IndexOf("Storage 2 used") is > 0 and var two && names[two + 1] == "Storage 10 used" &&
                     !names.Contains("FPS (legacy)"), "names in card order, without retired metrics");
+                Require(note.Text == "From your enabled sources." && names.Contains("Codex · Primary left"), "the widget's own names, from the sources");
+                metric.SelectedIndex = names.IndexOf("Codex · Primary left");
+                await Layout();
+                Require(note.Text.Contains("on its card", StringComparison.Ordinal), "a quota that has its card says so");
                 metric.SelectedIndex = names.IndexOf("Battery");
                 await Layout();
                 Require(id.Text == "system.battery.charge" && (string)rows.Items[0] == "1. Battery" && Find<ComboBox>("FormatField").SelectedIndex == 0,
@@ -75,12 +79,39 @@ public partial class App
                 Require(!Find<Expander>("Advanced").IsExpanded, "the exact ID stays folded until it is needed");
                 await Save("default");
 
+                Click("OnAdd");
+                Require(rows.SelectedIndex == 1 && rows.Items.Count == MetricComposition.Default.Rows.Length + 1, "a new row goes after the chosen one");
+                metric.IsDropDownOpen = false;
+                metric.SelectedIndex = names.IndexOf("GPU temperature");
+                Find<ComboBox>("KindField").SelectedIndex = (int)CompositionKind.Bar;
+                await Layout();
+                Require(Find<TextBox>("MaximumField").Header is "Maximum (°C)", "a range says its unit");
+                Find<TextBox>("MaximumField").Text = "hot";
+                Click("OnDown");
+                await Layout();
+                var problem = Find<TextBlock>("ValidationMessage");
+                var place = problem.TransformToVisual(root).TransformBounds(new Rect(0, 0, problem.ActualWidth, problem.ActualHeight));
+                Require(problem.Visibility == Visibility.Visible && place.Height > 0 && place.Bottom <= 600 && Find<Expander>("Advanced").IsExpanded &&
+                    rows.SelectedIndex == 1, "a wrong range is explained in sight, beside the fields that hold it");
+                await Save("problem");
+                await dialog.OfferAsync(_ => throw new IOException());
+                Require(note.Text == "From your enabled sources.", "a later silence does not undo a list that already arrived");
+
                 foreach (var failure in new Exception[] { new IOException(), new InvalidDataException(), new OperationCanceledException() })
                 {
-                    note.Text = "";
-                    await dialog.OfferAsync(_ => throw failure);
-                    Require(note.Text.Contains("did not answer", StringComparison.Ordinal) && metric.SelectedItem is "Battery", "a service that stops is explained");
+                    var alone = new CompositionDialog(MetricComposition.Default, _ => throw failure);
+                    await alone.OfferAsync(_ => throw failure);
+                    Require(Note(alone).Contains("did not answer", StringComparison.Ordinal), "a service that stops is explained");
+                    await alone.OfferAsync(_ => Task.FromResult<IReadOnlyList<MetricDescriptor>>([]));
+                    Require(Note(alone).Contains("no metrics yet", StringComparison.Ordinal), "a service without sources is explained");
+                    await alone.OfferAsync(_ => Task.FromResult<IReadOnlyList<MetricDescriptor>>(service));
+                    Require(Note(alone) == "From your enabled sources.", "asking again completes the list");
                 }
+
+                static string Note(CompositionDialog dialog) => ((TextBlock)typeof(CompositionDialog)
+                    .GetField("MetricNote", BindingFlags.Instance | BindingFlags.NonPublic)!.GetValue(dialog)!).Text;
+                void Click(string handler) => typeof(CompositionDialog).GetMethod(handler, BindingFlags.Instance | BindingFlags.NonPublic)!
+                    .Invoke(dialog, [dialog, new RoutedEventArgs()]);
 
                 async Task Layout()
                 {

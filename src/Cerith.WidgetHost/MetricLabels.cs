@@ -143,10 +143,12 @@ internal static class MetricLabels
     {
         // Diagnostics and retired frame metrics stay available by their exact id.
         var metrics = reported.Where(m => m.Id.Value is not ("game.fps.display" or "game.frametime.display") &&
-            !m.Id.Value.StartsWith("cerith.", StringComparison.Ordinal)).ToDictionary(m => m.Id.Value, m => (string?)m.DisplayName, StringComparer.Ordinal);
+            !m.Id.Value.StartsWith("cerith.", StringComparison.Ordinal))
+            .DistinctBy(m => m.Id).ToDictionary(m => m.Id.Value, m => (string?)m.DisplayName, StringComparer.Ordinal);
         foreach (var id in layout) metrics.TryAdd(id, null);
         var ids = metrics.Keys.ToArray();
-        var names = ids.Select(id => For(new(id), metrics[id], null)).ToArray();
+        // The widget's own name comes first, so nothing is renamed when the service answers.
+        var names = ids.Select(id => For(new(id), null, null) is var name && name != id ? name : metrics[id] ?? id).ToArray();
         Disambiguate(names, i => $" · {ids[i]}");
         var numeric = StringComparer.Create(CultureInfo.InvariantCulture, CompareOptions.NumericOrdering | CompareOptions.IgnoreCase);
         return ids.Zip(names).OrderBy(m => Array.IndexOf(Areas, m.First.Split('.')[0]) is >= 0 and var area ? area : Areas.Length)
