@@ -145,8 +145,13 @@ internal sealed class TrayIcon : IDisposable
             PostMessageW(_hwnd, WmNull, IntPtr.Zero, IntPtr.Zero);
             if (command == IdToggleVisible) ApplyVisibility(visibility);
             else if (command == IdHistory) _showHistory();
-            else if (command == IdToggleCompact) _toggleCompact();
-            else if (command == IdSetDashboard) ApplyDashboard(!dashboard.Open);
+            else if (command is IdToggleCompact or IdSetDashboard)
+            {
+                // A minimized window has no place to remember or change, so it comes back first.
+                if (VisibilityAction() == TrayVisibilityAction.Restore) Show();
+                if (command == IdToggleCompact) _toggleCompact();
+                else ApplyDashboard(!dashboard.Open);
+            }
             else if (command == IdPreview && !_disposed) _preview.Start();
             else if (command == IdHidePreview) _preview.Dismiss();
             else if (command == IdStartup) ToggleStartup(!startsWithWindows);
@@ -157,10 +162,7 @@ internal sealed class TrayIcon : IDisposable
 
     private void ApplyDashboard(bool show)
     {
-        if (_disposed) return;
-        // A minimized window has no place to remember or change, so it comes back first.
-        if (VisibilityAction() == TrayVisibilityAction.Restore) Show();
-        if (!_trySetDashboard(show)) return;
+        if (_disposed || !_trySetDashboard(show)) return;
         if (VisibilityAction() != TrayVisibilityAction.Hide) Show();
     }
 

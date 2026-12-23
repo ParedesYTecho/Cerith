@@ -56,9 +56,12 @@ public sealed partial class MainWindow : Window
     private bool _compact;
     private bool _preferCompact;
     private RectInt32? _normalBounds;
+    private double _normalHeight;
+    // Where the user last left Compact, and whether they also chose its size.
     private RectInt32? _compactBounds;
-    // The size Compact gave itself. While it still has it, it fits the cards again each time it opens.
-    private SizeInt32 _compactFit;
+    private bool _compactSized;
+    // What Compact last chose by itself: its place, its size in DIPs and the height of the cards it was for.
+    private (PointInt32 Place, double Width, double Height, double Cards) _compactFit;
     private RectInt32? _dashboardBounds;
     private bool _dashboardMaximized;
     private bool _overviewPending;
@@ -242,7 +245,9 @@ public sealed partial class MainWindow : Window
     private bool HasSource(WidgetWorkspace workspace) =>
         CanShow(workspace) && WorkspaceState(_installed!.View(workspace)) != WorkspaceViewState.ChooseSources;
 
-    private bool CanCompact => HasSource(_workspace) || _workspace == WidgetWorkspace.Ai && !EnabledQuotas().IsEmpty;
+    // Compact has no room for the warning that the service has not confirmed the choices, so it waits for it.
+    private bool CanCompact => _workspacePolicyConfirmed && HasSource(_workspace) ||
+        _workspace == WidgetWorkspace.Ai && !EnabledQuotas().IsEmpty;
 
     // Readers stop, and sources wait to be confirmed, while a setting is saved. Only the saved choices decide.
     private bool CanShowDashboard => HasSource(WidgetWorkspace.Game) || HasSource(WidgetWorkspace.Ai) ||
@@ -284,7 +289,9 @@ public sealed partial class MainWindow : Window
         if (!DispatcherQueue.TryEnqueue(() =>
         {
             _overviewPending = false;
-            if (!_closing && ScreenVisible) ShowOverview();
+            if (_closing || !ScreenVisible) return;
+            ShowOverview();
+            FollowCards();
         }))
             _overviewPending = false;
     }
@@ -301,9 +308,16 @@ public sealed partial class MainWindow : Window
         OverviewPanel.Fill(OnDashboard ? OverviewViewport.ActualHeight : 0);
         if (!OverviewPanel.Children.SequenceEqual(content))
         {
-            if (!content.Any(OverviewPanel.Children.Contains)) OverviewScroll.ChangeView(null, 0, null, true);
-            OverviewPanel.Children.Clear();
-            foreach (var element in content) OverviewPanel.Children.Add(element);
+            var cards = OverviewPanel.Children;
+            if (!content.Any(cards.Contains)) OverviewScroll.ChangeView(null, 0, null, true);
+            // A card that only changes place stays in the tree, and with it the keyboard focus of its button.
+            foreach (var gone in cards.Except(content).ToArray()) cards.Remove(gone);
+            for (var i = 0; i < content.Length; i++)
+            {
+                var at = cards.IndexOf(content[i]);
+                if (at < 0) cards.Insert(i, content[i]);
+                else if (at != i) cards.Move((uint)at, (uint)i);
+            }
             OverviewScroll.UpdateLayout();
         }
         // Cards shrink while readings are withdrawn; keep the focus of someone already reading them.
@@ -604,8 +618,8 @@ public sealed partial class MainWindow : Window
         if (AppWindow.Presenter is OverlappedPresenter { State: OverlappedPresenterState.Maximized } maximized) maximized.Restore();
         // Compact and the widget each keep the place the user last gave them in this session.
         var current = CurrentBounds;
-        if (_compact) _compactBounds = current;
-        else _normalBounds = current;
+        if (_compact) KeepCompact();
+        else (_normalBounds, _normalHeight) = (current, current.Height / _scale);
         _compact = !_compact;
         _preferCompact = _compact;
         // Compact is the cards alone, closer to the edges of the window.
@@ -614,6 +628,7 @@ public sealed partial class MainWindow : Window
         NormalShell.Padding = _compact ? new(CompactMargin, 0, CompactMargin, CompactMargin) : new(20, 0, 20, 10);
         OverviewScroll.Margin = new(0, 0, _compact ? -CompactMargin : -16, 0);
         OverviewPanel.Margin = new(0, 0, _compact ? CompactMargin : 16, 0);
+        OverviewMore.Height = _compact ? 16 : 32;
         if (!_compact)
         {
             CompactPinButton.IsChecked = false;
@@ -624,33 +639,56 @@ public sealed partial class MainWindow : Window
         OverviewScroll.ChangeView(null, 0, null, true);
         UpdateMinimumForScale();
         if (!_compact) Place(_normalBounds ?? current);
-        else if (_compactBounds is { } kept && new SizeInt32(kept.Width, kept.Height) != _compactFit) Place(kept);
+        else if (_compactBounds is { } kept && _compactSized) Place(kept);
         else FitCompact(_compactBounds ?? current);
         ScheduleOverview();
         if (_compact) ExpandButton.Focus(FocusState.Programmatic);
         else CompactReturnTarget.Focus(focus);
     }
 
-    // Wide enough to keep "Received 14 min ago" beside a long name, and as tall as its cards, within reason.
-    // At startup they are still empty, so it opens with room for two.
-    private RectInt32 AroundCards(RectInt32 current)
+    // What the user moved or resized is kept. What Compact chose by itself is chosen again the next time.
+    // Windows rescales a window that crosses to a display with another scale, which is not resizing it.
+    private void KeepCompact()
     {
-        const double width = CardLayout.MinimumWidth + 16;
-        ShowOverview();
-        OverviewPanel.Measure(new(width + CompactMargin, double.PositiveInfinity));
-        var cards = OverviewPanel.Children.OfType<QuotaCard>().Any(card => card.HasReadings) ? OverviewPanel.DesiredSize.Height : 232;
-        int Pixels(double size, int frame) => (int)Math.Ceiling(size * _scale) + frame;
-        return current with
-        {
-            Width = Pixels(width + 2 * CompactMargin, AppWindow.Size.Width - AppWindow.ClientSize.Width),
-            Height = Pixels(Root.RowDefinitions[0].Height.Value + Math.Min(cards, 360) + CompactMargin, AppWindow.Size.Height - AppWindow.ClientSize.Height)
-        };
+        var now = CurrentBounds;
+        _compactSized = Math.Abs(now.Width / _scale - _compactFit.Width) > 1 || Math.Abs(now.Height / _scale - _compactFit.Height) > 1;
+        if (_compactSized || AppWindow.Position != _compactFit.Place) _compactBounds = now;
     }
 
+    // The height of the window, in DIPs, that leaves this much for the cards of Compact.
+    // Windows keeps a line above the title out of the frame it reports.
+    private double CompactHeight(double cards) => Root.RowDefinitions[0].Height.Value + cards + CompactMargin +
+        (AppWindow.Size.Height - AppWindow.ClientSize.Height) / _scale + 1;
+
+    // Wide enough to keep "Received 14 min ago" beside a long name, and as tall as its cards, within reason:
+    // no taller than the widget, and whole on its display.
     private void FitCompact(RectInt32 place)
     {
-        Place(AroundCards(place));
-        _compactFit = AppWindow.Size;
+        const double width = CardLayout.MinimumWidth + 16;
+        // The scale of the display where it opens decides the size.
+        Place(place);
+        ShowOverview();
+        OverviewPanel.Measure(new(width + CompactMargin, double.PositiveInfinity));
+        var cards = OverviewPanel.DesiredSize.Height;
+        _compactFit.Height = Math.Min(CompactHeight(Math.Min(cards, 360)), _normalHeight);
+        Place(Within(DisplayArea.GetFromRect(place, DisplayAreaFallback.Nearest).WorkArea, place with
+        {
+            Width = (int)Math.Ceiling((width + 2 * CompactMargin) * _scale) + AppWindow.Size.Width - AppWindow.ClientSize.Width,
+            Height = (int)Math.Ceiling(_compactFit.Height * _scale)
+        }));
+        _compactFit = (AppWindow.Position, AppWindow.Size.Width / _scale, AppWindow.Size.Height / _scale, cards);
+    }
+
+    // Compact opens before its first readings, and a game can start later: it grows with its cards, never shrinks
+    // under the pointer, and leaves alone a size the user chose.
+    private void FollowCards()
+    {
+        if (!_compact) return;
+        OverviewScroll.UpdateLayout();
+        if (OverviewPanel.DesiredSize.Height <= _compactFit.Cards + 1) return;
+        KeepCompact();
+        if (_compactSized) _compactFit.Cards = OverviewPanel.DesiredSize.Height;
+        else FitCompact(CurrentBounds);
     }
 
     private void OnTogglePin(object sender, RoutedEventArgs args)
@@ -1092,7 +1130,9 @@ public sealed partial class MainWindow : Window
         if (AppWindow.Presenter is OverlappedPresenter presenter)
         {
             presenter.PreferredMinimumWidth = Math.Min((int)Math.Ceiling((_compact ? 336d : 360d) * _scale), _startupDisplay?.WorkArea.Width ?? int.MaxValue);
-            presenter.PreferredMinimumHeight = Math.Min((int)Math.Ceiling((_compact ? 170d : 340d) * _scale), _startupDisplay?.WorkArea.Height ?? int.MaxValue);
+            // The tallest single card, a measured game, stays whole. Fewer cards can need less.
+            presenter.PreferredMinimumHeight = Math.Min((int)Math.Ceiling((_compact ? Math.Min(CompactHeight(125), _compactFit.Height) : 340d) * _scale),
+                _startupDisplay?.WorkArea.Height ?? int.MaxValue);
         }
     }
 
