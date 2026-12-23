@@ -254,7 +254,16 @@ public sealed partial class MainWindow
         // Saving a setting stops the readers for a moment.
         (_workspacePolicy, var readers, _readTask) = (claudeOnly, _readTask, Task.CompletedTask);
         Require(QuotaPages().IsEmpty && CanShowDashboard, "someone who only follows Claude Code keeps the dashboard while a setting is saved");
-        (_workspacePolicy, _readTask) = (gaming, readers);
+        // The layout keeps the rows of Codex, which is off here. Nothing will ever arrive for them.
+        _readTask = readers;
+        Install(Prepare(new MetricComposition([.. MetricComposition.Default.Rows,
+            new(CompositionKind.Text, "ai.opencode.activity.latest.tokens.input", "0")])));
+        ChangeWorkspace(WidgetWorkspace.Ai);
+        ShowOverview();
+        Require(OverviewPanel.Children.Count == 2 && OverviewPanel.Children[0] is QuotaCard &&
+            OverviewPanel.Children[1] is MetricReadout { MetricId.Value: "ai.opencode.activity.latest.tokens.input" },
+            "a source that is off does not look as if it were waiting; a row without a card stays");
+        _workspacePolicy = gaming;
         // A watch can end through the window's lifetime while the window still holds its token source.
         ChangeWorkspace(WidgetWorkspace.Ai);
         using (var lifetime = new CancellationTokenSource())
