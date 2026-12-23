@@ -18,6 +18,8 @@ public sealed partial class MainWindow
         Action<MetricSubscription, string, string, double> seed,
         Func<FrameworkElement, string, Task> capture, string? output)
     {
+        // The quota cards need a running reader; this one never reads.
+        _readTask = new TaskCompletionSource().Task;
         Install(Prepare(new MetricComposition([
             new(CompositionKind.Text, "game.fps.display.interval", "0"),
             new(CompositionKind.Text, "game.frametime.display.interval.max", "0.00"),
@@ -36,7 +38,8 @@ public sealed partial class MainWindow
             var firstIndex = game ? 0 : 2;
             Apply(0, game ? "Display rate" : "Remaining · five hours", game ? "FPS" : "%", game ? 118 : 75);
             Apply(1, game ? "Longest display interval" : "Remaining · seven days", game ? "ms" : "%", game ? 24.36 : 52);
-
+            await Size(320, 284);
+            if (!game) RenderGlance(_subscriptions.ToArray());
             await Size(320, 284);
             Require(OverviewPanel.Children is [QuotaCard { HasReadings: true }]);
             Require(OverviewScroll.ScrollableHeight == 0 && !OverviewScroll.IsTabStop);
@@ -68,7 +71,7 @@ public sealed partial class MainWindow
             Require(OverviewScroll.Focus(FocusState.Keyboard) && Focused(OverviewScroll));
             Require(HandlePresentationEscape(false, () => false));
             Require(!_compact && Focused(CompactReturnTarget));
-            Require(!AppWindow.IsVisible && _tray is null && _readTask.IsCompleted);
+            Require(!AppWindow.IsVisible && _tray is null && _glanceStop is null);
 
             void Apply(int row, string label, string unit, double value)
             {

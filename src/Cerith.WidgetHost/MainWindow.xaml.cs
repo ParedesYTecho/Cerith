@@ -627,16 +627,18 @@ public sealed partial class MainWindow : Window
         else CompactReturnTarget.Focus(focus);
     }
 
-    // As tall as its cards, within reason. At startup they are still empty, so it opens with room for two.
+    // Wide enough to keep "Received 14 min ago" beside a long name, and as tall as its cards, within reason.
+    // At startup they are still empty, so it opens with room for two.
     private RectInt32 AroundCards(RectInt32 current)
     {
+        const double width = CardLayout.MinimumWidth + 16;
         ShowOverview();
-        OverviewPanel.Measure(new(CardLayout.MinimumWidth + CompactMargin, double.PositiveInfinity));
+        OverviewPanel.Measure(new(width + CompactMargin, double.PositiveInfinity));
         var cards = OverviewPanel.Children.OfType<QuotaCard>().Any(card => card.HasReadings) ? OverviewPanel.DesiredSize.Height : 232;
         int Pixels(double size, int frame) => (int)Math.Ceiling(size * _scale) + frame;
         return current with
         {
-            Width = Pixels(CardLayout.MinimumWidth + 2 * CompactMargin, AppWindow.Size.Width - AppWindow.ClientSize.Width),
+            Width = Pixels(width + 2 * CompactMargin, AppWindow.Size.Width - AppWindow.ClientSize.Width),
             Height = Pixels(Root.RowDefinitions[0].Height.Value + Math.Min(cards, 360) + CompactMargin, AppWindow.Size.Height - AppWindow.ClientSize.Height)
         };
     }
