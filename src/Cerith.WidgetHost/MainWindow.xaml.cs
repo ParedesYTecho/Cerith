@@ -52,9 +52,13 @@ public sealed partial class MainWindow : Window
     private (SourcePermissions Policy, MetricSubscription[] Layout)? _glanceFor;
     private Task _glance = Task.CompletedTask;
     private bool _details;
+    private const double CompactMargin = 8;
     private bool _compact;
     private bool _preferCompact;
     private RectInt32? _normalBounds;
+    private RectInt32? _compactBounds;
+    // The size Compact gave itself. While it still has it, it fits the cards again each time it opens.
+    private SizeInt32 _compactFit;
     private RectInt32? _dashboardBounds;
     private bool _dashboardMaximized;
     private bool _overviewPending;
@@ -62,7 +66,6 @@ public sealed partial class MainWindow : Window
     private sealed record PreparedComposition(MetricComposition Composition, MetricSubscription[] Subscriptions,
         List<(UIElement Element, MetricSubscription Subscription, Action<MetricSubscription> Apply)> Elements,
         List<(MetricReadout Element, MetricSubscription Subscription)> Overview,
-        List<(MetricReadout Element, MetricSubscription Subscription)> Compact,
         Dictionary<string, MetricSparklineSequence> Trends, WidgetWorkspaceProjection Game, WidgetWorkspaceProjection Ai)
     {
         internal WidgetWorkspaceProjection View(WidgetWorkspace workspace) => workspace == WidgetWorkspace.Game ? Game : Ai;
@@ -193,12 +196,9 @@ public sealed partial class MainWindow : Window
              subscriptions.Single(item => item.MetricId == new MetricId(row.Id)))).ToList();
         var game = WidgetWorkspaceProjection.Create(composition, WidgetWorkspace.Game);
         var ai = WidgetWorkspaceProjection.Create(composition, WidgetWorkspace.Ai);
-        var compact = game.Compact.Concat(ai.Compact).Select(row =>
-            (new MetricReadout(new MetricPresentationSpec(new MetricId(row.Id), row.Format)),
-             subscriptions.Single(item => item.MetricId == new MetricId(row.Id)))).ToList();
         var trends = game.Overview.ToDictionary(row => row.Id,
             row => new MetricSparklineSequence(new(new(new(row.Id), row.Format), 0, 100), overview: true), StringComparer.Ordinal);
-        return new PreparedComposition(composition, subscriptions, elements, overview, compact, trends, game, ai);
+        return new PreparedComposition(composition, subscriptions, elements, overview, trends, game, ai);
     }
 
     private void Install(PreparedComposition prepared)
@@ -238,12 +238,14 @@ public sealed partial class MainWindow : Window
         _workspacePolicy?.Enabled.Any(SourceSelector.CountsAsSource) == true &&
         WorkspaceState(view) != WorkspaceViewState.ConfigureMetrics;
 
-    // The dashboard shows both workspaces at once. One without any enabled source stays out of it.
-    private bool FitsDashboard(WidgetWorkspace workspace) =>
+    // The dashboard shows both workspaces at once. One without any enabled source stays out of it, and out of Compact.
+    private bool HasSource(WidgetWorkspace workspace) =>
         CanShow(workspace) && WorkspaceState(_installed!.View(workspace)) != WorkspaceViewState.ChooseSources;
 
+    private bool CanCompact => HasSource(_workspace) || _workspace == WidgetWorkspace.Ai && !EnabledQuotas().IsEmpty;
+
     // Readers stop, and sources wait to be confirmed, while a setting is saved. Only the saved choices decide.
-    private bool CanShowDashboard => FitsDashboard(WidgetWorkspace.Game) || FitsDashboard(WidgetWorkspace.Ai) ||
+    private bool CanShowDashboard => HasSource(WidgetWorkspace.Game) || HasSource(WidgetWorkspace.Ai) ||
         _workspacePolicy is { } policy &&
         !WidgetWorkspaceProjection.QuotaPages(WidgetWorkspace.Ai, policy.State, policy.Enabled, confirmed: true).IsEmpty;
 
@@ -263,23 +265,17 @@ public sealed partial class MainWindow : Window
         if (_installed is not { } prepared) return;
         MetricsPanel.Children.Clear();
         OverviewPanel.Children.Clear();
-        CompactPanel.Children.Clear();
         foreach (var (element, subscription, _) in prepared.Elements)
             if (InCurrentWorkspace(subscription)) MetricsPanel.Children.Add(element);
-        foreach (var (readout, subscription) in prepared.Compact)
-        {
-            subscription.Updated -= readout.Apply;
-            if (!InCurrentWorkspace(subscription)) continue;
-            subscription.Updated += readout.Apply;
-            readout.Apply(subscription);
-            CompactPanel.Children.Add(readout);
-        }
         DetailsView.ChangeView(null, 0, null, true);
         UpdateWorkspaceViews();
         ScheduleOverview();
     }
 
-    private bool OverviewShown => !_closing && !_compact && (OnDashboard || GlanceShown || !_details && CanShowWorkspace);
+    // The dashboard and Compact always show the cards; the widget goes back to its details afterwards.
+    private bool DetailsShown => _details && !_compact && !OnDashboard && CanShowWorkspace;
+
+    private bool OverviewShown => !_closing && !DetailsShown && (OnDashboard || GlanceShown || CanShowWorkspace);
 
     private void ScheduleOverview()
     {
@@ -294,12 +290,12 @@ public sealed partial class MainWindow : Window
     }
 
     // In AI the overview is one card per enabled quota source, whatever rows the layout has.
-    private bool GlanceShown => (OnDashboard || !(_details && CanShowWorkspace)) && !QuotaPages().IsEmpty;
+    private bool GlanceShown => !DetailsShown && !QuotaPages().IsEmpty;
 
     private void ShowOverview()
     {
         if (!OverviewShown) return;
-        var pc = Shows(WidgetWorkspace.Game) && (!OnDashboard || FitsDashboard(WidgetWorkspace.Game)) ? PcCards().ToArray() : Array.Empty<UIElement>();
+        var pc = Shows(WidgetWorkspace.Game) && (!OnDashboard || HasSource(WidgetWorkspace.Game)) ? PcCards().ToArray() : Array.Empty<UIElement>();
         var content = Shows(WidgetWorkspace.Ai) ? pc.Concat(AiCards()).ToArray() : pc;
         foreach (var card in content.OfType<QuotaCard>()) card.Large = OnDashboard;
         OverviewPanel.Fill(OnDashboard ? OverviewViewport.ActualHeight : 0);
@@ -348,8 +344,10 @@ public sealed partial class MainWindow : Window
         // Layout rows the cards do not cover, such as activity or an import, keep their own readout below.
         var covered = pages.SelectMany(p => p.Composition.Rows).Select(r => r.Id).ToHashSet(StringComparer.Ordinal);
         // Sources with a reading first; the order changes only when one gains or loses all its readings.
-        return _glanceCards.OrderBy(c => c.Card.HasReadings ? 0 : 1).Select(c => (UIElement)c.Card)
-            .Concat((OnDashboard ? FitsDashboard(WidgetWorkspace.Ai) : CanShow(WidgetWorkspace.Ai))
+        // Compact shows few of them without scrolling, so the sources closest to a limit go before the others.
+        return _glanceCards.OrderBy(c => c.Card.HasReadings ? 0 : 1).ThenBy(c => _compact ? c.Card.Left ?? double.MaxValue : 0)
+            .Select(c => (UIElement)c.Card)
+            .Concat((OnDashboard ? HasSource(WidgetWorkspace.Ai) : CanShow(WidgetWorkspace.Ai))
                 ? _installed!.Overview.Select(o => o.Element).Where(r => !covered.Contains(r.MetricId.Value)) : Array.Empty<MetricReadout>());
     }
 
@@ -366,13 +364,13 @@ public sealed partial class MainWindow : Window
         foreach (var (page, card) in _glanceCards)
             card.Apply(GlanceCard.Create(page, i => byId.GetValueOrDefault(page.Composition.Rows[i].Id)?.Descriptor,
                 i => byId.GetValueOrDefault(page.Composition.Rows[i].Id)?.Snapshot, now));
-        if (!before.SequenceEqual(_glanceCards.Select(c => c.Card.HasReadings))) ScheduleOverview();
+        if (_compact || !before.SequenceEqual(_glanceCards.Select(c => c.Card.HasReadings))) ScheduleOverview();
     }
 
     // The cards read only while they are on screen. Anything that hides them closes the readers they opened.
     private void SyncGlance()
     {
-        bool wanted = !_closing && !_compact && _compositionStop is not null && ScreenVisible && GlanceShown;
+        bool wanted = !_closing && _compositionStop is not null && ScreenVisible && GlanceShown;
         if (wanted && _glanceFor is { } current && ReferenceEquals(current.Policy, _workspacePolicy) &&
             ReferenceEquals(current.Layout, _subscriptions)) return;
         _glanceStop?.Cancel();
@@ -481,7 +479,7 @@ public sealed partial class MainWindow : Window
         Action? leave = null;
         if (!_busy && _dialog is null && Selector.Visibility != Visibility.Visible && QuotaPreview.Visibility != Visibility.Visible)
         {
-            if (_compact && CompactShell.Visibility == Visibility.Visible) leave = LeaveCompact;
+            if (_compact) leave = LeaveCompact;
             else if (OnDashboard && NormalShell.Visibility == Visibility.Visible) leave = LeaveDashboard;
         }
         return OverlayPreview.HandleEscape(repeated, dismissOverlay, leave);
@@ -539,7 +537,6 @@ public sealed partial class MainWindow : Window
     {
         bool showReadings = CanShowWorkspace;
         bool game = _workspace == WidgetWorkspace.Game;
-        string title = game ? "Gaming" : "AI";
         var guidance = _installed is { } prepared ? WorkspaceState(prepared.View(_workspace)) : WorkspaceViewState.ChooseSources;
         var hint = guidance switch
         {
@@ -561,25 +558,17 @@ public sealed partial class MainWindow : Window
         WorkspacePicker.Visibility = OnDashboard ? Visibility.Collapsed : Visibility.Visible;
         WorkspacePicker.IsEnabled = !_closing && !_busy;
         WorkspaceTitle.Text = game ? "Gaming performance" : "AI quota and activity";
-        WorkspaceHint.Text = hint;
+        WorkspaceHint.Text = _compact ? "No readings to show. Expand to choose sources or edit metrics." : hint;
         WorkspaceStatus.Text = guidance == WorkspaceViewState.ChooseSources ? hint : "";
         WorkspaceStatus.Visibility = !OnDashboard && showReadings && WorkspaceStatus.Text.Length > 0
             ? Visibility.Visible : Visibility.Collapsed;
         SourceIntro.Visibility = !OnDashboard && !showReadings && !glance ? Visibility.Visible : Visibility.Collapsed;
-        DetailsView.Visibility = !OnDashboard && showReadings && _details ? Visibility.Visible : Visibility.Collapsed;
-        OverviewView.Visibility = OnDashboard || glance || showReadings && !_details ? Visibility.Visible : Visibility.Collapsed;
+        DetailsView.Visibility = DetailsShown ? Visibility.Visible : Visibility.Collapsed;
+        OverviewView.Visibility = OverviewShown ? Visibility.Visible : Visibility.Collapsed;
         DetailsButton.Visibility = CompactButton.Visibility = OnDashboard ? Visibility.Collapsed : Visibility.Visible;
         DetailsButton.IsEnabled = showReadings && !OnDashboard;
-        CompactButton.IsEnabled = showReadings && !_busy &&
-            guidance is WorkspaceViewState.Configured or WorkspaceViewState.ConfirmSources;
+        CompactButton.IsEnabled = CanCompact && !_busy;
         DashboardButton.IsEnabled = CanShowDashboard && !_busy && !_closing;
-        CompactWorkspace.Text = title;
-        bool showCompact = showReadings && guidance != WorkspaceViewState.ConfirmSources;
-        CompactPanel.Visibility = showCompact ? Visibility.Visible : Visibility.Collapsed;
-        CompactStatus.Visibility = showCompact ? Visibility.Collapsed : Visibility.Visible;
-        CompactStatus.Text = showReadings
-            ? "Waiting for source confirmation. Expand to check Sources."
-            : "No readings to show. Expand to choose sources or edit metrics.";
         PresentMonHint.Visibility = game && _presentMonNeeded && !OnDashboard ? Visibility.Visible : Visibility.Collapsed;
         SyncGlance();
         if (glance) ScheduleOverview();
@@ -592,8 +581,9 @@ public sealed partial class MainWindow : Window
     private void RestoreCompact()
     {
         if (_closing || !_preferCompact || _installed is not { } prepared) return;
-        if (WidgetWorkspaceProjection.CompactStartup(_workspace, WorkspaceState(prepared.Game), WorkspaceState(prepared.Ai))
-            is not { } workspace) return;
+        // The AI cards need an enabled source, not a row in the layout.
+        var ai = EnabledQuotas().IsEmpty ? WorkspaceState(prepared.Ai) : WorkspaceViewState.Configured;
+        if (WidgetWorkspaceProjection.CompactStartup(_workspace, WorkspaceState(prepared.Game), ai) is not { } workspace) return;
         ChangeWorkspace(workspace);
         WorkspacePicker.SelectWorkspace(workspace);
         ToggleCompact();
@@ -609,58 +599,58 @@ public sealed partial class MainWindow : Window
 
     private void ToggleCompact(FocusState focus)
     {
-        if (_closing || Selector.Visibility == Visibility.Visible || (!_compact && NormalShell.Visibility != Visibility.Visible) ||
-            (!_compact && !CompactButton.IsEnabled)) return;
-        if (!_compact)
-        {
-            if (OnDashboard) SetDashboard(false);
-            _normalBounds = CurrentBounds;
-        }
+        if (_closing || NormalShell.Visibility != Visibility.Visible || !_compact && !CompactButton.IsEnabled) return;
+        if (!_compact && OnDashboard) SetDashboard(false);
+        if (AppWindow.Presenter is OverlappedPresenter { State: OverlappedPresenterState.Maximized } maximized) maximized.Restore();
+        // Compact and the widget each keep the place the user last gave them in this session.
+        var current = CurrentBounds;
+        if (_compact) _compactBounds = current;
+        else _normalBounds = current;
         _compact = !_compact;
         _preferCompact = _compact;
-        NormalShell.Visibility = _compact ? Visibility.Collapsed : Visibility.Visible;
-        CompactShell.Visibility = _compact ? Visibility.Visible : Visibility.Collapsed;
-        NormalActions.Visibility = NormalShell.Visibility;
-        CompactActions.Visibility = CompactShell.Visibility;
-        Wordmark.Visibility = NormalShell.Visibility;
-        if (_compact)
+        // Compact is the cards alone, closer to the edges of the window.
+        NormalActions.Visibility = Header.Visibility = Footer.Visibility = _compact ? Visibility.Collapsed : Visibility.Visible;
+        CompactActions.Visibility = _compact ? Visibility.Visible : Visibility.Collapsed;
+        NormalShell.Padding = _compact ? new(CompactMargin, 0, CompactMargin, CompactMargin) : new(20, 0, 20, 10);
+        OverviewScroll.Margin = new(0, 0, _compact ? -CompactMargin : -16, 0);
+        OverviewPanel.Margin = new(0, 0, _compact ? CompactMargin : 16, 0);
+        if (!_compact)
         {
-            CompactShell.LayoutUpdated += UpdateCompactKeyboardScroll;
-            CompactShell.LostFocus += UpdateCompactKeyboardScroll;
-        }
-        else
-        {
-            CompactShell.LayoutUpdated -= UpdateCompactKeyboardScroll;
-            CompactShell.LostFocus -= UpdateCompactKeyboardScroll;
-            CompactShell.IsTabStop = false;
             CompactPinButton.IsChecked = false;
             if (AppWindow.Presenter is OverlappedPresenter presenter)
                 presenter.IsAlwaysOnTop = false;
         }
+        UpdateWorkspaceViews();
+        OverviewScroll.ChangeView(null, 0, null, true);
         UpdateMinimumForScale();
-        var current = AppWindow.Position;
-        var target = _compact
-            ? new RectInt32(current.X, current.Y, (int)Math.Ceiling(300d * _scale), (int)Math.Ceiling(250d * _scale))
-            : _normalBounds ?? new RectInt32(current.X, current.Y, AppWindow.Size.Width, AppWindow.Size.Height);
-        Place(target);
+        if (!_compact) Place(_normalBounds ?? current);
+        else if (_compactBounds is { } kept && new SizeInt32(kept.Width, kept.Height) != _compactFit) Place(kept);
+        else FitCompact(_compactBounds ?? current);
+        ScheduleOverview();
         if (_compact) ExpandButton.Focus(FocusState.Programmatic);
-        else
-        {
-            CompactReturnTarget.Focus(focus);
-            ScheduleOverview();
-        }
-        SyncGlance();
+        else CompactReturnTarget.Focus(focus);
     }
 
-    private void UpdateCompactKeyboardScroll(object? sender, object args)
+    // Wide enough to keep "Received 14 min ago" beside a long name, and as tall as its cards, within reason.
+    // At startup they are still empty, so it opens with room for two.
+    private RectInt32 AroundCards(RectInt32 current)
     {
-        if (_closing || !_compact) return;
-        // Content may start wrapping without a window resize. If it fits again while
-        // being read, keep focus there until the user leaves, never activate another target.
-        bool reachable = CompactShell.ViewportHeight > 0 && CompactShell.ScrollableHeight > 0;
-        if (!reachable && CompactShell.IsTabStop && CompactShell.XamlRoot is { } root)
-            reachable = ReferenceEquals(FocusManager.GetFocusedElement(root), CompactShell);
-        if (CompactShell.IsTabStop != reachable) CompactShell.IsTabStop = reachable;
+        const double width = CardLayout.MinimumWidth + 16;
+        ShowOverview();
+        OverviewPanel.Measure(new(width + CompactMargin, double.PositiveInfinity));
+        var cards = OverviewPanel.Children.OfType<QuotaCard>().Any(card => card.HasReadings) ? OverviewPanel.DesiredSize.Height : 232;
+        int Pixels(double size, int frame) => (int)Math.Ceiling(size * _scale) + frame;
+        return current with
+        {
+            Width = Pixels(width + 2 * CompactMargin, AppWindow.Size.Width - AppWindow.ClientSize.Width),
+            Height = Pixels(Root.RowDefinitions[0].Height.Value + Math.Min(cards, 360) + CompactMargin, AppWindow.Size.Height - AppWindow.ClientSize.Height)
+        };
+    }
+
+    private void FitCompact(RectInt32 place)
+    {
+        Place(AroundCards(place));
+        _compactFit = AppWindow.Size;
     }
 
     private void OnTogglePin(object sender, RoutedEventArgs args)
@@ -1084,7 +1074,7 @@ public sealed partial class MainWindow : Window
         _scale = OverlayPopup.GetDpiForWindow(WinRT.Interop.WindowNative.GetWindowHandle(this)) / 96d;
         if (AppWindow.Presenter is OverlappedPresenter presenter)
         {
-            presenter.PreferredMinimumWidth = Math.Min((int)Math.Ceiling((_compact ? 260d : 360d) * _scale), _startupDisplay?.WorkArea.Width ?? int.MaxValue);
+            presenter.PreferredMinimumWidth = Math.Min((int)Math.Ceiling((_compact ? 336d : 360d) * _scale), _startupDisplay?.WorkArea.Width ?? int.MaxValue);
             presenter.PreferredMinimumHeight = Math.Min((int)Math.Ceiling((_compact ? 170d : 340d) * _scale), _startupDisplay?.WorkArea.Height ?? int.MaxValue);
         }
     }

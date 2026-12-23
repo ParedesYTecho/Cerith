@@ -131,6 +131,27 @@ public sealed class QuotaGlanceTests
     }
 
     [TestMethod]
+    public void TheTightestAllowanceOrdersItsCardUntilItsResetPasses()
+    {
+        Assert.IsNull(Card("codex").Left);
+        Percent("ai.commandcode.quota.5h.used_percent", 95);
+        Assert.AreEqual(5d, Card("command-code").Left);
+        Percent("ai.codex.quota.primary.remaining", 77);
+        Percent("ai.codex.quota.secondary.remaining", 8, MetricState.Stale, minutesOld: 30);
+        Reset("ai.codex.quota.secondary.reset", TimeSpan.FromMinutes(10));
+        Assert.AreEqual((8d, true), (Card("codex").Left, Card("codex").Meters[1].Low));
+
+        // The allowance is full again, or used by something else: 8% from before says neither.
+        Reset("ai.codex.quota.secondary.reset", TimeSpan.FromMinutes(-10));
+        var card = Card("codex");
+        Assert.AreEqual((77d, false, "8"), (card.Left, card.Meters[1].Low, card.Meters[1].Value));
+
+        // A reading from after that date does count, even if the source still reports the old date.
+        Percent("ai.codex.quota.secondary.remaining", 9);
+        Assert.AreEqual((9d, true), (Card("codex").Left, Card("codex").Meters[1].Low));
+    }
+
+    [TestMethod]
     public void AStaleResetBesideAFreshAmountSaysSo()
     {
         Percent("ai.codex.quota.primary.remaining", 77);

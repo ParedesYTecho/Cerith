@@ -34,8 +34,6 @@ public sealed class WidgetWorkspaceProjectionTests
         CollectionAssert.AreEqual(new[] {reset, used, openCode, graph}, ai.Details.ToArray());
         CollectionAssert.AreEqual(new[] {ram, fps, custom}, game.Overview.ToArray());
         CollectionAssert.AreEqual(new[] {reset, used, openCode}, ai.Overview.ToArray());
-        CollectionAssert.AreEqual(new[] {ram, fps}, game.Compact.ToArray());
-        CollectionAssert.AreEqual(new[] {reset, used}, ai.Compact.ToArray());
 
         Assert.AreEqual(old, composed.Serialize());
         CollectionAssert.AreEqual(game.Details.ToArray(),
@@ -52,8 +50,7 @@ public sealed class WidgetWorkspaceProjectionTests
 
         Assert.AreEqual(0, game.Details.Length);
         Assert.AreEqual(0, game.Overview.Length);
-        Assert.AreEqual(0, game.Compact.Length);
-        Assert.AreEqual(1, ai.Compact.Length);
+        Assert.AreEqual(1, ai.Overview.Length);
         Assert.AreEqual(WorkspaceViewState.ChooseSources, game.State(SourcePolicyState.Valid, enabled, true));
         Assert.AreEqual(WorkspaceViewState.Configured, ai.State(SourcePolicyState.Valid, enabled, true));
         CollectionAssert.AreEquivalent(new[] {"codex", "history"}, enabled.ToArray());

@@ -33,6 +33,7 @@ public sealed partial class QuotaCard : UserControl
     }
 
     internal bool HasReadings => _shown is { Meters.IsEmpty: false };
+    internal double? Left => _shown?.Left;
     internal bool HasTrend => _shown?.Meters.Any(meter => meter.Trend is not null) == true;
 
     // Each press reads the client once and returns what went wrong, or null. Nothing repeats it.

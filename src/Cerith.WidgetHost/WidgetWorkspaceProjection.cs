@@ -14,8 +14,6 @@ internal enum WorkspaceViewState { ChooseSources, CheckSources, ConfirmSources, 
 internal sealed record WidgetWorkspaceProjection(
     WidgetWorkspace Workspace, ImmutableArray<CompositionRow> Details, ImmutableArray<CompositionRow> Overview)
 {
-    internal ImmutableArray<CompositionRow> Compact => Overview.Take(2).ToImmutableArray();
-
     // A view change only partitions the existing composition. It neither requests
     // metrics nor decides whether a provider is authorized to publish them.
     internal static WidgetWorkspaceProjection Create(MetricComposition composition, WidgetWorkspace workspace)

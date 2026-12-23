@@ -23,8 +23,9 @@ Cerith is a native Windows widget and history viewer. Check a current reading, o
 
 Choose **Gaming** for game and hardware readings or **AI** for configured
 provider metrics. Switching views does not grant access or change what runs
-in the background. **Compact** uses the same selection. **Dashboard** shows both
-together, larger, for example on a second monitor.
+in the background. **Compact** keeps the cards of that view in a small window; in AI,
+the source closest to its limit goes first. **Dashboard** shows both views together,
+larger, for example on a second monitor.
 The tray's **Preview overlay on Cerith** shows sample data, not a live game overlay.
 
 ![Dashboard with a game, the PC and AI quotas, with invented readings](docs/assets/dashboard-dark.png)

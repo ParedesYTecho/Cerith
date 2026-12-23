@@ -20,7 +20,7 @@
                                             AutomationProperties.AutomationId="CompositionGamingLayout" />
                             <MenuFlyoutItem Text="Frame pacing" Click="OnFramePacingLayout"
                                             AutomationProperties.AutomationId="CompositionFramePacingLayout"
-                                            AutomationProperties.HelpText="Compare FPS with the longest sampled display interval in Compact." />
+                                            AutomationProperties.HelpText="Compare FPS with the longest sampled display interval." />
                             <MenuFlyoutItem Text="Default gaming rows" Click="OnDefaultLayout"
                                             AutomationProperties.AutomationId="CompositionDefaultLayout" />
                         </MenuFlyout>
