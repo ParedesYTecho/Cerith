@@ -94,6 +94,8 @@
                         <Setter Property="FontSize" Value="13" />
                         <Setter Property="TextWrapping" Value="Wrap" />
                         <Setter Property="TextAlignment" Value="Center" />
+                        <!-- Each button has its name; its text would add the icon glyph. -->
+                        <Setter Property="AutomationProperties.AccessibilityView" Value="Raw" />
                     </Style>
                 </Grid.Resources>
                 <Button x:Name="SourcesButton" IsEnabled="False" Click="OnSources" HorizontalAlignment="Stretch"

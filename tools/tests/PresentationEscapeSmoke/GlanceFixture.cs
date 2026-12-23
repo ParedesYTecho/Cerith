@@ -1,5 +1,6 @@
 #nullable enable
 using System;
+using System.Collections.Generic;
 using System.IO;
 using System.Linq;
 using System.Reflection;
@@ -9,8 +10,12 @@ using Cerith.Core;
 using Microsoft.UI.Windowing;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Automation;
+using Microsoft.UI.Xaml.Automation.Peers;
 using Microsoft.UI.Xaml.Controls;
+using Microsoft.UI.Xaml.Controls.Primitives;
+using Microsoft.UI.Xaml.Documents;
 using Microsoft.UI.Xaml.Input;
+using Microsoft.UI.Xaml.Media;
 using Microsoft.UI.Xaml.Shapes;
 using Windows.Foundation;
 
@@ -86,6 +91,7 @@ public sealed partial class MainWindow
                 .Say(size.Width == 344 ? ClientReading.Explain(5, "Antigravity CLI") : null);
             await Layout();
             Require(OverviewScroll.IsTabStop == OverviewScroll.ScrollableHeight > 0, "keyboard scrolling only when needed");
+            ScreenReader("widget");
             if (output is not null) await capture(Root, System.IO.Path.Combine(output, tag + ".png"));
             if (OverviewScroll.ScrollableHeight > 0)
             {
@@ -167,6 +173,7 @@ public sealed partial class MainWindow
                     .TransformBounds(new Rect(0, 0, card.ActualSize.X, card.ActualSize.Y))).ToArray();
                 Require(places.All(p => p.Left >= 0 && p.Right <= OverviewViewport.ActualWidth + 0.5 && (!large || p.Bottom <= OverviewViewport.ActualHeight + 0.5)),
                     $"no card is cut at {size.Width}x{size.Height}, zoom {OverviewPanel.Zoom}");
+                ScreenReader("dashboard");
                 Require(places.Zip(places.Skip(1)).All(p => p.Second.Top >= p.First.Bottom || p.Second.Left >= p.First.Right), "cards are read column by column");
                 if (output is not null) await capture(Root, System.IO.Path.Combine(output, $"Dashboard-{scene}-{theme}-{size.Width}x{size.Height}.png"));
             }
@@ -280,6 +287,7 @@ public sealed partial class MainWindow
                 Require(size != opened || OverviewScroll.ScrollableHeight == 0 || OverviewPanel.DesiredSize.Height > 360, "it opens as tall as its cards, within reason");
                 Require(OverviewPanel.Children[0].ActualSize.Y <= OverviewViewport.ActualHeight, "the first card is whole even at the smallest size");
                 Require(OverviewScroll.IsTabStop == OverviewScroll.ScrollableHeight > 0, "keyboard scrolling only when needed");
+                ScreenReader("Compact");
                 if (output is not null) await capture(Root, System.IO.Path.Combine(output, $"Compact-{scene}-{theme}-{size.Width}x{size.Height}.png"));
             }
             if (scene == "AI")
@@ -329,6 +337,29 @@ public sealed partial class MainWindow
         Require(_glanceCards.All(c => !c.Card.HasReadings), "cards without a reader show no amounts");
         _compositionStop?.Dispose();
         return checks;
+
+        // What a screen reader is given: a name for every button, the title and readings of every card, and no icon glyph.
+        void ScreenReader(string view)
+        {
+            var pending = new Stack<DependencyObject>([Root]);
+            while (pending.TryPop(out var element))
+            {
+                if (element is UIElement { Visibility: Visibility.Collapsed }) continue;
+                for (int i = 0; i < VisualTreeHelper.GetChildrenCount(element); i++) pending.Push(VisualTreeHelper.GetChild(element, i));
+                if (element is QuotaCard card)
+                {
+                    var title = (TextBlock)card.FindName("Title");
+                    Require(title.Text.Length > 0 && FrameworkElementAutomationPeer.CreatePeerForElement(title).IsControlElement(), $"{view}: a card says what it is");
+                    foreach (var meter in ((Grid)card.FindName("Meters")).Children.Cast<QuotaMeter>())
+                        Require(AutomationProperties.GetName(meter) is var said && said.Contains(((Run)meter.FindName("ValueRun")).Text,
+                            StringComparison.OrdinalIgnoreCase), $"{view}: {title.Text} reads its readings: {AutomationProperties.GetName(meter)}");
+                }
+                if (element is not FrameworkElement shown || FrameworkElementAutomationPeer.CreatePeerForElement(shown) is not { } peer) continue;
+                var name = peer.GetName();
+                if (shown is ButtonBase) Require(name.Length > 0, $"{view}: a button without a name, {shown.Name}");
+                Require(!peer.IsControlElement() || !name.Any(c => c is >= '\uE000' and <= '\uF8FF'), $"{view}: an icon is read, in {shown.GetType().Name} '{name}'");
+            }
+        }
     }
 
     // Invented sensors, one reading per second so the recent lines have a shape.
