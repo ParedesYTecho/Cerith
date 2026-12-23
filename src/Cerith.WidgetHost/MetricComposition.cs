@@ -115,9 +115,12 @@ internal sealed record QuotaPreset(string Grant, string Label, MetricComposition
         .SelectMany(page => page.Composition.Rows.Select(row => (row.Id, page.Grant)))
         .ToLookup(entry => entry.Id, entry => entry.Grant, StringComparer.Ordinal);
 
+    /// <summary>Whether the card of its source shows this metric without a row in the layout.</summary>
+    internal static bool HasCard(string id) => GrantsByRow.Contains(id);
+
     // Unknown rows may belong to a custom source. Never hide them based on an ID prefix.
     internal static bool MayMatchSource(string id, IReadOnlySet<string> enabled) =>
-        !GrantsByRow.Contains(id) || GrantsByRow[id].Any(enabled.Contains);
+        !HasCard(id) || GrantsByRow[id].Any(enabled.Contains);
 
     private static QuotaPreset Page(string grant, string label, params string[] ids)
     {
@@ -224,8 +227,6 @@ internal sealed class MetricComposition
         if (Rows.Length is < 1 or > MaximumRows) throw new InvalidDataException($"Composition must have 1–{MaximumRows} rows.");
         foreach (var row in Rows) row.Validate();
     }
-
-    internal static CompositionRow UptimeExample { get; } = new(CompositionKind.Text, "system.uptime.seconds", "0");
 
     internal static MetricComposition Default => new((CompositionRow[])[
         new(CompositionKind.Text, "cpu.total.usage", "0"),

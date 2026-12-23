@@ -29,20 +29,7 @@ public sealed class NamedPipeMetricClient(string pipeName) : IAsyncDisposable
             PipeOptions.Asynchronous | PipeOptions.CurrentUserOnly);
         try
         {
-            // Bound the runtime's missing-pipe spin, then yield without shortening subscribe/ACK.
-            while (true)
-            {
-                cancellationToken.ThrowIfCancellationRequested();
-                try
-                {
-                    await pipe.ConnectAsync(ConnectionProbeMilliseconds, cancellationToken).ConfigureAwait(false);
-                    break;
-                }
-                catch (TimeoutException)
-                {
-                    await Task.Delay(ConnectionRetryMilliseconds, cancellationToken).ConfigureAwait(false);
-                }
-            }
+            await WaitForServerAsync(pipe, cancellationToken).ConfigureAwait(false);
             await MetricIpcProtocol.WriteSubscribeAsync(pipe, metricId, cancellationToken).ConfigureAwait(false);
             var descriptor = await MetricIpcProtocol.ReadAcceptedAsync(pipe, cancellationToken).ConfigureAwait(false);
             if (descriptor is not null && descriptor.Id != metricId)
@@ -52,6 +39,37 @@ public sealed class NamedPipeMetricClient(string pipeName) : IAsyncDisposable
             _pipe = pipe;
         }
         catch { await pipe.DisposeAsync().ConfigureAwait(false); throw; }
+    }
+
+    /// <summary>The metrics the running service offers. It subscribes to none and brings no reading.</summary>
+    internal static async Task<IReadOnlyList<MetricDescriptor>> ListAsync(string pipeName, CancellationToken cancellationToken)
+    {
+        await using var pipe = new NamedPipeClientStream(".", pipeName, PipeDirection.InOut,
+            PipeOptions.Asynchronous | PipeOptions.CurrentUserOnly);
+        await WaitForServerAsync(pipe, cancellationToken).ConfigureAwait(false);
+        await MetricIpcProtocol.WriteListAsync(pipe, cancellationToken).ConfigureAwait(false);
+        var metrics = new List<MetricDescriptor>();
+        while (await MetricIpcProtocol.ReadAcceptedAsync(pipe, cancellationToken).ConfigureAwait(false) is { } metric)
+            metrics.Add(metric);
+        return metrics;
+    }
+
+    private static async Task WaitForServerAsync(NamedPipeClientStream pipe, CancellationToken cancellationToken)
+    {
+        // Bound the runtime's missing-pipe spin, then yield without shortening subscribe/ACK.
+        while (true)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            try
+            {
+                await pipe.ConnectAsync(ConnectionProbeMilliseconds, cancellationToken).ConfigureAwait(false);
+                return;
+            }
+            catch (TimeoutException)
+            {
+                await Task.Delay(ConnectionRetryMilliseconds, cancellationToken).ConfigureAwait(false);
+            }
+        }
     }
 
     public async IAsyncEnumerable<MetricSnapshot> ReadSnapshotsAsync(

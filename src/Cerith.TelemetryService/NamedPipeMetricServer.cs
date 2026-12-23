@@ -79,7 +79,14 @@ public sealed class NamedPipeMetricServer(string pipeName, MetricBus bus, Metric
 
     private async Task ServeAsync(NamedPipeServerStream pipe, CancellationTokenSource session)
     {
-        var id = await MetricIpcProtocol.ReadSubscribeAsync(pipe, session.Token).ConfigureAwait(false);
+        if (await MetricIpcProtocol.ReadSubscribeAsync(pipe, session.Token).ConfigureAwait(false) is not { } id)
+        {
+            // One frame per metric keeps every frame small. One without a metric ends the list.
+            foreach (var known in _registry.GetSnapshot())
+                await MetricIpcProtocol.WriteAcceptedAsync(pipe, known, session.Token).ConfigureAwait(false);
+            await MetricIpcProtocol.WriteAcceptedAsync(pipe, session.Token).ConfigureAwait(false);
+            return;
+        }
         await using var subscription = _bus.Subscribe(id, session.Token).GetAsyncEnumerator(session.Token);
         // MoveNextAsync enters MetricBus.Subscribe and installs its subscription before accepted.
         var next = subscription.MoveNextAsync().AsTask();

@@ -4,6 +4,9 @@ using System.Collections.Generic;
 using System.Globalization;
 using System.IO;
 using System.Linq;
+using System.Threading;
+using System.Threading.Tasks;
+using Cerith.Core;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 
@@ -13,34 +16,102 @@ public sealed partial class CompositionDialog : ContentDialog
 {
     private readonly List<CompositionRow> _rows;
     private readonly CompositionTemplates _templates;
+    private readonly CancellationTokenSource _closed = new();
+    private IReadOnlyList<MetricDescriptor> _reported = [];
+    private readonly HashSet<string> _used = new(StringComparer.Ordinal);
+    private (string Id, string Name)[] _choices = [];
+    private string _listNote = "From your enabled sources.";
     private int _selected = -1;
     private bool _updating;
     internal MetricComposition? Result { get; private set; }
 
-    internal CompositionDialog(MetricComposition current)
+    /// <param name="list">Asks the running service which metrics it offers.</param>
+    internal CompositionDialog(MetricComposition current, Func<CancellationToken, Task<IReadOnlyList<MetricDescriptor>>> list)
     {
         InitializeComponent();
         _rows = current.Rows.ToList();
         _templates = new(_rows);
         PrimaryButtonClick += OnSave;
+        Opened += async (_, _) => await OfferAsync(list);
+        // A service that was still starting may know more metrics by now.
+        MetricField.DropDownOpened += async (_, _) => await OfferAsync(list);
+        Closed += (_, _) => _closed.Cancel();
+        // They take their place a moment after the expander opens, below what is in sight.
+        AdvancedFields.SizeChanged += (_, _) => AdvancedFields.StartBringIntoView();
         Refresh(0);
+    }
+
+    internal async Task OfferAsync(Func<CancellationToken, Task<IReadOnlyList<MetricDescriptor>>> list)
+    {
+        using var stop = CancellationTokenSource.CreateLinkedTokenSource(_closed.Token);
+        stop.CancelAfter(TimeSpan.FromSeconds(5));
+        try
+        {
+            _reported = await list(stop.Token);
+            _listNote = _reported.Count > 0 ? "From your enabled sources."
+                : "Your sources offer no metrics yet, so only those of this layout are listed.";
+        }
+        // A service that stops halfway leaves a truncated frame.
+        catch (Exception error) when (error is OperationCanceledException or IOException or InvalidDataException or UnauthorizedAccessException)
+        {
+            if (_reported.Count == 0) _listNote = "Cerith's service did not answer, so only the metrics of this layout are listed.";
+        }
+        if (_closed.IsCancellationRequested) return;
+        // Someone may already be editing, so keep the fields as they are.
+        _updating = true;
+        ShowNames();
+        RowsList.SelectedIndex = _selected;
+        _updating = false;
+    }
+
+    private void ShowNames()
+    {
+        // A metric that leaves the draft stays on offer, so the choice can be undone even with its source off.
+        _used.UnionWith(_rows.Select(row => row.Id));
+        var choices = MetricLabels.ForPicker(_reported, _used);
+        if (!choices.SequenceEqual(_choices))
+        {
+            _choices = choices;
+            MetricField.ItemsSource = choices.Select(choice => choice.Name).ToArray();
+        }
+        var names = choices.ToDictionary(choice => choice.Id, choice => choice.Name, StringComparer.Ordinal);
+        RowsList.ItemsSource = _rows.Select((row, i) => $"{i + 1}. {names[row.Id]}" +
+            (row.Kind == CompositionKind.Text ? "" : $" · {row.Kind}")).ToArray();
+        ShowChosen();
+    }
+
+    private void ShowChosen()
+    {
+        MetricField.SelectedIndex = Array.FindIndex(_choices, choice => choice.Id == IdField.Text);
+        var metric = _reported.FirstOrDefault(metric => metric.Id.Value == IdField.Text);
+        MetricNote.Text = metric is not null && QuotaPreset.HasCard(metric.Id.Value)
+            ? "AI already shows this quota on its card. A row only adds it to Composition details." : _listNote;
+        var unit = metric?.Unit is { Length: > 0 } reported ? $" ({reported})" : "";
+        (MinimumField.Header, MaximumField.Header) = ("Minimum" + unit, "Maximum" + unit);
+    }
+
+    // Outside the scrolling fields, so it is in sight whichever button found the problem.
+    private void Explain(string problem = "")
+    {
+        ValidationMessage.Text = problem;
+        ValidationMessage.Visibility = problem.Length == 0 ? Visibility.Collapsed : Visibility.Visible;
     }
 
     private void Refresh(int index)
     {
         _updating = true;
-        RowsList.ItemsSource = _rows.Select((row, i) => $"{i + 1}. {row.Kind} · {row.Id}").ToArray();
+        IdField.Text = _rows[index].Id;
+        ShowNames();
         RowsList.SelectedIndex = index;
         if (RowsList.IsLoaded && index > 0) RowsList.ScrollIntoView(RowsList.SelectedItem);
         _selected = index;
         var row = _rows[index];
         KindField.SelectedIndex = (int)row.Kind;
         FormatField.SelectedIndex = Array.IndexOf(new[] { "0", "0.0", "0.00", "0.000" }, row.Format);
-        IdField.Text = row.Id;
         MinimumField.Text = row.Minimum?.ToString("R", CultureInfo.InvariantCulture) ?? "0";
         MaximumField.Text = row.Maximum?.ToString("R", CultureInfo.InvariantCulture) ?? "100";
         RangeFields.Visibility = row.Kind == CompositionKind.Text ? Visibility.Collapsed : Visibility.Visible;
-        ValidationMessage.Text = string.Empty;
+        Explain();
         _updating = false;
     }
 
@@ -56,12 +127,16 @@ public sealed partial class CompositionDialog : ContentDialog
             var row = new CompositionRow(kind, IdField.Text, format, min, max);
             row.Validate();
             _rows[_selected] = row;
-            ValidationMessage.Text = string.Empty;
+            Explain();
             return true;
         }
         catch (Exception error) when (error is FormatException or OverflowException or InvalidDataException)
         {
-            ValidationMessage.Text = "Check MetricId, numeric format and finite increasing range.";
+            var named = MetricField.SelectedIndex >= 0;
+            Explain(named ? "Use numbers for the range, with the maximum above the minimum. For example, 0 and 100."
+                : "Choose a metric, or check its exact ID and range.");
+            Advanced.IsExpanded = true;
+            AdvancedFields.StartBringIntoView();
             return false;
         }
     }
@@ -79,31 +154,9 @@ public sealed partial class CompositionDialog : ContentDialog
     private void OnDefaultLayout(object sender, RoutedEventArgs args) =>
         PreviewLayout(CompositionTemplates.DefaultGaming, "Cerith's starting rows for Gaming.");
 
-    private void OnAddBattery(object sender, RoutedEventArgs args)
-    {
-        if (!Capture())
-        {
-            EditorScroll.UpdateLayout();
-            EditorScroll.ChangeView(null, EditorScroll.ScrollableHeight, null, disableAnimation: true);
-            return;
-        }
-        if (_templates.AddBattery() is int index)
-        {
-            Refresh(index);
-            LayoutNotice.Text = "Battery charge is in this draft. Readings require Hardware; Sources are unchanged.";
-        }
-        else LayoutNotice.Text = $"Battery charge cannot fit in this draft ({MetricComposition.MaximumRows} rows total).";
-        LayoutNotice.Visibility = Visibility.Visible;
-    }
-
     private void PreviewLayout(MetricComposition template, string description)
     {
-        if (!Capture())
-        {
-            EditorScroll.UpdateLayout();
-            EditorScroll.ChangeView(null, EditorScroll.ScrollableHeight, null, disableAnimation: true);
-            return;
-        }
+        if (!Capture()) return;
         if (_templates.PreviewGaming(template, _selected) is not int firstRow)
         {
             LayoutNotice.Text = $"This preset cannot fit beside your AI rows ({MetricComposition.MaximumRows} total). Your draft is unchanged.";
@@ -136,6 +189,28 @@ public sealed partial class CompositionDialog : ContentDialog
         if (!Capture()) { _updating = true; RowsList.SelectedIndex = _selected; _updating = false; return; }
         Refresh(index);
     }
+    private void OnMetricChosen(object sender, SelectionChangedEventArgs args)
+    {
+        if (_updating || MetricField.SelectedIndex < 0) return;
+        var id = _choices[MetricField.SelectedIndex].Id;
+        if (id == IdField.Text) return;
+        IdField.Text = id;
+        // Whole numbers for percentages, temperatures and speeds; one decimal for sizes and times.
+        if (_reported.FirstOrDefault(metric => metric.Id.Value == id) is { } metric)
+            FormatField.SelectedIndex = metric.ValueKind == MetricValueKind.Int64 && metric.Unit != "B" ||
+                metric.Unit is "%" or "°C" or "MHz" or "RPM" or "FPS" ? 0 : 1;
+        // The row takes its new name at once; an unfinished range waits for its own correction.
+        if (Capture()) Refresh(_selected);
+    }
+
+    private void OnIdChanged(object sender, TextChangedEventArgs args)
+    {
+        if (_updating) return;
+        _updating = true;
+        ShowChosen();
+        _updating = false;
+    }
+
     private void OnKindChanged(object sender, SelectionChangedEventArgs args)
     {
         if (!_updating && KindField.SelectedIndex >= 0)
@@ -144,13 +219,15 @@ public sealed partial class CompositionDialog : ContentDialog
     private void OnAdd(object sender, RoutedEventArgs args)
     {
         if (!Capture()) return;
-        if (_rows.Count == MetricComposition.MaximumRows) { ValidationMessage.Text = $"Maximum {MetricComposition.MaximumRows} rows."; return; }
-        _rows.Add(new(CompositionKind.Text, "cpu.total.usage", "0.0"));
-        Refresh(_rows.Count - 1);
+        if (_rows.Count == MetricComposition.MaximumRows) { Explain($"A layout has at most {MetricComposition.MaximumRows} rows."); return; }
+        _rows.Insert(_selected + 1, new(CompositionKind.Text, _choices.FirstOrDefault(choice => _rows.All(row => row.Id != choice.Id)).Id ?? "cpu.total.usage", "0"));
+        Refresh(_selected + 1);
+        MetricField.Focus(FocusState.Programmatic);
+        MetricField.IsDropDownOpen = true;
     }
     private void OnRemove(object sender, RoutedEventArgs args)
     {
-        if (_rows.Count == 1) { ValidationMessage.Text = "At least one row is required."; return; }
+        if (_rows.Count == 1) { Explain("A layout needs at least one row."); return; }
         _rows.RemoveAt(_selected);
         Refresh(Math.Min(_selected, _rows.Count - 1));
     }
@@ -168,6 +245,6 @@ public sealed partial class CompositionDialog : ContentDialog
     {
         if (!Capture()) { args.Cancel = true; return; }
         try { Result = new MetricComposition(_rows); }
-        catch (InvalidDataException) { ValidationMessage.Text = "Invalid composition."; args.Cancel = true; }
+        catch (InvalidDataException) { Explain("This layout is not valid."); args.Cancel = true; }
     }
 }
