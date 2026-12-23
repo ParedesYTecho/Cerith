@@ -193,9 +193,11 @@ public sealed partial class MainWindow
             var before = OverviewPanel.Children.ToArray();
             ToggleCompact();
             Require(_compact && _glanceStop is null, "compact, without readers");
+            var first = AppWindow.Size;
             // Changing the view of a hidden window withdraws the readings that a visible one keeps.
             RenderGlance(Quotas());
-            Place(AroundCards(CurrentBounds));
+            FitCompact(CurrentBounds);
+            Require(scene == "AI" || AppWindow.Size.Equals(first), "it opens around the cards of its view, not of the previous one");
             var opened = new Size(AppWindow.ClientSize.Width / _scale, AppWindow.ClientSize.Height / _scale);
             foreach (var theme in new[] { ElementTheme.Dark, ElementTheme.Light })
             foreach (var size in new[] { opened, new Size(opened.Width, 162) })

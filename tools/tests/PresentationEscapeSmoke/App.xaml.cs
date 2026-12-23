@@ -161,6 +161,11 @@ public sealed partial class MainWindow
             Require(_workspace == space && ReferenceEquals(readers, _subscriptions));
         }
         ToggleCompact();
+        AppWindow.Resize(new(480, 300));
+        var chosen = AppWindow.Size;
+        ToggleCompact();
+        ToggleCompact();
+        Require(_compact && AppWindow.Size.Equals(chosen));
         Selector.Visibility = Visibility.Visible;
         Require(HandlePresentationEscape(false, () => true) && _compact);
         Require(!Escape() && _compact);

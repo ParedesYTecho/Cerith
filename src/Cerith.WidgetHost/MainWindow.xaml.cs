@@ -57,6 +57,8 @@ public sealed partial class MainWindow : Window
     private bool _preferCompact;
     private RectInt32? _normalBounds;
     private RectInt32? _compactBounds;
+    // The size Compact gave itself. While it still has it, it fits the cards again each time it opens.
+    private SizeInt32 _compactFit;
     private RectInt32? _dashboardBounds;
     private bool _dashboardMaximized;
     private bool _overviewPending;
@@ -621,7 +623,9 @@ public sealed partial class MainWindow : Window
         UpdateWorkspaceViews();
         OverviewScroll.ChangeView(null, 0, null, true);
         UpdateMinimumForScale();
-        Place(_compact ? _compactBounds ?? AroundCards(current) : _normalBounds ?? current);
+        if (!_compact) Place(_normalBounds ?? current);
+        else if (_compactBounds is { } kept && new SizeInt32(kept.Width, kept.Height) != _compactFit) Place(kept);
+        else FitCompact(_compactBounds ?? current);
         ScheduleOverview();
         if (_compact) ExpandButton.Focus(FocusState.Programmatic);
         else CompactReturnTarget.Focus(focus);
@@ -641,6 +645,12 @@ public sealed partial class MainWindow : Window
             Width = Pixels(width + 2 * CompactMargin, AppWindow.Size.Width - AppWindow.ClientSize.Width),
             Height = Pixels(Root.RowDefinitions[0].Height.Value + Math.Min(cards, 360) + CompactMargin, AppWindow.Size.Height - AppWindow.ClientSize.Height)
         };
+    }
+
+    private void FitCompact(RectInt32 place)
+    {
+        Place(AroundCards(place));
+        _compactFit = AppWindow.Size;
     }
 
     private void OnTogglePin(object sender, RoutedEventArgs args)
