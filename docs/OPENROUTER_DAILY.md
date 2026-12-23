@@ -99,9 +99,8 @@ separately enabled, schema v5 preserves the metric ID, one-day window, value
 and separate series on reopen. Its public catalog leaves the separate source
 and unit labels blank: the ID itself identifies OpenRouter and requests.
 
-Synthetic WinUI views: [one-time setup, dark](assets/openrouter-daily-guide-dark.png)
-and [zero requests, light](assets/openrouter-daily-zero-light.png). The latter
-shows a reported zero, not the dash displayed when a credential is missing.
+Synthetic WinUI view: [zero requests, light](assets/openrouter-daily-zero-light.png).
+It shows a reported zero, not the dash displayed when a credential is missing.
 
 ### Clock-jump regression (offline)
 

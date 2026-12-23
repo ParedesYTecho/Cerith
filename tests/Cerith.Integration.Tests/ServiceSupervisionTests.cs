@@ -38,10 +38,11 @@ public sealed class ServiceSupervisionTests
     }
 
     [TestMethod]
-    public void OnlyQuickExitsAccumulate()
+    public void OnlyQuickExitsThatNobodyAskedForAccumulate()
     {
-        Assert.AreEqual(3, ServiceSupervisor.NextFailures(2, TimeSpan.FromSeconds(5)));
-        Assert.AreEqual(0, ServiceSupervisor.NextFailures(2, TimeSpan.FromMinutes(2)));
+        Assert.AreEqual(3, ServiceSupervisor.NextFailures(2, TimeSpan.FromSeconds(5), asked: false));
+        Assert.AreEqual(0, ServiceSupervisor.NextFailures(2, TimeSpan.FromMinutes(2), asked: false));
+        Assert.AreEqual(0, ServiceSupervisor.NextFailures(2, TimeSpan.FromSeconds(5), asked: true));
     }
 
     [TestMethod]

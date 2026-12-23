@@ -19,7 +19,7 @@
                 <ColumnDefinition Width="*" />
                 <ColumnDefinition Width="Auto" />
                 <!-- Width of the three system caption buttons. -->
-                <ColumnDefinition Width="140" />
+                <ColumnDefinition Width="144" />
             </Grid.ColumnDefinitions>
             <Button x:Name="BackButton" Margin="8,0,-8,0" Style="{StaticResource CerithIconButtonStyle}" Content="&#xE72B;" Visibility="Collapsed"
                     AutomationProperties.Name="Back to widget" ToolTipService.ToolTip="Back to widget (Escape)" Click="OnToggleDashboard" />

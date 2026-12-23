@@ -17,7 +17,7 @@
         <ScrollViewer x:Name="Scroll" HorizontalScrollBarVisibility="Disabled" Margin="0,0,-16,0"
                       IsTabStop="True" FocusVisualMargin="-10,0,2,-4" AutomationProperties.Name="Source permissions">
             <StackPanel Margin="0,0,16,0" Spacing="6">
-                <TextBlock Text="Sources" FontSize="20" FontWeight="SemiBold"
+                <TextBlock x:Name="Heading" Text="Sources" FontSize="20" FontWeight="SemiBold"
                            Foreground="{ThemeResource CerithTextBrush}" AutomationProperties.HeadingLevel="Level1" />
                 <TextBlock x:Name="PolicyNote" Style="{StaticResource CerithLabelTextStyle}" Visibility="Collapsed"
                            Foreground="{ThemeResource CerithStaleBrush}" AutomationProperties.LiveSetting="Polite" />
@@ -26,18 +26,21 @@
                 <TextBlock Text="This PC" Style="{StaticResource GroupTitle}" />
                 <StackPanel x:Name="PcChoices" Spacing="2" />
                 <TextBlock x:Name="AiTitle" Text="AI" Style="{StaticResource GroupTitle}" />
-                <TextBlock Text="Each choice contacts at most its own provider, with the sign-in or key you already use on this PC."
-                           Style="{StaticResource CerithLabelTextStyle}" />
+                <!-- Also what the empty AI page opens at, so it repeats what matters of the first lines. -->
+                <TextBlock x:Name="AiConsent" Style="{StaticResource CerithLabelTextStyle}"
+                           Text="Each choice may ask its own provider about your plan every minute or so, even while Cerith is hidden, using a sign-in or key saved on this PC. Nothing changes until you save." />
                 <StackPanel x:Name="AiChoices" Spacing="2" />
                 <Expander x:Name="MoreAi" Header="More AI plans" HorizontalAlignment="Stretch" HorizontalContentAlignment="Stretch"
-                          Margin="0,6,0,0" AutomationProperties.AutomationId="MoreAi" AutomationProperties.Name="More AI plans">
+                          Margin="0,6,0,0" AutomationProperties.AutomationId="MoreAi" AutomationProperties.Name="More AI plans"
+                          AutomationProperties.HeadingLevel="Level2">
                     <StackPanel x:Name="MoreAiChoices" Spacing="2" />
                 </Expander>
                 <Expander x:Name="Imports" Header="Manual imports" HorizontalAlignment="Stretch" HorizontalContentAlignment="Stretch"
-                          AutomationProperties.AutomationId="ManualImports" AutomationProperties.Name="Manual imports">
+                          AutomationProperties.AutomationId="ManualImports" AutomationProperties.Name="Manual imports"
+                          AutomationProperties.HeadingLevel="Level2">
                     <StackPanel Spacing="2">
-                        <TextBlock Text="Each choice reads one snapshot file that you prepare yourself. No client, account or network access."
-                                   Style="{StaticResource CerithLabelTextStyle}" Margin="0,0,0,4" />
+                        <TextBlock x:Name="ImportConsent" Style="{StaticResource CerithLabelTextStyle}" Margin="0,0,0,4"
+                                   Text="Each choice reads one snapshot file that you prepare yourself. No client, account or network access." />
                         <StackPanel x:Name="ImportChoices" Spacing="2" />
                     </StackPanel>
                 </Expander>
