@@ -138,6 +138,12 @@ public sealed partial class MainWindow
                 Require(OverviewPanel.Children.Cast<QuotaCard>().SelectMany(card => ((Grid)card.FindName("Meters")).Children.Cast<QuotaMeter>())
                     .Count(m => (Grid)m.FindName("Trend") is { Visibility: Visibility.Visible, Opacity: 1 } && ((Polyline)m.FindName("Trace")).Points.Count == 40) == 3,
                     "CPU, RAM and GPU use keep their recent line");
+                if (scene != "off")
+                {
+                    var pc = (Grid)OverviewPanel.Children.Cast<QuotaCard>().Single(c => ((TextBlock)c.FindName("Title")).Text == "PC").FindName("Meters");
+                    Require(pc.Children.Count == 2 && AutomationProperties.GetName(pc.Children[1]).Contains(playing ? "19.4 of 31.9 GB" : "12.1 of 31.9 GB", StringComparison.Ordinal),
+                        "RAM says how much of it is used");
+                }
                 if (output is not null) await capture(Root, System.IO.Path.Combine(output, $"Gaming-{scene}-{theme}-{size.Width}x{size.Height}.png"));
             }
             if (scene == "off") continue;
@@ -162,7 +168,7 @@ public sealed partial class MainWindow
                 }
                 Require(_glanceStop is null && OverviewPanel.Children.Count == (scene == "few" ? 5 : 7), "every part and every source, without readers");
                 var large = size.Width > 1000;
-                Require(large == OverviewPanel.Zoom > 1.2 && (!large || OverviewScroll.ScrollableHeight < 1), "the cards grow to fill a large window and scroll in a small one");
+                Require(large == OverviewPanel.Zoom >= 1.2 && (!large || OverviewScroll.ScrollableHeight < 1), "the cards grow to fill a large window and scroll in a small one");
                 var places = OverviewPanel.Children.Select(card => card.TransformToVisual(OverviewViewport)
                     .TransformBounds(new Rect(0, 0, card.ActualSize.X, card.ActualSize.Y))).ToArray();
                 Require(places.All(p => p.Left >= 0 && p.Right <= OverviewViewport.ActualWidth + 0.5 && (!large || p.Bottom <= OverviewViewport.ActualHeight + 0.5)),
@@ -280,6 +286,12 @@ public sealed partial class MainWindow
                 Require(size != opened || OverviewScroll.ScrollableHeight == 0 || OverviewPanel.DesiredSize.Height > 360, "it opens as tall as its cards, within reason");
                 Require(OverviewPanel.Children[0].ActualSize.Y <= OverviewViewport.ActualHeight, "the first card is whole even at the smallest size");
                 Require(OverviewScroll.IsTabStop == OverviewScroll.ScrollableHeight > 0, "keyboard scrolling only when needed");
+                // The title, the three buttons of Compact and those of Windows fit side by side.
+                FitWordmark(TitleDrag.ActualWidth); // A window that was never shown raises no SizeChanged.
+                Root.UpdateLayout();
+                Rect Span(FrameworkElement element) => element.TransformToVisual(Root).TransformBounds(new Rect(0, 0, element.ActualWidth, element.ActualHeight));
+                Require(CompactViewButton.Visibility == Visibility.Visible && (Wordmark.Visibility == Visibility.Collapsed || Span(Wordmark).Right <= Span(CompactViewButton).Left) &&
+                    Span(CompactActions).Right <= size.Width - 144 + 0.5, $"the switch fits at {size.Width}");
                 if (output is not null) await capture(Root, System.IO.Path.Combine(output, $"Compact-{scene}-{theme}-{size.Width}x{size.Height}.png"));
             }
             if (scene == "AI")
@@ -294,11 +306,35 @@ public sealed partial class MainWindow
                 Require(ReferenceEquals(OverviewPanel.Children[0], asked) && ReferenceEquals(FocusManager.GetFocusedElement(Root.XamlRoot), refresh),
                     "a card keeps the keyboard focus when it changes place");
             }
+            Switch();
+            var (view, fitted) = (_workspace, AppWindow.Size);
+            KeepCompact();
+            Require(!_compactSized, "after the switch the window still has the size Compact chose");
+            AppWindow.Resize(new(fitted.Width + 40, fitted.Height + 24));
+            var chosen = AppWindow.Size;
+            Switch();
+            Require(_workspace != view && AppWindow.Size.Equals(chosen), "a size chosen by hand stays when the view changes");
             ToggleCompact();
+            (_compactBounds, _compactSized) = (null, false); // The next scene opens as a first time.
             ShowOverview();
             Require(!_compact && Header.Visibility == Visibility.Visible && Footer.Visibility == Visibility.Visible &&
                 OverviewPanel.Children.ToHashSet().SetEquals(before), "the widget gets its controls back");
             CompactButton.Focus(FocusState.Pointer);
+
+            // Compact changes between Gaming and AI without going back to the widget.
+            void Switch()
+            {
+                var from = _workspace;
+                Require(AutomationProperties.GetName(CompactViewButton) == (from == WidgetWorkspace.Ai ? "Show Gaming" : "Show AI") &&
+                    CompactViewButton.Focus(FocusState.Keyboard), "the switch names the view it opens");
+                OnSwitchView(this, new RoutedEventArgs());
+                RenderGlance(Quotas());
+                ShowOverview();
+                Require(_compact && _workspace != from && WorkspacePicker.SelectedWorkspace == _workspace &&
+                    OverviewPanel.Children.Cast<QuotaCard>().Any(c => ((TextBlock)c.FindName("Title")).Text == "Codex") == (_workspace == WidgetWorkspace.Ai),
+                    "it shows the cards of the other view");
+                Require(ReferenceEquals(FocusManager.GetFocusedElement(Root.XamlRoot), CompactViewButton), "the keyboard stays on the switch");
+            }
         }
         double[] Sizes() => OverviewPanel.Children.OfType<QuotaCard>().SelectMany(card => ((Grid)card.FindName("Meters")).Children.Cast<QuotaMeter>())
             .Select(m => ((TextBlock)m.FindName("ValueText")).FontSize).ToArray();
@@ -314,6 +350,9 @@ public sealed partial class MainWindow
         Require(OverviewPanel.Children.Count == 2 && OverviewPanel.Children[0] is QuotaCard &&
             OverviewPanel.Children[1] is MetricReadout { MetricId.Value: "ai.opencode.activity.latest.tokens.input" },
             "a source that is off does not look as if it were waiting; a row without a card stays");
+        _workspacePolicy = claudeOnly;
+        UpdateWorkspaceViews();
+        Require(CompactViewButton.Visibility == Visibility.Collapsed, "no switch towards a view with nothing to show");
         _workspacePolicy = gaming;
         // A watch can end through the window's lifetime while the window still holds its token source.
         ChangeWorkspace(WidgetWorkspace.Ai);
@@ -341,6 +380,8 @@ public sealed partial class MainWindow
             "cpu.total.usage" => (MetricValue.From((playing ? 48 : 12) + 7 * wave), "%", "percentage"),
             "ram.usage" => (MetricValue.From((playing ? 61 : 38) + second / 40d), "%", "percentage"),
             "gpu.0.usage" => (MetricValue.From((playing ? 92 : 8) + 4 * wave), "%", "percentage"),
+            "ram.used.bytes" => (MetricValue.From((playing ? 19.4 : 12.1) * GiB), "B", "bytes"),
+            "ram.total.bytes" => (MetricValue.From(31.9 * GiB), "B", "bytes"),
             "gpu.0.vram.used.bytes" => (MetricValue.From((playing ? 7.9 : 1.3) * GiB), "B", "bytes"),
             "gpu.0.vram.total.bytes" => (MetricValue.From(12 * GiB), "B", "bytes"),
             "gpu.0.temperature.core" => (MetricValue.From(playing ? 68d : 41), "°C", "temperature"),

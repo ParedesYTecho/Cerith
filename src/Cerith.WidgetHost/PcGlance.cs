@@ -64,11 +64,19 @@ internal static class PcGlance
                 // The bar only draws the two reported amounts against each other; it states no new number.
                 percent = MetricPresentation.Number(reading) / MetricPresentation.Number(total) * 100;
             }
+            // RAM keeps its own reported percentage; the two amounts only say what it stands for.
+            if (row.Id == "ram.usage" && reading.State == MetricState.Fresh &&
+                Amount("ram.used.bytes") is { } used && Amount("ram.total.bytes") is { } installed)
+                caption = $"{(used.EndsWith(" GB", StringComparison.Ordinal) && installed.EndsWith(" GB", StringComparison.Ordinal) ? used[..^3] : used)} of {installed}";
             var traced = MetricSparklineSequence.Traces(about) ? trend : null;
             return GlanceCard.Meter(title, MetricLabels.PcMeter(row.Id, about.DisplayName), row.Format, about, reading, now,
                 percent is >= 0 and <= 100 ? percent : null, caption is null ? null : (caption, null, false)) with
                 { Trend = traced, TrendAt = traced is { Samples: [.., var last] } ? last.Time : null };
         }
+
+        string? Amount(string id) => all.FirstOrDefault(r => r.Id == id) is { } row && read(id) is
+            { Descriptor: { Unit: "B" } about, Snapshot: { State: MetricState.Fresh, Value: not null } reading }
+            ? MetricPresentation.Create(new(about.Id, row.Format), about, reading).ValueText : null;
     }
 
     // A configured reading that has not arrived keeps its place and says why.
@@ -84,9 +92,11 @@ internal static class PcGlance
         return new(label, "—", "", null, null, null, MetricState.Unavailable, status, $"{title}, {label}, {status}");
     }
 
-    /// <summary>The rows that are readings of their own: the game's name is a title, and a total belongs beside the amount used of it.</summary>
+    /// <summary>The rows that are readings of their own: the game's name is a title, a total belongs beside the amount used
+    /// of it, and both amounts of RAM belong to its percentage.</summary>
     internal static ImmutableArray<CompositionRow> Readings(IReadOnlyCollection<CompositionRow> rows) =>
-        rows.Where(row => row.Id != GameName && !rows.Any(r => TotalOf(r.Id) == row.Id)).ToImmutableArray();
+        rows.Where(row => row.Id != GameName && !rows.Any(r => TotalOf(r.Id) == row.Id) &&
+            !(row.Id == "ram.used.bytes" && rows.Any(r => r.Id == "ram.usage") && rows.Any(r => r.Id == "ram.total.bytes"))).ToImmutableArray();
 
     private static string? TotalOf(string id) =>
         id.EndsWith(".used.bytes", StringComparison.Ordinal) ? id[..^".used.bytes".Length] + ".total.bytes" : null;

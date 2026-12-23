@@ -229,6 +229,8 @@ internal sealed class MetricComposition
         new(CompositionKind.Text, "cpu.total.usage", "0"),
         new(CompositionKind.Text, "gpu.0.usage", "0"),
         new(CompositionKind.Text, "ram.usage", "0"),
+        new(CompositionKind.Text, "ram.used.bytes", "0.0"),
+        new(CompositionKind.Text, "ram.total.bytes", "0.0"),
         new(CompositionKind.Text, "gpu.0.vram.used.bytes", "0.0"),
         new(CompositionKind.Text, "gpu.0.vram.total.bytes", "0.0"),
         new(CompositionKind.Text, "gpu.0.temperature.core", "0"),
@@ -258,7 +260,24 @@ internal sealed class MetricComposition
     {
         new CompositionRow(CompositionKind.Text, "ai.codex.quota.primary.remaining", "0.0"),
         new CompositionRow(CompositionKind.Bar, "ai.codex.quota.primary.remaining", "0.0", 0, 100)
-    }).ToArray()).ToArray();
+    }).ToArray()).Append(
+    [
+        // The starting rows before RAM said how much of it is used.
+        new(CompositionKind.Text, "cpu.total.usage", "0"),
+        new(CompositionKind.Text, "gpu.0.usage", "0"),
+        new(CompositionKind.Text, "ram.usage", "0"),
+        new(CompositionKind.Text, "gpu.0.vram.used.bytes", "0.0"),
+        new(CompositionKind.Text, "gpu.0.vram.total.bytes", "0.0"),
+        new(CompositionKind.Text, "gpu.0.temperature.core", "0"),
+        new(CompositionKind.Text, "gpu.0.clock.core", "0"),
+        new(CompositionKind.Text, "game.session.application", "0"),
+        new(CompositionKind.Text, "game.fps.display.interval", "0"),
+        new(CompositionKind.Text, "game.fps.display.p01", "0"),
+        new(CompositionKind.Text, "game.frametime.display.interval", "0.0"),
+        new(CompositionKind.Text, "game.frametime.display.interval.max", "0.0"),
+        new(CompositionKind.Text, "ai.codex.quota.primary.remaining", "0"),
+        new(CompositionKind.Text, "ai.codex.quota.secondary.remaining", "0")
+    ]).ToArray();
 
     internal MetricComposition OrCurrentDefault() => FormerDefaults.Any(rows => Rows.SequenceEqual(rows)) ? Default : this;
 

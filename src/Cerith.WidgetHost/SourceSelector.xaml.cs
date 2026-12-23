@@ -15,11 +15,14 @@ namespace Cerith.WidgetHost;
 public sealed partial class SourceSelector : UserControl
 {
     private readonly Dictionary<string, CheckBox> _boxes = new(StringComparer.Ordinal);
+    private readonly Dictionary<string, StackPanel> _rows = new(StringComparer.Ordinal);
     // How to prepare a source, shown under it once it is chosen.
     private readonly Dictionary<string, Expander> _guides = new(StringComparer.Ordinal);
     // An old grant is shown only while it is on.
     private readonly StackPanel _retired = new();
     private SourcePermissions? _policy;
+    // What was open before a search unfolded or folded the two lists.
+    private (bool MoreAi, bool Imports)? _unsearched;
     internal event Action<string[]?>? Completed;
 
     public SourceSelector()
@@ -54,6 +57,7 @@ public sealed partial class SourceSelector : UserControl
                 row.Children.Add(_guides[id]);
             }
             Group(id).Children.Add(row);
+            _rows.Add(id, row);
         }
     }
 
@@ -147,6 +151,8 @@ public sealed partial class SourceSelector : UserControl
             ? "Cerith cannot read sources.json. The file was kept; repair it before saving. An earlier service may still be collecting."
             : confirmed ? "" : "The local service has not confirmed your saved choices. An older Cerith, or one in another Windows session, may still be collecting. Close it first.";
         PolicyNote.Visibility = PolicyNote.Text.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
+        Search.Text = "";
+        Filter();
         // A source that is on is never hidden.
         MoreAi.IsExpanded = _boxes.Keys.Any(id => Chosen(id) && Group(id) == MoreAiChoices);
         Imports.IsExpanded = _boxes.Keys.Any(id => Chosen(id) && Group(id) == ImportChoices);
@@ -174,6 +180,44 @@ public sealed partial class SourceSelector : UserControl
 
     private bool Chosen(string id) => _boxes[id].IsChecked == true;
 
+    private void OnSearch(object sender, TextChangedEventArgs args) => Filter();
+
+    // Hiding a row never changes its choice: Save still reads every box.
+    private void Filter()
+    {
+        var query = Search.Text.Trim();
+        foreach (var (id, row) in _rows)
+        {
+            var (name, detail) = Describe(id);
+            row.Visibility = (id != "antigravity" || _policy!.Enabled.Contains(id)) &&
+                (name.Contains(query, StringComparison.CurrentCultureIgnoreCase) || detail.Contains(query, StringComparison.CurrentCultureIgnoreCase))
+                    ? Visibility.Visible : Visibility.Collapsed;
+        }
+        static bool Any(StackPanel group) => group.Children.Any(row => row.Visibility == Visibility.Visible);
+        static Visibility Shown(bool shown) => shown ? Visibility.Visible : Visibility.Collapsed;
+        var (pc, ai, more, imports) = (Any(PcChoices), Any(AiChoices), Any(MoreAiChoices), Any(ImportChoices));
+        Consent.Visibility = Shown(query.Length == 0);
+        PcTitle.Visibility = PcChoices.Visibility = Shown(pc);
+        AiTitle.Visibility = AiConsent.Visibility = Shown(ai || more);
+        AiChoices.Visibility = Shown(ai);
+        MoreAi.Visibility = Shown(more);
+        Imports.Visibility = Shown(imports);
+        NoMatches.Visibility = Shown(!(pc || ai || more || imports));
+        if (query.Length > 0)
+        {
+            _unsearched ??= (MoreAi.IsExpanded, Imports.IsExpanded);
+            (MoreAi.IsExpanded, Imports.IsExpanded) = (more, imports);
+            Scroll.ChangeView(null, 0, null, true);
+        }
+        else if (_unsearched is var (wasMore, wasImports))
+        {
+            // A source chosen during the search stays in sight.
+            MoreAi.IsExpanded = wasMore || _boxes.Keys.Any(id => Chosen(id) && Group(id) == MoreAiChoices);
+            Imports.IsExpanded = wasImports || _boxes.Keys.Any(id => Chosen(id) && Group(id) == ImportChoices);
+            _unsearched = null;
+        }
+    }
+
     private void OnSave(object sender, RoutedEventArgs args) =>
         Completed?.Invoke(SourcePermissions.Supported.Where(Chosen).ToArray());
 
@@ -183,7 +227,18 @@ public sealed partial class SourceSelector : UserControl
     {
         if (args.Key != VirtualKey.Escape) return;
         args.Handled = true;
-        Completed?.Invoke(null);
+        Escape();
+    }
+
+    // Escape empties the search first.
+    private void Escape()
+    {
+        if (Search.Text.Length == 0) Completed?.Invoke(null);
+        else
+        {
+            Search.Text = "";
+            Filter();
+        }
     }
 
     // Every text says what is read, how, and who is contacted, because choosing a source is the consent to it.
