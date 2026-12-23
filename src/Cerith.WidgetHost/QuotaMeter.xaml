@@ -44,6 +44,7 @@
                 <VisualState x:Name="Low">
                     <VisualState.Setters>
                         <Setter Target="LabelText.Foreground" Value="{ThemeResource CerithErrorBrush}" />
+                        <Setter Target="ValueRun.Foreground" Value="{ThemeResource CerithErrorBrush}" />
                         <Setter Target="Fill.Background" Value="{ThemeResource CerithErrorBrush}" />
                     </VisualState.Setters>
                 </VisualState>
@@ -58,7 +59,7 @@
                                               Foreground="{ThemeResource CerithMutedTextBrush}" />
             </TextBlock>
         </Grid>
-        <Grid x:Name="Bar" Grid.Row="1" Margin="0,3,0,0" Height="4" CornerRadius="2" Background="{ThemeResource CerithSeparatorBrush}"
+        <Grid x:Name="Bar" Grid.Row="1" Margin="0,3,0,0" Height="4" CornerRadius="2" Background="{ThemeResource CerithTrackBrush}"
               AutomationProperties.AccessibilityView="Raw">
             <Grid.ColumnDefinitions>
                 <ColumnDefinition x:Name="Filled" Width="0*" />
@@ -68,15 +69,18 @@
         </Grid>
         <Grid x:Name="Trend" Grid.Row="2" MinHeight="21" Margin="0,3,0,0" Visibility="Collapsed" Background="Transparent"
               ToolTipService.ToolTip="Recent readings · 0–100%" AutomationProperties.AccessibilityView="Raw">
-            <!-- The box is the whole scale: its floor is 0% and its top 100%. -->
-            <Border CornerRadius="3" Background="{ThemeResource CerithSeparatorBrush}" Opacity="0.4" />
+            <!-- The whole scale, like the history chart: 0 and 100%, and 50% where there is room. -->
+            <Border Height="1" VerticalAlignment="Top" Background="{ThemeResource CerithTrackBrush}" />
+            <Border x:Name="Half" Height="1" VerticalAlignment="Center" Background="{ThemeResource CerithTrackBrush}" />
+            <Border Height="1" VerticalAlignment="Bottom" Background="{ThemeResource CerithTrackBrush}" />
             <Canvas x:Name="Plot" SizeChanged="OnPlotSizeChanged">
                 <Polygon x:Name="Area" Fill="{ThemeResource CerithAiBrush}" Opacity="0.16" />
                 <Polyline x:Name="Trace" Stroke="{ThemeResource CerithAiBrush}" StrokeThickness="1.5" StrokeLineJoin="Round" />
             </Canvas>
         </Grid>
-        <TextBlock x:Name="ResetText" Grid.Row="3" Style="{StaticResource CerithCaptionTextStyle}" FontSize="12"
-                   Foreground="{ThemeResource CerithTextBrush}" />
+        <TextBlock x:Name="ResetText" Grid.Row="3" Style="{StaticResource CerithCaptionTextStyle}" FontSize="12">
+            <Run x:Name="CaptionRun" /><Run x:Name="ResetRun" Foreground="{ThemeResource CerithTextBrush}" />
+        </TextBlock>
         <Grid x:Name="Status" Grid.Row="4" Margin="0,3,0,0" ColumnDefinitions="Auto,*" ColumnSpacing="7">
             <Ellipse x:Name="StateDot" Width="6" Height="6" Margin="0,5,0,0" VerticalAlignment="Top"
                      Fill="{ThemeResource CerithLiveBrush}" />

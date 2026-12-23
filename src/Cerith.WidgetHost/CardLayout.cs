@@ -10,10 +10,10 @@ internal sealed record CardLayout(IReadOnlyList<int> Columns, double ColumnWidth
 {
     // The narrowest card still tested, and the width from which its lines no longer wrap.
     internal const double Gap = 8, ColumnGap = 12, MinimumWidth = 304, RoomyWidth = 360;
-    // Beyond this the numbers stop gaining legibility and the cards look empty.
-    private const double MaximumScale = 3;
+    // Enough to fill a 4K display at 100% scaling. Beyond this one or two cards would only look empty.
+    private const double MaximumScale = 4;
     // One wide column fills a display better than two that end halfway, so another must be worth it.
-    private const double WorthAColumn = 1.15;
+    private const double WorthAColumn = 1.4;
 
     // Without a height, or when the cards cannot fit in it, they keep their own size and the pane scrolls.
     // With one they grow until they fill it, in the fewest columns that make them clearly larger.

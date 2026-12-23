@@ -57,6 +57,7 @@ public sealed partial class MainWindow : Window
     private bool _preferCompact;
     private RectInt32? _normalBounds;
     private RectInt32? _dashboardBounds;
+    private bool _dashboardMaximized;
     private bool _overviewPending;
     private bool _windowDisplayed;
     private sealed record PreparedComposition(MetricComposition Composition, MetricSubscription[] Subscriptions,
@@ -242,8 +243,10 @@ public sealed partial class MainWindow : Window
     private bool FitsDashboard(WidgetWorkspace workspace) =>
         CanShow(workspace) && WorkspaceState(_installed!.View(workspace)) != WorkspaceViewState.ChooseSources;
 
-    private bool CanShowDashboard =>
-        FitsDashboard(WidgetWorkspace.Game) || FitsDashboard(WidgetWorkspace.Ai) || !EnabledQuotas().IsEmpty;
+    // Readers stop, and sources wait to be confirmed, while a setting is saved. Only the saved choices decide.
+    private bool CanShowDashboard => FitsDashboard(WidgetWorkspace.Game) || FitsDashboard(WidgetWorkspace.Ai) ||
+        _workspacePolicy is { } policy &&
+        !WidgetWorkspaceProjection.QuotaPages(WidgetWorkspace.Ai, policy.State, policy.Enabled, confirmed: true).IsEmpty;
 
     private bool Shows(WidgetWorkspace workspace) => OnDashboard || _workspace == workspace;
 
@@ -299,6 +302,7 @@ public sealed partial class MainWindow : Window
         if (!OverviewShown) return;
         var pc = Shows(WidgetWorkspace.Game) && (!OnDashboard || FitsDashboard(WidgetWorkspace.Game)) ? PcCards().ToArray() : Array.Empty<UIElement>();
         var content = Shows(WidgetWorkspace.Ai) ? pc.Concat(AiCards()).ToArray() : pc;
+        foreach (var card in content.OfType<QuotaCard>()) card.Large = OnDashboard;
         OverviewPanel.Fill(OnDashboard ? OverviewViewport.ActualHeight : 0);
         if (!OverviewPanel.Children.SequenceEqual(content))
         {
@@ -508,7 +512,7 @@ public sealed partial class MainWindow : Window
     // The dashboard needs more room than the widget. Each keeps the place the user last gave it in this session.
     private void ResizeForDashboard(bool show)
     {
-        var current = new RectInt32(AppWindow.Position.X, AppWindow.Position.Y, AppWindow.Size.Width, AppWindow.Size.Height);
+        var current = CurrentBounds;
         var presenter = AppWindow.Presenter as OverlappedPresenter;
         if (show)
         {
@@ -516,17 +520,19 @@ public sealed partial class MainWindow : Window
             _normalBounds = presenter is { State: not OverlappedPresenterState.Restored } ? null : current;
             if (_normalBounds is null) return;
             var work = (_startupDisplay ?? DisplayArea.GetFromWindowId(AppWindow.Id, DisplayAreaFallback.Nearest)).WorkArea;
-            int width = Math.Min(Math.Max(current.Width, (int)(1180 * _scale)), work.Width);
-            int height = Math.Min(Math.Max(current.Height, (int)(720 * _scale)), work.Height);
-            MoveWithinStartupDisplay(_dashboardBounds ?? new RectInt32(
-                Math.Clamp(current.X, work.X, work.X + work.Width - width),
-                Math.Clamp(current.Y, work.Y, work.Y + work.Height - height), width, height));
+            int width = Math.Max(current.Width, (int)(1180 * _scale));
+            int height = Math.Max(current.Height, (int)(720 * _scale));
+            Place(_dashboardBounds ?? Within(work, new(current.X, current.Y, width, height)));
+            if (_dashboardMaximized) presenter?.Maximize();
         }
         else if (_normalBounds is { } normal)
         {
-            if (presenter is { State: OverlappedPresenterState.Restored }) _dashboardBounds = current;
-            else presenter?.Restore();
-            MoveWithinStartupDisplay(normal);
+            _dashboardMaximized = presenter is { State: OverlappedPresenterState.Maximized };
+            if (presenter is { State: not OverlappedPresenterState.Restored }) presenter.Restore();
+            // A window maximized by dragging it to another display would still restore on the first one.
+            _dashboardBounds = _dashboardMaximized
+                ? Within(DisplayArea.GetFromRect(current, DisplayAreaFallback.Nearest).WorkArea, CurrentBounds) : current;
+            Place(normal);
         }
     }
 
@@ -563,7 +569,7 @@ public sealed partial class MainWindow : Window
         SourceIntro.Visibility = !OnDashboard && !showReadings && !glance ? Visibility.Visible : Visibility.Collapsed;
         DetailsView.Visibility = !OnDashboard && showReadings && _details ? Visibility.Visible : Visibility.Collapsed;
         OverviewView.Visibility = OnDashboard || glance || showReadings && !_details ? Visibility.Visible : Visibility.Collapsed;
-        DetailsButton.Visibility = OnDashboard ? Visibility.Collapsed : Visibility.Visible;
+        DetailsButton.Visibility = CompactButton.Visibility = OnDashboard ? Visibility.Collapsed : Visibility.Visible;
         DetailsButton.IsEnabled = showReadings && !OnDashboard;
         CompactButton.IsEnabled = showReadings && !_busy &&
             guidance is WorkspaceViewState.Configured or WorkspaceViewState.ConfirmSources;
@@ -609,9 +615,7 @@ public sealed partial class MainWindow : Window
         if (!_compact)
         {
             if (OnDashboard) SetDashboard(false);
-            var position = AppWindow.Position;
-            var size = AppWindow.Size;
-            _normalBounds = new RectInt32(position.X, position.Y, size.Width, size.Height);
+            _normalBounds = CurrentBounds;
         }
         _compact = !_compact;
         _preferCompact = _compact;
@@ -639,7 +643,7 @@ public sealed partial class MainWindow : Window
         var target = _compact
             ? new RectInt32(current.X, current.Y, (int)Math.Ceiling(300d * _scale), (int)Math.Ceiling(250d * _scale))
             : _normalBounds ?? new RectInt32(current.X, current.Y, AppWindow.Size.Width, AppWindow.Size.Height);
-        MoveWithinStartupDisplay(target);
+        Place(target);
         if (_compact) ExpandButton.Focus(FocusState.Programmatic);
         else
         {
@@ -666,19 +670,26 @@ public sealed partial class MainWindow : Window
             presenter.IsAlwaysOnTop = CompactPinButton.IsChecked == true;
     }
 
-    private void MoveWithinStartupDisplay(RectInt32 bounds)
+    private RectInt32 CurrentBounds => new(AppWindow.Position.X, AppWindow.Position.Y, AppWindow.Size.Width, AppWindow.Size.Height);
+
+    private void Place(RectInt32 bounds)
     {
-        if (_startupDisplay is not { } display)
-        {
-            AppWindow.MoveAndResize(bounds);
-            return;
-        }
-        var work = display.WorkArea;
+        // The display where a place was remembered can be gone.
+        var display = _startupDisplay ?? (DisplayArea.GetFromRect(bounds, DisplayAreaFallback.None) is null
+            ? DisplayArea.GetFromRect(bounds, DisplayAreaFallback.Nearest) : null);
+        if (display is not null) bounds = Within(display.WorkArea, bounds);
+        // Windows rescales a window that crosses to a display with another scale, so cross first and size it there.
+        AppWindow.Move(new(bounds.X, bounds.Y));
+        UpdateMinimumForScale();
+        AppWindow.MoveAndResize(bounds);
+    }
+
+    private static RectInt32 Within(RectInt32 work, RectInt32 bounds)
+    {
         var width = Math.Min(bounds.Width, work.Width);
         var height = Math.Min(bounds.Height, work.Height);
-        AppWindow.MoveAndResize(new RectInt32(
-            Math.Clamp(bounds.X, work.X, work.X + work.Width - width),
-            Math.Clamp(bounds.Y, work.Y, work.Y + work.Height - height), width, height));
+        return new(Math.Clamp(bounds.X, work.X, work.X + work.Width - width),
+            Math.Clamp(bounds.Y, work.Y, work.Y + work.Height - height), width, height);
     }
 
     private void StartSubscriptions(bool checkStartupPolicy = false)
@@ -744,7 +755,7 @@ public sealed partial class MainWindow : Window
         var saved = _startupDisplay is null ? RestorableState() : null;
         _preferCompact = saved?.Compact == true;
         if (saved is not null)
-            AppWindow.MoveAndResize(new RectInt32(saved.X, saved.Y, saved.Width, saved.Height));
+            Place(new(saved.X, saved.Y, saved.Width, saved.Height));
         else
             AppWindow.Resize(new SizeInt32(
                 Math.Min((int)Math.Ceiling(420d * _scale), _startupDisplay?.WorkArea.Width ?? int.MaxValue),
@@ -769,12 +780,11 @@ public sealed partial class MainWindow : Window
 
     private void SaveWindowState()
     {
-        // A forced-display launch, or a minimized or maximized window, must not replace the last normal bounds.
-        if (_startupDisplay is not null
-            || AppWindow.Presenter is OverlappedPresenter { State: not OverlappedPresenterState.Restored }) return;
-        var bounds = (_compact || OnDashboard) && _normalBounds is { } normal
-            ? normal
-            : new RectInt32(AppWindow.Position.X, AppWindow.Position.Y, AppWindow.Size.Width, AppWindow.Size.Height);
+        // A forced-display launch, or a minimized or maximized widget, must not replace the last normal bounds.
+        var normal = _compact || OnDashboard ? _normalBounds : null;
+        if (_startupDisplay is not null || normal is null
+            && AppWindow.Presenter is OverlappedPresenter { State: not OverlappedPresenterState.Restored }) return;
+        var bounds = normal ?? CurrentBounds;
         try { WindowStateStore.Save(WindowStateStore.DefaultPath, new WindowState(bounds.X, bounds.Y, bounds.Width, bounds.Height, _preferCompact)); }
         // Window state is a convenience: a failed write must never block closing.
         catch (Exception error) { Debug.WriteLine(error); }
@@ -783,7 +793,7 @@ public sealed partial class MainWindow : Window
     private void SetBusy(bool busy)
     {
         _busy = busy;
-        SourcesButton.IsEnabled = DashboardSources.IsEnabled = !_closing && !busy;
+        SourcesButton.IsEnabled = DashboardSources.IsEnabled = BackButton.IsEnabled = !_closing && !busy;
         ConfigureButton.IsEnabled = SourcesButton.IsEnabled && _baseline.State is (CompositionLoadState.Missing or CompositionLoadState.Valid);
         UpdateWorkspaceViews();
     }
@@ -889,7 +899,7 @@ public sealed partial class MainWindow : Window
         _editingSources = null;
         Selector.Visibility = Visibility.Collapsed;
         ShowNormalShell(true);
-        SourcesButton.Focus(FocusState.Programmatic);
+        SourcesTarget.Focus(FocusState.Programmatic);
         if (ids is null)
         {
             ShowSelection(ReadSources());
@@ -1088,7 +1098,8 @@ public sealed partial class MainWindow : Window
 
     private void UpdateMinimumForScale()
     {
-        _scale = Root.XamlRoot?.RasterizationScale ?? 1d;
+        // The scale of the window itself: XAML can learn about a move to another display a moment later.
+        _scale = OverlayPopup.GetDpiForWindow(WinRT.Interop.WindowNative.GetWindowHandle(this)) / 96d;
         if (AppWindow.Presenter is OverlappedPresenter presenter)
         {
             presenter.PreferredMinimumWidth = Math.Min((int)Math.Ceiling((_compact ? 260d : 360d) * _scale), _startupDisplay?.WorkArea.Width ?? int.MaxValue);

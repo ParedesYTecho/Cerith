@@ -1,4 +1,5 @@
 #nullable enable
+using System;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Automation;
 using Microsoft.UI.Xaml.Controls;
@@ -9,20 +10,22 @@ namespace Cerith.WidgetHost;
 public sealed partial class QuotaMeter : UserControl
 {
     private MetricSparklineSequence? _trend;
-    private (GlanceMeter Meter, CardArea Area, bool Status)? _shown;
+    private (GlanceMeter Meter, CardArea Area, bool Status, double Size)? _shown;
 
     public QuotaMeter() => InitializeComponent();
 
-    internal void Apply(GlanceMeter meter, CardArea area, bool showStatus)
+    internal void Apply(GlanceMeter meter, CardArea area, bool showStatus, double size)
     {
         // One reading of a card changes while the others stay; redraw only that one.
-        if (_shown == (meter, area, showStatus)) return;
-        _shown = (meter, area, showStatus);
+        if (_shown == (meter, area, showStatus, size)) return;
+        _shown = (meter, area, showStatus, size);
         LabelText.Text = meter.Low ? meter.Label + " · low" : meter.Label;
         VisualStateManager.GoToState(this, meter.Low ? "Low" : area.ToString(), false);
         ValueRun.Text = meter.Value;
-        ValueText.FontSize = meter.Lead ? 40 : 18;
-        UnitRun.FontSize = meter.Lead ? 16 : 12;
+        ValueText.FontSize = size;
+        UnitRun.FontSize = size > 30 ? 16 : 12;
+        // The name rests on the baseline of the number beside it.
+        LabelText.Margin = new(0, 0, 0, meter.Lead ? 1 : size / 4 - 3.5);
         // The larger reading stands under its name instead of beside it.
         Grid.SetRow(ValueText, meter.Lead ? 1 : 0);
         Grid.SetColumn(ValueText, meter.Lead ? 0 : 1);
@@ -35,19 +38,24 @@ public sealed partial class QuotaMeter : UserControl
         Bar.Visibility = meter.Percent is null || meter.Trend is not null ? Visibility.Collapsed : Visibility.Visible;
         _trend = meter.Trend;
         Trend.Visibility = _trend is null ? Visibility.Collapsed : Visibility.Visible;
+        Trend.MinHeight = size > 18 ? 30 : 21;
+        Half.Visibility = size > 18 ? Visibility.Visible : Visibility.Collapsed;
         DrawTrend();
         if (meter.Percent is { } percent)
         {
             Filled.Width = new GridLength(percent, GridUnitType.Star);
             Empty.Width = new GridLength(100 - percent, GridUnitType.Star);
         }
-        ResetText.Text = meter.Reset ?? "";
+        // The time left is what matters in a reset; the words before it and a total beside an amount step back.
+        const string before = "resets in ";
+        var caption = meter.Reset ?? "";
+        var muted = caption.StartsWith(before, StringComparison.Ordinal) ? before.Length : meter.ResetExact is null ? caption.Length : 0;
+        CaptionRun.Text = caption[..muted];
+        ResetRun.Text = caption[muted..];
         // Keep reset lines level across a row when a count has no bar.
         ResetText.Margin = new Thickness(0, meter.Percent is null ? 11 : 4, 0, 0);
         ResetText.Visibility = meter.Reset is null ? Visibility.Collapsed : Visibility.Visible;
         ToolTipService.SetToolTip(ResetText, meter.ResetExact);
-        // A reset date is worth the emphasis; a total beside an amount is not.
-        ResetText.Opacity = meter.ResetExact is null ? 0.7 : 1;
         StateText.Text = meter.Status;
         Status.Visibility = showStatus && !beside ? Visibility.Visible : Visibility.Collapsed;
         VisualStateManager.GoToState(this, QuotaCard.VisualStateFor(meter.State), false);

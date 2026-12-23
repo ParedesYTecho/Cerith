@@ -8,18 +8,12 @@ dotnet run --project tools/tests/PresentationEscapeSmoke -c Release -- --verify
 
 This test links the production view and handlers but does not run the product constructor, register a tray icon, activate a window, or start a reader. A temporary synthetic policy enables the Gaming and AI views. The failure exit is nonzero.
 
-It checks the order of the sample overlay, Compact and Second screen; held Escape; restored bounds and pin state; the enabled keyboard return target after readings disappear; and dialog ownership. It calls the Escape handler rather than injecting a global key. Actual Windows focus rings, key routing in the foreground and mixed-DPI restoration require a separate interactive check.
+It checks the order of the sample overlay, Compact and the dashboard; held Escape; restored bounds and pin state; the enabled keyboard return target after readings disappear; and dialog ownership. It calls the Escape handler rather than injecting a global key. Actual Windows focus rings, key routing in the foreground and mixed-DPI restoration require a separate interactive check.
 
-## Selecting a main reading on the second screen
-
-Run `dotnet run --project tools/tests/PresentationEscapeSmoke -c Release -- --verify-feature` for the hidden WinUI selection scenario.
-Use `--capture-feature` instead to save synthetic PNGs and a check log under a new temporary directory (its path is printed).
-The fixture measures 1 or 4 readings at 1080 × 620 and 320 × 260 in Light and Dark. It invokes a native button automation peer and checks the resulting value, focus-target name, scroll position, and handling of changing values and names. It does not activate a window, access the profile, or make a connection. A hidden focus-target check is not a test of spoken Narrator output or physical keyboard focus.
-
-## AI overview cards
+## Cards and dashboard
 
 Run the built EXE with `--verify-glance`, or `--capture-glance` to also save PNGs in a new temporary directory (its path is printed).
-The production window stays hidden with a temporary policy and invented readings for four sources, in Dark and Light at three sizes. It checks one card per enabled source, accessible countdowns and keyboard scrolling only when needed. It then does the same for Gaming, without and with a running game: one card per part of the PC, the recent lines, and a source that is off. It opens no readers, so it does not test pipes, permission changes or the live refresh.
+The production window stays hidden with a temporary policy and invented readings for four sources, in Dark and Light at three sizes. It checks one card per enabled source, accessible countdowns and keyboard scrolling only when needed. It then does the same for Gaming, without and with a running game: one card per part of the PC, the recent lines, and a source that is off. The last scenes open the dashboard with a game, without one and with only two AI sources, from 344 × 331 to 1920 × 1040 and upright: every card is there, uncut and in order, a large window enlarges them and a small one scrolls. It opens no readers, so it does not test pipes, permission changes or the live refresh.
 
 ## Synthetic quota previews
 

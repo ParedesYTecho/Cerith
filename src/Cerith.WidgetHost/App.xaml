@@ -20,6 +20,7 @@
                     <SolidColorBrush x:Key="CerithTextBrush" Color="#1A1A1A" />
                     <SolidColorBrush x:Key="CerithMutedTextBrush" Color="#5D5D5D" />
                     <SolidColorBrush x:Key="CerithSeparatorBrush" Color="#D1D1D1" />
+                    <SolidColorBrush x:Key="CerithTrackBrush" Color="#D1D1D1" />
                     <SolidColorBrush x:Key="CerithAccentBrush" Color="#005FB8" />
                     <SolidColorBrush x:Key="CerithGameBrush" Color="#0B7A53" />
                     <SolidColorBrush x:Key="CerithAiBrush" Color="#6B4FC8" />
@@ -43,6 +44,7 @@
                     <SolidColorBrush x:Key="CerithTextBrush" Color="#FFFFFF" />
                     <SolidColorBrush x:Key="CerithMutedTextBrush" Color="#ABABAB" />
                     <SolidColorBrush x:Key="CerithSeparatorBrush" Color="#363636" />
+                    <SolidColorBrush x:Key="CerithTrackBrush" Color="#4A4A4A" />
                     <SolidColorBrush x:Key="CerithAccentBrush" Color="#60CDFF" />
                     <SolidColorBrush x:Key="CerithGameBrush" Color="#34C98E" />
                     <SolidColorBrush x:Key="CerithAiBrush" Color="#B4A0FF" />

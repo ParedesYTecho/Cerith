@@ -39,7 +39,7 @@
             </Grid>
             <StackPanel x:Name="NormalActions" Grid.Column="2" Orientation="Horizontal" VerticalAlignment="Center">
                 <StackPanel x:Name="DashboardActions" Orientation="Horizontal" Visibility="Collapsed">
-                    <Button x:Name="DashboardSources" Style="{StaticResource CerithIconButtonStyle}" Content="&#xE72E;"
+                    <Button x:Name="DashboardSources" Style="{StaticResource CerithIconButtonStyle}" Content="&#xE9D5;"
                             AutomationProperties.Name="Choose sources" ToolTipService.ToolTip="Sources" Click="OnSources" />
                     <Button Style="{StaticResource CerithIconButtonStyle}" Content="&#xE81C;"
                             AutomationProperties.Name="Open history" ToolTipService.ToolTip="History" Click="OnHistory" />
@@ -89,7 +89,7 @@
                 <Button x:Name="SourcesButton" IsEnabled="False" Click="OnSources" HorizontalAlignment="Stretch"
                         VerticalAlignment="Stretch" Padding="3,6" Background="Transparent" BorderBrush="{ThemeResource CerithCardStrokeBrush}" AutomationProperties.Name="Choose sources" AutomationProperties.AutomationId="Sources">
                     <TextBlock TextAlignment="Center" Style="{StaticResource CerithLabelTextStyle}">
-                        <Run Text="&#xE72E;" FontFamily="{ThemeResource SymbolThemeFontFamily}" FontSize="16"
+                        <Run Text="&#xE9D5;" FontFamily="{ThemeResource SymbolThemeFontFamily}" FontSize="16"
                              Foreground="{ThemeResource CerithAccentBrush}" /><Run Text=" Sources" />
                     </TextBlock>
                 </Button>

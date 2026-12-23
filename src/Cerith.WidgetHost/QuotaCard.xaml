@@ -55,7 +55,8 @@
                   Margin="0,2,0,0">
                 <Ellipse x:Name="StateDot" Width="6" Height="6" Margin="0,5,0,0" VerticalAlignment="Top"
                          Fill="{ThemeResource CerithLiveBrush}" />
-                <TextBlock x:Name="StateText" Grid.Column="1" Style="{StaticResource CerithCaptionTextStyle}" FontSize="12" />
+                <TextBlock x:Name="StateText" Grid.Column="1" Style="{StaticResource CerithCaptionTextStyle}" FontSize="12"
+                           AutomationProperties.LiveSetting="Polite" />
             </Grid>
             <Button x:Name="Refresh" Grid.Column="2" Margin="0,-3,-6,-3" Padding="6" VerticalAlignment="Top" Visibility="Collapsed"
                     Background="Transparent" BorderThickness="0">

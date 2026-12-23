@@ -157,7 +157,10 @@ internal sealed class TrayIcon : IDisposable
 
     private void ApplyDashboard(bool show)
     {
-        if (_disposed || !_trySetDashboard(show)) return;
+        if (_disposed) return;
+        // A minimized window has no place to remember or change, so it comes back first.
+        if (VisibilityAction() == TrayVisibilityAction.Restore) Show();
+        if (!_trySetDashboard(show)) return;
         if (VisibilityAction() != TrayVisibilityAction.Hide) Show();
     }
 

@@ -106,7 +106,8 @@ internal sealed record GlanceCard(string Title, MetricState State, string? Statu
         TimeZoneInfo? timeZone = null, CultureInfo? culture = null)
     {
         var shown = MetricPresentation.Create(new(meter.Id, format, MetricPresentationStyle.Glance), meter, reading, timeZone, culture);
-        var status = shown.StateText;
+        // The title of the card already says which source this is.
+        var status = shown.StateText.Replace("Desktop cache · ", "", StringComparison.Ordinal);
         var received = reading.State == MetricState.Stale && ManualQuota.IsCallback(meter.Id, reading.Source);
         if (reading.State == MetricState.Stale) status = (received ? "Received " : "Stale · ") + Age(now - reading.ObservedAt);
         if (shown.ConfidenceText == nameof(MetricConfidence.Estimated)) status += " · Estimated";
