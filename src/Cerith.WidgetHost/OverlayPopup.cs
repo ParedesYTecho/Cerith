@@ -126,7 +126,7 @@ internal sealed class OverlayPopup : IDisposable
     [DllImport("user32.dll")] private static extern bool ClientToScreen(nint hwnd, ref Point point);
     [DllImport("user32.dll")] private static extern bool IsIconic(nint hwnd);
     [DllImport("user32.dll")] private static extern bool IsWindowVisible(nint hwnd);
-    [DllImport("user32.dll")] private static extern uint GetDpiForWindow(nint hwnd);
+    [DllImport("user32.dll")] internal static extern uint GetDpiForWindow(nint hwnd);
     [DllImport("user32.dll")] private static extern nint GetWindow(nint hwnd, uint command);
     [DllImport("user32.dll")] private static extern int GetWindowLongW(nint hwnd, int index);
     [DllImport("user32.dll")]

@@ -3,9 +3,13 @@ using System;
 using System.IO;
 using System.Runtime.CompilerServices;
 using System.Threading;
+using System.Threading.Tasks;
 using Cerith.Core;
 using Microsoft.UI.Windowing;
 using Microsoft.UI.Xaml;
+using Microsoft.UI.Xaml.Media.Imaging;
+using Windows.Graphics.Imaging;
+using Windows.Storage.Streams;
 
 namespace Cerith.WidgetHost;
 
@@ -33,11 +37,6 @@ public partial class App : Application
         if (Environment.GetCommandLineArgs() is [_, "--verify-configure" or "--capture-configure"])
         {
             Environment.Exit(await VerifyConfigure(Environment.GetCommandLineArgs()[1] == "--capture-configure"));
-            return;
-        }
-        if (Environment.GetCommandLineArgs() is [_, "--verify-feature" or "--capture-feature"])
-        {
-            Environment.Exit(await VerifyFeaturedReading(Environment.GetCommandLineArgs()[1] == "--capture-feature"));
             return;
         }
         if (Environment.GetCommandLineArgs() is not [_, "--verify" or "--verify-compact" or "--capture-compact"])
@@ -73,6 +72,30 @@ public partial class App : Application
             Directory.Delete(evidence);
         }
         Environment.Exit(Environment.ExitCode);
+    }
+
+    private static void Seed(MetricSubscription sub, string name, string unit, double value)
+    {
+        var d = new MetricDescriptor(sub.MetricId, name, "rate", MetricValueKind.Double, unit: unit);
+        var s = new MetricSnapshot(sub.MetricId, MetricValue.From(value), DateTimeOffset.UnixEpoch, MetricState.Fresh, MetricConfidence.Measured, "synthetic");
+        typeof(MetricSubscription).GetProperty(nameof(sub.Descriptor))!.SetValue(sub, d);
+        typeof(MetricSubscription).GetProperty(nameof(sub.Snapshot))!.SetValue(sub, s);
+        typeof(MetricSubscription).GetProperty(nameof(sub.ConnectionState))!.SetValue(sub, MetricConnectionState.Connected);
+    }
+
+    private static async Task Capture(FrameworkElement element, string path)
+    {
+        var bitmap = new RenderTargetBitmap();
+        await bitmap.RenderAsync(element);
+        using var reader = DataReader.FromBuffer(await bitmap.GetPixelsAsync());
+        var bytes = new byte[checked((int)reader.UnconsumedBufferLength)];
+        reader.ReadBytes(bytes);
+        if (!Array.Exists(bytes, b => b != 0)) throw new InvalidOperationException("Empty render.");
+        using var file = new FileStream(path, FileMode.CreateNew, FileAccess.ReadWrite);
+        using var stream = file.AsRandomAccessStream();
+        var encoder = await BitmapEncoder.CreateAsync(BitmapEncoder.PngEncoderId, stream);
+        encoder.SetPixelData(BitmapPixelFormat.Bgra8, BitmapAlphaMode.Premultiplied, (uint)bitmap.PixelWidth, (uint)bitmap.PixelHeight, 96, 96, bytes);
+        await encoder.FlushAsync();
     }
 }
 
@@ -131,10 +154,10 @@ public sealed partial class MainWindow
             Require(CompactPinButton.IsChecked == false && AppWindow.Presenter is OverlappedPresenter { IsAlwaysOnTop: false });
             Require(CompactReturnTarget == CompactButton && CompactReturnTarget.IsEnabled && CompactReturnTarget.IsTabStop);
             Require(!Escape());
-            Require(TrySetScreen(true) && OnScreen);
-            Require(HandlePresentationEscape(false, () => true) && OnScreen);
-            Require(!Escape(true) && OnScreen);
-            Require(Escape() && !OnScreen);
+            Require(TrySetDashboard(true) && OnDashboard);
+            Require(HandlePresentationEscape(false, () => true) && OnDashboard);
+            Require(!Escape(true) && OnDashboard);
+            Require(Escape() && !OnDashboard);
             Require(_workspace == space && ReferenceEquals(readers, _subscriptions));
         }
         ToggleCompact();

@@ -26,7 +26,8 @@ internal static class PcGlance
             name.AsString() is { Length: > 0 } running ? running : null;
         return all.GroupBy(r => Part(r.Id), StringComparer.Ordinal).Select(part => (Part: part.Key, Card: Card(part.Key, part.ToArray())))
             .OrderBy(c => c.Part == "game" && (!c.Card.Meters.IsEmpty || game is not null) ? 0 : 1)
-            .Select(c => c.Card).ToImmutableArray();
+            .Select(c => c.Card with
+                { Area = c.Part == "game" ? CardArea.Game : CardArea.Hardware, Glyph = Glyph(c.Part) }).ToImmutableArray();
 
         GlanceCard Card(string part, CompositionRow[] own)
         {
@@ -110,6 +111,15 @@ internal static class PcGlance
         "game" => "gaming",
         "other" => null,
         _ => "hardware"
+    };
+
+    private static string Glyph(string part) => part.Split('.')[0] switch
+    {
+        "pc" => "\uE977",
+        "game" => "\uE7FC",
+        "storage" => "\uEDA2",
+        "network" => "\uE839",
+        _ => "\uE950"
     };
 
     // The first graphics card needs no number; the others keep the one their source gives them.

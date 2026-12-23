@@ -1,5 +1,6 @@
 #nullable enable
 using System;
+using System.Linq;
 using System.Threading.Tasks;
 using Cerith.Core;
 using Microsoft.UI.Xaml;
@@ -15,10 +16,24 @@ public sealed partial class QuotaCard : UserControl
     private bool _refreshing;
     private DateTimeOffset _asked;
     private DateTimeOffset? _newest;
+    private string? _progress;
 
     public QuotaCard() => InitializeComponent();
 
+    /// <summary>Whether the card is read from afar, on the dashboard: larger numbers, and more room for its recent line.</summary>
+    internal bool Large
+    {
+        get;
+        set
+        {
+            if (field == value) return;
+            field = value;
+            if (_shown is { } card) Draw(card);
+        }
+    }
+
     internal bool HasReadings => _shown is { Meters.IsEmpty: false };
+    internal bool HasTrend => _shown?.Meters.Any(meter => meter.Trend is not null) == true;
 
     // Each press reads the client once and returns what went wrong, or null. Nothing repeats it.
     internal void AllowRefresh(string client, Func<Task<string?>> read)
@@ -35,8 +50,14 @@ public sealed partial class QuotaCard : UserControl
             // The button stays enabled so that it keeps the keyboard focus.
             _refreshing = true;
             _asked = DateTimeOffset.UtcNow;
-            Say($"Asking {client}…");
-            try { Say(await read() ?? (_newest > _asked ? null : "Reading received")); }
+            Say(null);
+            ShowProgress("Asking…");
+            try
+            {
+                var problem = await read();
+                ShowProgress(problem is null && !(_newest > _asked) ? "Reading received" : null);
+                Say(problem);
+            }
             finally { _refreshing = false; }
         };
     }
@@ -46,8 +67,31 @@ public sealed partial class QuotaCard : UserControl
         if (RefreshText.Text == (text ?? "")) return;
         RefreshText.Text = text ?? "";
         RefreshText.Visibility = text is null ? Visibility.Collapsed : Visibility.Visible;
-        if (text is not null && AutomationPeer.ListenerExists(AutomationEvents.LiveRegionChanged))
-            FrameworkElementAutomationPeer.CreatePeerForElement(RefreshText)?.RaiseAutomationEvent(AutomationEvents.LiveRegionChanged);
+        if (text is not null) Announce(RefreshText);
+    }
+
+    // Takes the place of the state, so the card keeps its height and the dashboard its scale.
+    internal void ShowProgress(string? text)
+    {
+        if (_progress == text) return;
+        _progress = text;
+        ShowState();
+        if (text is not null) Announce(StateText);
+    }
+
+    private void ShowState()
+    {
+        // A green dot is enough while all is well; every meter still says its state to a screen reader.
+        var text = _progress ?? (_shown?.Status == nameof(MetricState.Fresh) ? "" : _shown?.Status ?? "");
+        StateText.Text = text;
+        Status.ColumnSpacing = text.Length == 0 ? 0 : 7;
+        Status.Visibility = _progress is null && _shown?.Status is null ? Visibility.Collapsed : Visibility.Visible;
+    }
+
+    private static void Announce(TextBlock text)
+    {
+        if (AutomationPeer.ListenerExists(AutomationEvents.LiveRegionChanged))
+            FrameworkElementAutomationPeer.CreatePeerForElement(text)?.RaiseAutomationEvent(AutomationEvents.LiveRegionChanged);
     }
 
     internal static string VisualStateFor(MetricState state) => state switch
@@ -62,15 +106,31 @@ public sealed partial class QuotaCard : UserControl
     {
         _newest = card.Newest;
         // A reading newer than the last press answers it, whatever the message said.
-        if (!_refreshing && _newest > _asked) Say(null);
+        if (!_refreshing && _newest > _asked)
+        {
+            Say(null);
+            ShowProgress(null);
+        }
         if (_shown?.Shows(card) == true) return;
         _shown = card;
-        Title.Text = card.Title;
-        StateText.Text = card.Status ?? "";
-        Status.Visibility = card.Status is null ? Visibility.Collapsed : Visibility.Visible;
-        VisualStateManager.GoToState(this, VisualStateFor(card.State), false);
+        Draw(card);
+    }
 
-        int count = card.Meters.Length, columns = count > 1 ? 2 : 1, rows = (count + columns - 1) / columns;
+    private void Draw(GlanceCard card)
+    {
+        Title.Text = card.Title;
+        Icon.Glyph = card.Glyph;
+        ShowState();
+        VisualStateManager.GoToState(this, VisualStateFor(card.State), false);
+        // A measured game is what the person is looking at, so its card stands out.
+        var lead = card.Meters is [{ Lead: true }, ..];
+        VisualStateManager.GoToState(this, lead ? "Playing" : card.Area.ToString(), false);
+
+        // The reading a card is about takes the left half; up to three of the others stand beside it.
+        // On the dashboard a recent line leads its card the same way.
+        var leads = lead || Large && card.Meters is [{ Trend: not null }, { Trend: null }, ..];
+        int count = card.Meters.Length, columns = count > 1 ? 2 : 1, beside = leads ? Math.Min(3, count - 1) : 0;
+        int rows = beside + (count - (leads ? beside + 1 : 0) + columns - 1) / columns;
         Meters.Visibility = count > 0 ? Visibility.Visible : Visibility.Collapsed;
         while (Meters.Children.Count > count) Meters.Children.RemoveAt(count);
         while (Meters.Children.Count < count) Meters.Children.Add(new QuotaMeter());
@@ -79,16 +139,27 @@ public sealed partial class QuotaCard : UserControl
             Meters.ColumnDefinitions.Clear();
             for (int i = 0; i < columns; i++) Meters.ColumnDefinitions.Add(new());
         }
-        while (Meters.RowDefinitions.Count < rows) Meters.RowDefinitions.Add(new() { Height = GridLength.Auto });
+        Meters.RowSpacing = lead ? 4 : 8;
+        while (Meters.RowDefinitions.Count < rows) Meters.RowDefinitions.Add(new());
         while (Meters.RowDefinitions.Count > rows) Meters.RowDefinitions.RemoveAt(rows);
+        foreach (var row in Meters.RowDefinitions) row.Height = GridLength.Auto;
         for (int i = 0; i < count; i++)
         {
             var meter = (QuotaMeter)Meters.Children[i];
-            Grid.SetRow(meter, i / columns);
-            Grid.SetColumn(meter, i % columns);
-            // Readings beside a larger one share its baseline.
-            meter.VerticalAlignment = card.Meters[0].Lead && i < columns ? VerticalAlignment.Bottom : VerticalAlignment.Top;
-            meter.Apply(card.Meters[i], showStatus: card.Meters[i].Status != card.Status);
+            var below = leads ? i - beside - 1 : i;
+            Grid.SetRow(meter, below >= 0 ? beside + below / columns : Math.Max(0, i - 1));
+            Grid.SetColumn(meter, below >= 0 ? below % columns : i == 0 ? 0 : 1);
+            Grid.SetRowSpan(meter, leads && i == 0 ? Math.Max(1, beside) : 1);
+            // Recent lines take the height a card has to spare, and the readings beside one spread over it.
+            var line = card.Meters[i].Trend is not null;
+            for (int row = Grid.GetRow(meter), end = row + Grid.GetRowSpan(meter); line && row < end; row++)
+                Meters.RowDefinitions[row].Height = new(1, GridUnitType.Star);
+            meter.VerticalAlignment = line ? VerticalAlignment.Stretch : lead && i == 0 || i > 1 && i < beside ? VerticalAlignment.Center
+                : i > 1 && i == beside ? VerticalAlignment.Bottom : VerticalAlignment.Top;
+            meter.Apply(card.Meters[i], card.Area, showStatus: card.Meters[i].Status != card.Status, Size(card.Meters[i]));
         }
+
+        // From afar, the numbers a card is about come first, then the allowances, then the details around a larger number.
+        double Size(GlanceMeter meter) => !Large ? meter.Lead ? 40 : 18 : meter.Lead ? 48 : meter.Trend is not null ? 34 : beside > 0 ? 22 : 24;
     }
 }

@@ -100,8 +100,8 @@ internal static class MetricLabels
     {
         ["5h"] = "5\u00a0h", ["five_hour"] = "5\u00a0h", ["rolling"] = "5\u00a0h", ["session"] = "Session",
         ["daily"] = "Daily", ["weekly"] = "Weekly", ["seven_day"] = "Weekly", ["monthly"] = "Monthly",
-        ["gemini-5h"] = "Gemini 5\u00a0h", ["gemini-weekly"] = "Gemini 7\u00a0d",
-        ["3p-5h"] = "3P 5\u00a0h", ["3p-weekly"] = "3P 7\u00a0d",
+        ["gemini-5h"] = "Gemini 5\u00a0h", ["gemini-weekly"] = "Gemini week",
+        ["3p-5h"] = "Others 5\u00a0h", ["3p-weekly"] = "Others week",
         ["total"] = "Plan total", ["auto"] = "Plan Auto", ["period"] = "Grok Bot",
         ["chat"] = "Chat", ["completions"] = "Completions", ["premium_interactions"] = "Premium requests",
         ["included"] = "Included credits", ["vibe"] = "Vibe Code", ["tools"] = "Tools", ["requests"] = "Requests today (UTC)",
