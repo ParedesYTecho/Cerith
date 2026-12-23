@@ -2,11 +2,14 @@
 
 ## Refresh on request
 
-Enable **Claude Code** in Sources, then press **Refresh** on its AI card. Cerith runs the first `claude`
-2.1.273 or later found on `PATH`, once, with `-p /usage --output-format stream-json --safe-mode` and no saved
+Enable **Claude Code** in Sources; that is the consent for these runs. While its card is on screen (AI view, Compact
+with AI or dashboard) and the display is on, Cerith asks at once if there is no reading newer than 30 minutes, then
+about every 30 minutes, or 15 when an allowance has expired or was renewed. After a first failure it asks once more
+after 2 minutes, then every 60 minutes. Hidden, minimized, in Gaming view or with the display off, nothing runs.
+**Refresh** on the card asks at once. Each time Cerith runs the first `claude`
+2.1.273 or later found on `PATH`, once, at below normal priority, with `-p /usage --output-format stream-json --safe-mode` and no saved
 session. Claude Code answers this command locally: a check on 2.1.354 reported zero turns and zero cost. It asks
-Anthropic for the plan limits with its own sign-in. Cerith never reads that sign-in and never repeats the
-command on a timer. Older versions are only asked for their version, because they could treat the text as a prompt.
+Anthropic for the plan limits with its own sign-in. Cerith never reads that sign-in. Older versions are only asked for their version, because they could treat the text as a prompt.
 
 Only the shared `session` (5h) and `weekly_all` (7d) rows of the structured `usage_report` are kept, reduced to
 the same fields as a status line update and sent over the same local pipe. A row without a reset is left out.
@@ -16,7 +19,9 @@ without limits, does not remove it. A row missing from a new report is withdrawn
 the card except the explanation under it.
 
 The Claude Desktop sign-in is separate. If the terminal sign-in has expired, Claude Code still answers
-but without limits, and the card says so. After several requests Anthropic can refuse the limits for about an hour.
+but without limits, and the card says so. Users report that after several requests close together Anthropic
+can refuse the limits for about an hour, which is why the pause is long. No provider publishes a safe interval, and
+automatic asking has not had a long run with real accounts ([D-045](../.agent/DECISIONS.md)).
 On 2026-12-22 both cases were verified with an installed 2.1.308 client. With an expired sign-in the card explained
 the missing limits. After signing in, both windows and their countdowns appeared in the real widget and their
 percentages matched the client's own report. A first run after a pause took about 22 seconds, later ones about four.

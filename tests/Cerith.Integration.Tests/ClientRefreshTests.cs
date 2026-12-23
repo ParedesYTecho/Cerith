@@ -109,6 +109,10 @@ public sealed class ClientRefreshTests
     }
 
     [TestMethod]
+    public async Task AnAntigravityThatCanResumeAnotherConversationIsNotAsked() =>
+        Assert.AreEqual(ClientRefresh.TooOld, await Run(ClientRefresh.Antigravity, "1.5.32", "{}"));
+
+    [TestMethod]
     public async Task RefreshNeedsAPermittedSourceAndAnAbsolutePath()
     {
         var folder = Directory.CreateTempSubdirectory("cerith-refresh-");
@@ -214,6 +218,44 @@ public sealed class ClientRefreshTests
             try { await run; } catch (OperationCanceledException) { }
             folder.Delete(recursive: true);
         }
+    }
+
+    [TestMethod]
+    public void ACardLeftOnScreenAsksRarelyAndLessOftenWhenRefused()
+    {
+        var start = new DateTimeOffset(2026, 12, 23, 0, 0, 0, TimeSpan.Zero);
+        // The minutes of a whole day in which the card asks its client by itself.
+        int[] Day(Func<int, bool> answers, bool expired = false)
+        {
+            var asks = new List<int>();
+            DateTimeOffset asked = default;
+            DateTimeOffset? newest = null;
+            for (int minute = 0, failures = 0; minute < 24 * 60; minute++)
+            {
+                var now = start.AddMinutes(minute);
+                if (!ClientReading.IsDue(now, asked, newest, failures, expired)) continue;
+                asks.Add(minute);
+                asked = now;
+                if (answers(asks.Count)) (failures, newest) = (0, now);
+                else failures++;
+            }
+            return asks.ToArray();
+        }
+
+        CollectionAssert.AreEqual(Enumerable.Range(0, 48).Select(i => i * 30).ToArray(), Day(_ => true));
+        // A limit that ended is asked for sooner, but a client that keeps reporting it must not be asked without pause.
+        CollectionAssert.AreEqual(Enumerable.Range(0, 96).Select(i => i * 15).ToArray(), Day(_ => true, expired: true));
+        // A PC that wakes up has no network for a moment; a refusal lasts about an hour.
+        CollectionAssert.AreEqual(new[] { 0, 2, 32 }, Day(ask => ask > 1).Take(3).ToArray());
+        CollectionAssert.AreEqual(new[] { 0, 2, 62, 122 }, Day(_ => false, expired: true).Take(4).ToArray());
+    }
+
+    [TestMethod]
+    public void AReadingFromTheStatusLineOrAClockThatMovedBackDecidesWhenToAsk()
+    {
+        var now = new DateTimeOffset(2026, 12, 23, 12, 0, 0, TimeSpan.Zero);
+        Assert.IsFalse(ClientReading.IsDue(now, now.AddHours(-3), now.AddMinutes(-5), 0, expired: false), "The status line already brought one.");
+        Assert.IsTrue(ClientReading.IsDue(now, now.AddYears(1), null, 0, expired: false), "A clock corrected by a year must not silence it.");
     }
 
     [TestMethod]

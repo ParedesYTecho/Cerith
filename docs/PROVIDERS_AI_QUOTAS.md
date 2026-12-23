@@ -23,12 +23,14 @@ uses a separate grant, credential, header and endpoint. Neither enables the othe
 
 ### Claude Code and Antigravity CLI
 
-**Refresh** on an AI card asks the signed-in client once; see [Claude Code](CLAUDE_STATUSLINE_CALLBACK.md#refresh-on-request),
-[Antigravity](ANTIGRAVITY_STATUSLINE_IMPORT.md#refresh-on-request) and D-040. The status line is a second, optional way in.
+An AI card asks the signed-in client by itself while it is on screen, and **Refresh** asks at once; see
+[Claude Code](CLAUDE_STATUSLINE_CALLBACK.md#refresh-on-request),
+[Antigravity](ANTIGRAVITY_STATUSLINE_IMPORT.md#refresh-on-request) and D-045. No long run with real accounts has
+checked this. The status line is a second, optional way in.
 
 The optional [Claude Code callback](CLAUDE_STATUSLINE_CALLBACK.md) accepts
 shared 5h and 7d windows after separate setup. It timestamps receipt, not
-an authenticated account check. It never polls Claude or reads import files.
+an authenticated account check. The callback itself never polls Claude or reads import files.
 The [Antigravity callback](ANTIGRAVITY_STATUSLINE_IMPORT.md#passive-callback-boundary)
 uses another endpoint and grant for explicit CLI group buckets, not desktop
 or account polling. An existing import or retired RPC grant enables neither.

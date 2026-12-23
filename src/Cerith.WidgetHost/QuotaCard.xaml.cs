@@ -13,9 +13,14 @@ namespace Cerith.WidgetHost;
 public sealed partial class QuotaCard : UserControl
 {
     private GlanceCard? _shown;
+    private Func<Task<string?>>? _read;
     private bool _refreshing;
+    // Someone pressed the button and waits for the answer.
+    private bool _pressed;
+    private int _failures;
     private DateTimeOffset _asked;
     private DateTimeOffset? _newest;
+    private bool _expired;
     private string? _progress;
 
     public QuotaCard() => InitializeComponent();
@@ -36,31 +41,46 @@ public sealed partial class QuotaCard : UserControl
     internal double? Left => _shown?.Left;
     internal bool HasTrend => _shown?.Meters.Any(meter => meter.Trend is not null) == true;
 
-    // Each press reads the client once and returns what went wrong, or null. Nothing repeats it.
+    // Reading runs the client once and returns what went wrong, or null.
     internal void AllowRefresh(string client, Func<Task<string?>> read)
     {
-        var hint = $"Runs your signed-in {client} once to ask for its limits. It contacts the provider with its own sign-in.";
+        _read = read;
+        var hint = $"Asks your signed-in {client} for its limits now. Cerith also asks about every 30 minutes while AI is open and the display is on.";
         AutomationProperties.SetName(Refresh, $"Refresh {client}");
         AutomationProperties.SetHelpText(Refresh, hint);
         ToolTipService.SetToolTip(Refresh, hint);
         Refresh.Visibility = Visibility.Visible;
         Grid.SetColumnSpan(Status, 1);
-        Refresh.Click += async (_, _) =>
+    }
+
+    private void OnRefresh(object sender, RoutedEventArgs args) => Ask(pressed: true);
+
+    /// <summary>Asks the client again when its last answer is old. Only for a card on screen.</summary>
+    internal void KeepCurrent(DateTimeOffset now)
+    {
+        if (ClientReading.IsDue(now, _asked, _newest, _failures, _expired)) Ask(pressed: false);
+    }
+
+    private async void Ask(bool pressed)
+    {
+        if (_read is null) return;
+        _pressed = pressed || _refreshing && _pressed;
+        if (_refreshing) return;
+        // The button stays enabled so that it keeps the keyboard focus.
+        _refreshing = true;
+        var first = _asked == default;
+        _asked = DateTimeOffset.UtcNow;
+        Say(null);
+        ShowProgress("Asking…");
+        try
         {
-            if (_refreshing) return;
-            // The button stays enabled so that it keeps the keyboard focus.
-            _refreshing = true;
-            _asked = DateTimeOffset.UtcNow;
-            Say(null);
-            ShowProgress("Asking…");
-            try
-            {
-                var problem = await read();
-                ShowProgress(problem is null && !(_newest > _asked) ? "Reading received" : null);
-                Say(problem);
-            }
-            finally { _refreshing = false; }
-        };
+            var problem = await _read();
+            _failures = problem is null ? 0 : _failures + 1;
+            ShowProgress(problem is null && !(_newest > _asked) ? "Reading received" : null);
+            // One failure between answers is repeated in a moment. A client that never answered needs its explanation now.
+            Say(_pressed || first || _failures > 1 ? problem : null);
+        }
+        finally { _refreshing = false; }
     }
 
     internal void Say(string? text)
@@ -89,9 +109,10 @@ public sealed partial class QuotaCard : UserControl
         Status.Visibility = _progress is null && _shown?.Status is null ? Visibility.Collapsed : Visibility.Visible;
     }
 
-    private static void Announce(TextBlock text)
+    // What Cerith does by itself must not interrupt a screen reader.
+    private void Announce(TextBlock text)
     {
-        if (AutomationPeer.ListenerExists(AutomationEvents.LiveRegionChanged))
+        if (_pressed && AutomationPeer.ListenerExists(AutomationEvents.LiveRegionChanged))
             FrameworkElementAutomationPeer.CreatePeerForElement(text)?.RaiseAutomationEvent(AutomationEvents.LiveRegionChanged);
     }
 
@@ -105,8 +126,8 @@ public sealed partial class QuotaCard : UserControl
 
     internal void Apply(GlanceCard card)
     {
-        _newest = card.Newest;
-        // A reading newer than the last press answers it, whatever the message said.
+        (_newest, _expired) = (card.Newest, card.Expired);
+        // A reading newer than the last question answers it, whatever the message said.
         if (!_refreshing && _newest > _asked)
         {
             Say(null);

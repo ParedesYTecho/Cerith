@@ -2,6 +2,7 @@
 
 using System;
 using System.Collections.Generic;
+using System.Diagnostics;
 using System.Globalization;
 using System.IO;
 using System.Linq;
@@ -35,6 +36,8 @@ internal static class Program
         }
         if (args is ["--refresh", ..])
         {
+            // A game or other work goes first. The client started from here inherits it.
+            using (var self = Process.GetCurrentProcess()) self.PriorityClass = ProcessPriorityClass.BelowNormal;
             Environment.ExitCode = await ClientRefresh.CommandAsync(args,
                 Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), Environment.GetEnvironmentVariable("PATH"));
             return;

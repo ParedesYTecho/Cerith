@@ -14,6 +14,7 @@ using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Automation;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Input;
+using Microsoft.Windows.System.Power;
 using Windows.Foundation;
 using Windows.Graphics;
 
@@ -381,14 +382,18 @@ public sealed partial class MainWindow : Window
         foreach (var (page, card) in _glanceCards) card.Apply(GlanceCard.Waiting(page.Label, status));
     }
 
-    private void RenderGlance(MetricSubscription[] readings)
+    private void RenderGlance(MetricSubscription[] readings, bool seen = false)
     {
         var byId = readings.ToDictionary(r => r.MetricId.Value, StringComparer.Ordinal);
         var now = DateTimeOffset.UtcNow;
         var before = _glanceCards.Select(c => c.Card.HasReadings).ToArray();
         foreach (var (page, card) in _glanceCards)
+        {
             card.Apply(GlanceCard.Create(page, i => byId.GetValueOrDefault(page.Composition.Rows[i].Id)?.Descriptor,
                 i => byId.GetValueOrDefault(page.Composition.Rows[i].Id)?.Snapshot, now));
+            // The service can hold a recent reading until it has said something about every allowance.
+            if (seen && page.Composition.Rows.All(row => byId.GetValueOrDefault(row.Id)?.Snapshot is not null)) card.KeepCurrent(now);
+        }
         if (_compact || !before.SequenceEqual(_glanceCards.Select(c => c.Card.HasReadings))) ScheduleOverview();
     }
 
@@ -420,7 +425,9 @@ public sealed partial class MainWindow : Window
         try
         {
             // The service can restart. Withdraw every reading, then wait until it confirms the same choices.
-            while (!await QuotaPreset.WatchAsync(pages, MetricIpcProtocol.LocalPipeName, Confirmed, RenderGlance, stop.Token, layout))
+            // A PC left on overnight must not keep asking the clients for a card that nobody can see.
+            while (!await QuotaPreset.WatchAsync(pages, MetricIpcProtocol.LocalPipeName, Confirmed,
+                readings => RenderGlance(readings, PowerManager.DisplayStatus != DisplayStatus.Off), stop.Token, layout))
             {
                 stop.Token.ThrowIfCancellationRequested();
                 bool changed = await Task.Run(() => !ReadSources().Enabled.SetEquals(saved.Enabled), stop.Token);
@@ -1011,7 +1018,12 @@ public sealed partial class MainWindow : Window
             saved = true;
             // Do not rely on quitting the widget: sign-in startup may keep its service running.
             // Never signal a different session or incompatible pair.
-            if (!IsConfirmed(policy)) SingleInstance.Signal(SingleInstance.ServiceName);
+            if (!IsConfirmed(policy))
+            {
+                SingleInstance.Signal(SingleInstance.ServiceName);
+                // It starts again without the readings of the clients, so their cards must ask again too.
+                _glanceCards.Clear();
+            }
             if (_closing) return;
             ShowSelection(policy);
             ShowSourceNotice("Saved. Applying your choices…");
