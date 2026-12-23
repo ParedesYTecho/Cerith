@@ -233,7 +233,7 @@ public sealed class CompositionTemplatesTests
         Assert.IsNull(templates.PreviewGaming(CompositionTemplates.DefaultGaming, 0));
         CollectionAssert.AreEqual(trial, rows.ToArray());
         Assert.AreEqual(full - 4, templates.Restore());
-        CollectionAssert.AreEqual(before[..13], rows.ToArray());
+        CollectionAssert.AreEqual(before[..(full - 3)], rows.ToArray());
     }
 
     private static CompositionRow[] AiRows(IEnumerable<CompositionRow> rows) =>
