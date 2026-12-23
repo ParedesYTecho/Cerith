@@ -367,14 +367,13 @@ public sealed partial class MainWindow : Window
             }
             ClearGlance("Waiting for readings");
         }
-        // Layout rows the cards do not cover, such as activity or an import, keep their own readout below.
-        var covered = pages.SelectMany(p => p.Composition.Rows).Select(r => r.Id).ToHashSet(StringComparer.Ordinal);
+        // Layout rows without a card, such as activity or an import, keep their own readout below. The others are in a card or off.
         // Sources with a reading first; the order changes only when one gains or loses all its readings.
         // Compact shows few of them without scrolling, so the sources closest to a limit go before the others.
         return _glanceCards.OrderBy(c => c.Card.HasReadings ? 0 : 1).ThenBy(c => _compact ? c.Card.Left ?? double.MaxValue : 0)
             .Select(c => (UIElement)c.Card)
             .Concat(CanShow(WidgetWorkspace.Ai)
-                ? _installed!.Overview.Select(o => o.Element).Where(r => !covered.Contains(r.MetricId.Value)) : Array.Empty<MetricReadout>());
+                ? _installed!.Overview.Select(o => o.Element).Where(r => !QuotaPreset.HasCard(r.MetricId.Value)) : Array.Empty<MetricReadout>());
     }
 
     private void ClearGlance(string status)
