@@ -71,7 +71,7 @@
                 <RowDefinition Height="*" />
                 <RowDefinition Height="Auto" />
             </Grid.RowDefinitions>
-            <StackPanel>
+            <StackPanel x:Name="Header">
                 <local:WorkspaceSelector x:Name="WorkspacePicker" Margin="0,0,0,4" />
                 <TextBlock x:Name="WorkspaceStatus" Margin="0,0,0,4" Visibility="Collapsed"
                            Style="{StaticResource CerithCaptionTextStyle}" />
@@ -140,16 +140,5 @@
         </Grid>
         <local:SourceSelector x:Name="Selector" Grid.Row="1" Visibility="Collapsed" />
         <local:QuotaPreviewPane x:Name="QuotaPreview" Grid.Row="1" Visibility="Collapsed" />
-        <ScrollViewer x:Name="CompactShell" Grid.Row="1" Visibility="Collapsed" Padding="16,0,16,8"
-                      HorizontalScrollBarVisibility="Disabled" VerticalScrollBarVisibility="Auto"
-                      IsTabStop="False" UseSystemFocusVisuals="True" AutomationProperties.Name="Compact readings"
-                      AutomationProperties.HelpText="Escape returns to the widget.">
-            <StackPanel>
-                <TextBlock x:Name="CompactWorkspace" Style="{StaticResource CerithLabelTextStyle}" />
-                <StackPanel x:Name="CompactPanel" />
-                <TextBlock x:Name="CompactStatus"
-                           Style="{StaticResource CerithCaptionTextStyle}" Visibility="Collapsed" />
-            </StackPanel>
-        </ScrollViewer>
     </Grid>
 </Window>
