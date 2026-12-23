@@ -762,7 +762,9 @@ public sealed partial class MainWindow : Window
     private WindowPlace WorkArea(WindowPlace place)
     {
         var work = (_startupDisplay ?? DisplayArea.GetFromRect(Rect(place), DisplayAreaFallback.Nearest)).WorkArea;
-        return new(work.X, work.Y, work.Width, work.Height);
+        // The invisible resize border of a window snapped to an edge lies outside, and must not push it away from that edge.
+        var border = (int)Math.Ceiling(8 * WindowScale);
+        return new(work.X - border, work.Y, work.Width + 2 * border, work.Height + border);
     }
 
     private void Place(WindowPlace place)
