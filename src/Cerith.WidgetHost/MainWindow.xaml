@@ -4,6 +4,10 @@
     xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
     xmlns:local="using:Cerith.WidgetHost">
     <Grid x:Name="Root" Background="{ThemeResource CerithSurfaceBrush}" KeyDown="OnWindowKeyDown">
+        <Grid.Resources>
+            <!-- A button that has no use yet is dimmed, without a box around it. -->
+            <SolidColorBrush x:Key="ButtonBackgroundDisabled" Color="Transparent" />
+        </Grid.Resources>
         <Grid.RowDefinitions>
             <RowDefinition Height="44" />
             <RowDefinition Height="*" />
@@ -73,8 +77,6 @@
             </Grid.RowDefinitions>
             <StackPanel x:Name="Header">
                 <local:WorkspaceSelector x:Name="WorkspacePicker" Margin="0,0,0,4" />
-                <TextBlock x:Name="WorkspaceStatus" Margin="0,0,0,4" Visibility="Collapsed"
-                           Style="{StaticResource CerithCaptionTextStyle}" />
                 <TextBlock x:Name="StorageWarning" Margin="0,0,0,8" Visibility="Collapsed"
                            Style="{StaticResource CerithCaptionTextStyle}" Foreground="{ThemeResource CerithStaleBrush}" />
                 <TextBlock x:Name="SourceNotice" Margin="0,0,0,8" Visibility="Collapsed"
@@ -109,14 +111,16 @@
                 </Button>
             </Grid>
             <Grid Grid.Row="1">
-                <ScrollViewer x:Name="SourceIntro" Visibility="Collapsed" VerticalContentAlignment="Center"
+                <ScrollViewer x:Name="SourceIntro" Visibility="Collapsed"
                               VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled"
                               IsTabStop="True" AutomationProperties.Name="Workspace guidance">
-                    <StackPanel Spacing="8">
+                    <StackPanel Spacing="8" MaxWidth="300" Padding="0,0,0,24" HorizontalAlignment="Center" VerticalAlignment="Center">
                         <TextBlock x:Name="WorkspaceTitle" FontSize="20" FontWeight="SemiBold"
-                                   TextWrapping="Wrap" AutomationProperties.HeadingLevel="Level1"
+                                   TextWrapping="Wrap" TextAlignment="Center" AutomationProperties.HeadingLevel="Level1"
                                    Foreground="{ThemeResource CerithTextBrush}" />
-                        <TextBlock x:Name="WorkspaceHint" Style="{StaticResource CerithLabelTextStyle}" />
+                        <TextBlock x:Name="WorkspaceHint" TextAlignment="Center" Style="{StaticResource CerithLabelTextStyle}" />
+                        <Button x:Name="WorkspaceAction" Margin="0,8,0,0" HorizontalAlignment="Center"
+                                Style="{StaticResource AccentButtonStyle}" Click="OnWorkspaceAction" />
                     </StackPanel>
                 </ScrollViewer>
                 <Grid x:Name="OverviewView">

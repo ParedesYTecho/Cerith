@@ -234,15 +234,15 @@ public sealed partial class MainWindow : Window
 
     private bool CanShowWorkspace => CanShow(_workspace);
 
-    private bool CanShow(WidgetWorkspace workspace) => _installed?.View(workspace) is { Details.IsEmpty: false } view &&
-        _workspacePolicy?.Enabled.Any(SourceSelector.CountsAsSource) == true &&
-        WorkspaceState(view) != WorkspaceViewState.ConfigureMetrics;
+    // The saved choices include a source for a row of this view. Without one it stays out of the dashboard and Compact.
+    private bool HasSource(WidgetWorkspace workspace) => _installed?.View(workspace) is { Details.IsEmpty: false } view &&
+        WorkspaceState(view) is WorkspaceViewState.Configured or WorkspaceViewState.ConfirmSources;
 
-    // The dashboard shows both workspaces at once. One without any enabled source stays out of it, and out of Compact.
-    private bool HasSource(WidgetWorkspace workspace) =>
-        CanShow(workspace) && WorkspaceState(_installed!.View(workspace)) != WorkspaceViewState.ChooseSources;
+    // The cards of the PC keep their place while the service confirms the choices. In AI nothing is shown until then.
+    private bool CanShow(WidgetWorkspace workspace) =>
+        HasSource(workspace) && (workspace == WidgetWorkspace.Game || _workspacePolicyConfirmed);
 
-    private bool CanCompact => HasSource(_workspace) || _workspace == WidgetWorkspace.Ai && !EnabledQuotas().IsEmpty;
+    private bool CanCompact => CanShow(_workspace) || _workspace == WidgetWorkspace.Ai && !EnabledQuotas().IsEmpty;
 
     // Readers stop, and sources wait to be confirmed, while a setting is saved. Only the saved choices decide.
     private bool CanShowDashboard => HasSource(WidgetWorkspace.Game) || HasSource(WidgetWorkspace.Ai) ||
@@ -295,7 +295,7 @@ public sealed partial class MainWindow : Window
     private void ShowOverview()
     {
         if (!OverviewShown) return;
-        var pc = Shows(WidgetWorkspace.Game) && (!OnDashboard || HasSource(WidgetWorkspace.Game)) ? PcCards().ToArray() : Array.Empty<UIElement>();
+        var pc = Shows(WidgetWorkspace.Game) && CanShow(WidgetWorkspace.Game) ? PcCards().ToArray() : Array.Empty<UIElement>();
         var content = Shows(WidgetWorkspace.Ai) ? pc.Concat(AiCards()).ToArray() : pc;
         foreach (var card in content.OfType<QuotaCard>()) card.Large = OnDashboard;
         OverviewPanel.Fill(OnDashboard ? OverviewViewport.ActualHeight : 0);
@@ -347,7 +347,7 @@ public sealed partial class MainWindow : Window
         // Compact shows few of them without scrolling, so the sources closest to a limit go before the others.
         return _glanceCards.OrderBy(c => c.Card.HasReadings ? 0 : 1).ThenBy(c => _compact ? c.Card.Left ?? double.MaxValue : 0)
             .Select(c => (UIElement)c.Card)
-            .Concat((OnDashboard ? HasSource(WidgetWorkspace.Ai) : CanShow(WidgetWorkspace.Ai))
+            .Concat(CanShow(WidgetWorkspace.Ai)
                 ? _installed!.Overview.Select(o => o.Element).Where(r => !covered.Contains(r.MetricId.Value)) : Array.Empty<MetricReadout>());
     }
 
@@ -538,30 +538,31 @@ public sealed partial class MainWindow : Window
         bool showReadings = CanShowWorkspace;
         bool game = _workspace == WidgetWorkspace.Game;
         var guidance = _installed is { } prepared ? WorkspaceState(prepared.View(_workspace)) : WorkspaceViewState.ChooseSources;
-        var hint = guidance switch
+        var (title, hint, action) = guidance switch
         {
-            WorkspaceViewState.ChooseSources => "In Sources, enable " +
-                (game ? "Hardware or Gaming" : "an AI source") +
-                ". Use Cerith's Save and restart. Only reported readings appear.",
-            WorkspaceViewState.CheckSources => "Open Sources to check the saved choices.",
-            WorkspaceViewState.ConfirmSources => "Waiting for the local service to confirm your sources.",
-            WorkspaceViewState.ConfigureMetrics when _baseline.State is CompositionLoadState.Missing or CompositionLoadState.Valid
-                => "Open Configure metrics to add readings to this workspace.",
-            WorkspaceViewState.ConfigureMetrics => "The saved layout could not be edited. Its file was preserved.",
-            _ => ""
+            WorkspaceViewState.ChooseSources when game =>
+                ("See your PC and your games", "Turn on Hardware or Gaming. Cerith reads only what you choose.", "Choose sources"),
+            WorkspaceViewState.ChooseSources =>
+                ("See what is left of your AI plans", "Turn on the plans you use. Cerith reads only what you choose.", "Choose sources"),
+            WorkspaceViewState.CheckSources =>
+                ("Your sources need attention", "Cerith cannot read your saved choices. Open Sources to see why.", "Open Sources"),
+            WorkspaceViewState.ConfirmSources =>
+                ("Almost ready", "Waiting for the local service to confirm your sources.", ""),
+            _ when _baseline.State is not (CompositionLoadState.Missing or CompositionLoadState.Valid) =>
+                ("Nothing to show here", "The saved layout cannot be edited. Its file was kept.", ""),
+            _ => ("Nothing to show here", _installed?.View(_workspace).Details.IsEmpty == false
+                ? "The metrics of this view belong to sources that are off." : "This view has no metrics yet.", "Configure metrics")
         };
         var quotas = QuotaPages();
         bool glance = GlanceShown;
-        if (guidance == WorkspaceViewState.ConfigureMetrics && _installed?.View(_workspace).Details.IsEmpty == false)
-            hint = "Your layout only contains readings from disabled sources. " + hint;
         WorkspacePicker.SetQuotas(quotas);
         WorkspacePicker.Visibility = OnDashboard ? Visibility.Collapsed : Visibility.Visible;
         WorkspacePicker.IsEnabled = !_closing && !_busy;
-        WorkspaceTitle.Text = game ? "Gaming performance" : "AI quota and activity";
-        WorkspaceHint.Text = _compact ? "No readings to show. Expand to choose sources or edit metrics." : hint;
-        WorkspaceStatus.Text = guidance == WorkspaceViewState.ChooseSources ? hint : "";
-        WorkspaceStatus.Visibility = !OnDashboard && showReadings && WorkspaceStatus.Text.Length > 0
-            ? Visibility.Visible : Visibility.Collapsed;
+        WorkspaceTitle.Text = title;
+        WorkspaceHint.Text = _compact ? "Expand to choose sources or metrics." : hint;
+        WorkspaceAction.Content = action;
+        WorkspaceAction.Visibility = action.Length > 0 && !_compact ? Visibility.Visible : Visibility.Collapsed;
+        WorkspaceAction.IsEnabled = !_closing && !_busy;
         SourceIntro.Visibility = !OnDashboard && !showReadings && !glance ? Visibility.Visible : Visibility.Collapsed;
         DetailsView.Visibility = DetailsShown ? Visibility.Visible : Visibility.Collapsed;
         OverviewView.Visibility = OverviewShown ? Visibility.Visible : Visibility.Collapsed;
@@ -871,6 +872,12 @@ public sealed partial class MainWindow : Window
     {
         SourceNotice.Text = message ?? "";
         SourceNotice.Visibility = message is null ? Visibility.Collapsed : Visibility.Visible;
+    }
+
+    private void OnWorkspaceAction(object sender, RoutedEventArgs args)
+    {
+        if (_installed is { } prepared && WorkspaceState(prepared.View(_workspace)) == WorkspaceViewState.ConfigureMetrics) OnConfigure(sender, args);
+        else OnSources(sender, args);
     }
 
     private void OnSources(object sender, RoutedEventArgs args)
