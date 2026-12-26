@@ -95,12 +95,12 @@ internal sealed record GlanceCard(string Title, MetricState State, string? Statu
     }
 
     // The status most meters would repeat moves to the card; only a meter in another state still shows its own.
-    internal static GlanceCard From(string title, IReadOnlyList<GlanceMeter> meters)
+    internal static GlanceCard From(string title, IReadOnlyList<GlanceMeter> meters, bool keepEmpty = false)
     {
         if (meters.Count == 0) return Waiting(title);
         var common = meters.GroupBy(m => (m.State, m.Status)).MaxBy(g => g.Count())!;
         // Several empty meters with one explanation say no more than the explanation itself.
-        if (common.Count() == meters.Count && !HasValue(common.Key.State)) return new(title, common.Key.State, common.Key.Status, []);
+        if (!keepEmpty && common.Count() == meters.Count && !HasValue(common.Key.State)) return new(title, common.Key.State, common.Key.Status, []);
         return new(title, common.Key.State, common.Count() * 2 > meters.Count ? common.Key.Status : null, meters.ToImmutableArray());
     }
 

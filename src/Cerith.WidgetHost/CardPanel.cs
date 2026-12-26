@@ -57,7 +57,9 @@ public sealed partial class CardPanel : Panel
         var x = _room > 0 ? Math.Max(0, (final.Width - CardLayout.Width(columns.Count, width) * scale) / 2) : 0;
         foreach (var (cards, height, lines) in columns)
         {
-            var extra = lines > 0 ? Math.Min(MaximumExtra, (bottom - height) / lines) : 0;
+            // On a dashboard, let shorter charts reach the shared bottom of the columns.
+            var extra = lines > 0 ? (bottom - height) / lines : 0;
+            if (_room == 0) extra = Math.Min(MaximumExtra, extra);
             double y = 0;
             foreach (var card in cards)
             {

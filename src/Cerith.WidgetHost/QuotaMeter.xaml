@@ -7,6 +7,11 @@
         <VisualStateManager.VisualStateGroups>
             <VisualStateGroup>
                 <VisualState x:Name="Live" />
+                <VisualState x:Name="Leading">
+                    <VisualState.Setters>
+                        <Setter Target="ValueText.Foreground" Value="{ThemeResource CerithGameBrush}" />
+                    </VisualState.Setters>
+                </VisualState>
                 <VisualState x:Name="Stale">
                     <VisualState.Setters>
                         <Setter Target="StateDot.Fill" Value="{ThemeResource CerithStaleBrush}" />
@@ -53,11 +58,13 @@
         <Grid ColumnDefinitions="*,Auto" RowDefinitions="Auto,Auto" ColumnSpacing="8">
             <TextBlock x:Name="LabelText" VerticalAlignment="Bottom" Margin="0,0,0,1"
                        Style="{StaticResource CerithCaptionTextStyle}" FontSize="12" />
-            <TextBlock x:Name="ValueText" Grid.Column="1" VerticalAlignment="Bottom" Typography.NumeralAlignment="Tabular"
-                       Style="{StaticResource CerithValueTextStyle}" FontSize="18" FontWeight="SemiBold" TextWrapping="NoWrap">
-                <Run x:Name="ValueRun" /><Run x:Name="UnitRun" FontSize="12" FontWeight="Normal"
-                                              Foreground="{ThemeResource CerithMutedTextBrush}" />
-            </TextBlock>
+            <Viewbox x:Name="Number" Grid.Column="1" StretchDirection="DownOnly" HorizontalAlignment="Left" VerticalAlignment="Bottom">
+                <TextBlock x:Name="ValueText" Typography.NumeralAlignment="Tabular"
+                           Style="{StaticResource CerithValueTextStyle}" FontSize="18" FontWeight="SemiBold" TextWrapping="NoWrap">
+                    <Run x:Name="ValueRun" /><Run x:Name="UnitRun" FontSize="12" FontWeight="Normal"
+                                                  Foreground="{ThemeResource CerithMutedTextBrush}" />
+                </TextBlock>
+            </Viewbox>
         </Grid>
         <Grid x:Name="Bar" Grid.Row="1" Margin="0,3,0,0" Height="4" AutomationProperties.AccessibilityView="Raw">
             <Grid.ColumnDefinitions>
@@ -76,7 +83,7 @@
             <Border x:Name="Half" Height="1" VerticalAlignment="Center" Background="{ThemeResource CerithTrackBrush}" />
             <Border Height="1" VerticalAlignment="Bottom" Background="{ThemeResource CerithTrackBrush}" />
             <Canvas x:Name="Plot" SizeChanged="OnPlotSizeChanged">
-                <Polygon x:Name="Area" Fill="{ThemeResource CerithAiBrush}" Opacity="0.16" />
+                <Polygon x:Name="Area" Fill="{ThemeResource CerithAiBrush}" Opacity="0.10" />
                 <Polyline x:Name="Trace" Stroke="{ThemeResource CerithAiBrush}" StrokeThickness="1.5" StrokeLineJoin="Round" />
             </Canvas>
         </Grid>

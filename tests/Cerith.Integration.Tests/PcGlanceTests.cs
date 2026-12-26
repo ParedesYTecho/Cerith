@@ -114,7 +114,9 @@ public sealed class PcGlanceTests
         Game(MetricState.Unavailable);
         // Windows names a process without its extension, so a dot belongs to the name.
         Read("game.session.application", MetricValue.From("Example.Game"), null, "text");
-        Assert.AreEqual(("Example.Game", 0), (StartingCards()[0].Title, StartingCards()[0].Meters.Length), "before its first frame");
+        var waiting = StartingCards()[0];
+        Assert.AreEqual(("Example.Game", "Unavailable", 4), (waiting.Title, waiting.Status, waiting.Meters.Length));
+        Assert.IsTrue(waiting.Meters.All(m => m.State == MetricState.Unavailable && m.Value == "—"));
 
         Read("game.fps.display.interval", MetricValue.From(143.6), "FPS");
         Read("game.frametime.display.interval", MetricValue.From(6.9), "ms");
@@ -124,6 +126,10 @@ public sealed class PcGlanceTests
         CollectionAssert.AreEqual(new[] { true, false, false, false }, game.Meters.Select(m => m.Lead).ToArray());
         // The 1% low needs ten seconds of frames: only that reading may say it is not there yet.
         Assert.AreEqual(("Fresh", "Unavailable"), (game.Status, game.Meters.Single(m => m.Status != game.Status).Status));
+
+        Game(MetricState.Unavailable);
+        Read("game.session.application", MetricValue.From("Example.Game"), null, "text");
+        Assert.IsTrue(waiting.Shows(StartingCards()[0]), "A gap must neither collapse the card nor retain a previous reading.");
 
         Game(MetricState.Stopped);
         Assert.AreEqual("PC", StartingCards()[0].Title);
