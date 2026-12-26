@@ -167,3 +167,17 @@ The UI should clearly indicate when capture is active. Before export, the bundle
 No analytics by default.
 
 If telemetry is ever added, it must be explicit, minimal, inspectable and opt-in.
+
+## AI provider metadata
+
+Check the grants in `SourcePermissions.Supported` against service startup and the preview, callback and import paths. Use synthetic identities, malformed replies and unique markers. Inspect printable records, error codes, labels and recorded events. A private alias can look like a valid identifier.
+
+| Routes reviewed | Boundary to preserve |
+| --- | --- |
+| Codex, Cursor, both Ark plans, GitHub Copilot, Kiro, OpenCode Go, Qoder CN and the older disabled Antigravity route | Keep credentials, account keys, nested JSON and CLI replies out of diagnostics. Use fixed metric names and local reason codes. |
+| Mistral billing, OpenRouter daily and Claude Desktop | Keep account and cache details out of errors and labels. Do not equate an unreadable source with zero. |
+| Claude and Antigravity callbacks, client refresh and all seven manual import routes | Project only the supported fields. Reject extra account fields in manual previews before writing an envelope. Test callbacks separately because their input can contain unrelated client data. |
+| ZCode and Command Code | Publish only recognized subscription labels. A prefix alone cannot establish the plan. See [provider contracts](PROVIDERS_AI_QUOTAS.md). |
+| OpenCode activity | Protect identifiers before formatting or storing observations. Use the same [public labels](AI_TELEMETRY.md) when querying historical events and raw identifier samples. |
+
+The review used code and synthetic fixtures. It does not cover live accounts, all possible response variations or an upgrade of a personal profile.

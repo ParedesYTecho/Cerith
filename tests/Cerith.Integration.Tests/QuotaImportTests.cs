@@ -89,6 +89,8 @@ public sealed class QuotaImportTests
             } }),
             _ => KimiPayload
         };
+        var unexpected = payload.Insert(1, "\"account\":\"private-canary\",");
+        Run(grant, Time(at), unexpected, at, expected: 2);
         var preview = Run(grant, Time(at), payload, at);
         Assert.IsFalse(preview.Contains("epoch", StringComparison.Ordinal));
         Assert.IsFalse(Directory.Exists(Home));

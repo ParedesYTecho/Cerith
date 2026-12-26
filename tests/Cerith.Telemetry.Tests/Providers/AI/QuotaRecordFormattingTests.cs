@@ -18,6 +18,28 @@ public sealed class QuotaRecordFormattingTests
     private const string Canary = "CANARY_61B2";
 
     [TestMethod]
+    public void LocalCredentialsAndAccountFailuresDoNotPrintPrivateFields()
+    {
+        var codex = new CodexAuthIdentity(Canary, Canary, Canary, Canary);
+        var cursor = new CursorAuthIdentity(Canary, Canary, Canary);
+        AssertRedacted(codex);
+        AssertRedacted(cursor);
+        var go = new OpenCodeGoCredential(Canary, Canary);
+        var command = new Cerith.TelemetryService.Providers.AI.CommandCode.CommandCodeCredential(Canary, Canary, Canary);
+        Assert.IsFalse($"{go} {OpenCodeGoAuthRead.Ready(go, Canary)} {command} {command.Identity}".Contains(Canary, StringComparison.Ordinal));
+        var failure = new CopilotQuotaAcquisitionException("request_failed", stableAccountKey: Canary);
+        Assert.IsFalse($"{CodexAuthRead.Ready(codex)} {CursorAuthRead.Ready(cursor)} {failure}".Contains(Canary, StringComparison.Ordinal));
+    }
+
+    [TestMethod]
+    public void OpenCodeDoesNotFormatAnIdentifierBeforeLabelValidation()
+    {
+        var type = typeof(Cerith.TelemetryService.Providers.AI.OpenCode.OpenCodeActivityReader).GetNestedType("IdentifierRead", BindingFlags.NonPublic)!;
+        var valid = Enum.Parse(type.GetProperty("Status")!.PropertyType, "Valid");
+        AssertRedacted(Activator.CreateInstance(type, valid, Canary)!);
+    }
+
+    [TestMethod]
     public void ArkCodingIdentityDoesNotFormatPrincipalFields() =>
         AssertRedacted(new ArkCodingPlanIdentity(Canary, "sso", Canary, Canary, Canary, false, Canary));
 

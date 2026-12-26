@@ -179,14 +179,13 @@ internal static class CommandCodeQuotaParser
 
         label = normalized switch
         {
-            var id when id.StartsWith("individual-pro-v1", StringComparison.Ordinal) => "Pro",
-            var id when id.StartsWith("individual-provider", StringComparison.Ordinal) => "Provider",
-            var id when id.StartsWith("individual-goat", StringComparison.Ordinal) => "GOAT",
-            var id when id.StartsWith("individual-go", StringComparison.Ordinal) => "Go",
-            var id when id.StartsWith("individual-pro", StringComparison.Ordinal) => "Pro",
-            var id when id.StartsWith("individual-max", StringComparison.Ordinal) => "Max",
-            var id when id.StartsWith("individual-ultra", StringComparison.Ordinal) => "Ultra",
-            var id when id.StartsWith("teams-pro", StringComparison.Ordinal) => "Teams Pro",
+            "individual-pro-v1" or "individual-pro" => "Pro",
+            "individual-provider" => "Provider",
+            "individual-goat" => "GOAT",
+            "individual-go" => "Go",
+            "individual-max" => "Max",
+            "individual-ultra" => "Ultra",
+            "teams-pro" => "Teams Pro",
             _ => string.Empty
         };
         return label.Length > 0;

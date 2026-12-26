@@ -470,7 +470,7 @@ reported timestamps; the local check does not advance either window.
 | `ai.commandcode.quota.weekly.used_percent` | double / % / quota_used | `windowLimits.weekly.used / cap × 100`. |
 | `ai.commandcode.quota.weekly.reset` | DateTimeOffset / none / quota_reset | `windowLimits.weekly.resetAt`, Unix milliseconds. |
 | `ai.commandcode.subscription.status` | string / none / subscription_status | Validated source `status` value. |
-| `ai.commandcode.subscription.plan` | string / none / subscription_plan | Known display label mapped from source `planId`; unknown plans remain Unavailable. |
+| `ai.commandcode.subscription.plan` | string / none / subscription_plan | Exact known `planId` after trimming, folding case and replacing underscores with hyphens. Unknown suffixes remain Unavailable, including new plan versions. |
 
 Used is not inverted into remaining quota; subscription status/plan are not quota. The auth-file, environment, CLI and browser checks on the validation host found no compatible signed-in account/session, so same-account comparison is `LIVE_NOT_AVAILABLE_ON_THIS_HOST`. This does not imply the user has no account elsewhere. No login, registration, agreement acceptance, credential mutation or paid usage was attempted, and no renewal behavior is claimed.
 

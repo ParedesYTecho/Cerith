@@ -503,7 +503,10 @@ internal sealed class OpenCodeActivityReader
     private enum TokenReadStatus { Valid, Missing, Invalid }
     private readonly record struct TokenRead(TokenReadStatus Status, long Value);
     private enum IdentifierReadStatus { Valid, Missing, Invalid }
-    private readonly record struct IdentifierRead(IdentifierReadStatus Status, string? Value);
+    private readonly record struct IdentifierRead(IdentifierReadStatus Status, string? Value)
+    {
+        public override string ToString() => nameof(IdentifierRead);
+    }
 
     [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
     private delegate int SqliteProgressCallback(IntPtr context);
