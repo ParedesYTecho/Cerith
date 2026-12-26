@@ -618,11 +618,18 @@ public sealed class HardwareTelemetryProviderTests
             }
         }
 
+        int Offered() => registry.GetPickerSnapshot().Count(m => m.Id.Value.StartsWith("network.", StringComparison.Ordinal));
         await Poll(1500, 3000, null, null, null);
-        await Poll(1650, 3300, 100, 200, 30);
+        await Poll(1500, 3000, 0, 0, 0);
+        Assert.AreEqual(0, Offered());
+        Assert.AreEqual(registry.Count - 3, registry.GetPickerSnapshot().Count);
+        await Poll(1500, 3150, 0, 100, 10);
+        Assert.AreEqual(3, Offered());
+        await Poll(1650, 3300, 100, 100, 20);
         await Poll(15, 3450, null, 100, null);
         await Poll(165, 5, 100, null, null);
         await Poll(165, 5, 0, 0, 0);
+        Assert.AreEqual(3, Offered());
         adapter.Fail = true;
         await Poll(165, 5, null, null, null, failure: true);
         adapter.Fail = false;

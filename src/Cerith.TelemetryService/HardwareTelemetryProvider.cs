@@ -137,10 +137,17 @@ internal sealed class HardwareTelemetryProvider : IDisposable
                 new(new MetricId("ram.total.bytes"), "RAM Total", "bytes", MetricValueKind.Int64, unit: "B"),
                 new(new MetricId("ram.usage"), "RAM Usage", "percentage", MetricValueKind.Double, unit: "%")
             ];
-            foreach (var descriptor in _sensors.Select(s => s.Descriptor).Concat(_memory).Append(_uptime)
-                         .Concat(_network.SelectMany(n => new[] { n.Download, n.Upload, n.Usage })))
+            foreach (var descriptor in _sensors.Select(s => s.Descriptor).Concat(_memory).Append(_uptime))
                 if (!registry.TryRegister(descriptor))
                     throw new InvalidOperationException($"Metric registration failed: {descriptor.Id}");
+            foreach (var nic in _network)
+            {
+                Func<bool> offer = () => nic.HasTraffic;
+                foreach (var descriptor in new[] { nic.Download, nic.Upload, nic.Usage })
+                    if (!registry.TryRegister(descriptor, offer))
+                        throw new InvalidOperationException($"Metric registration failed: {descriptor.Id}");
+            }
+
             void Add(IHardware hardware, string id, string title, string semantic, string unit, MetricValueKind valueKind,
                 SensorType type, string? name)
             {

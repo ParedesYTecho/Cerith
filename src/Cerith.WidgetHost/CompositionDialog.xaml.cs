@@ -21,6 +21,7 @@ public sealed partial class CompositionDialog : ContentDialog
     private readonly HashSet<string> _used = new(StringComparer.Ordinal);
     private (string Id, string Name)[] _choices = [];
     private string _listNote = "From your enabled sources.";
+    private const string UnknownId = "Check the ID or confirm it in Advanced.";
     private int _selected = -1;
     private bool _updating;
     internal MetricComposition? Result { get; private set; }
@@ -32,6 +33,7 @@ public sealed partial class CompositionDialog : ContentDialog
         _rows = current.Rows.ToList();
         _templates = new(_rows);
         PrimaryButtonClick += OnSave;
+        AllowUnknown.Checked += (_, _) => ClearIdWarning();
         Opened += async (_, _) => await OfferAsync(list);
         // A service that was still starting may know more metrics by now.
         MetricField.DropDownOpened += async (_, _) => await OfferAsync(list);
@@ -82,6 +84,9 @@ public sealed partial class CompositionDialog : ContentDialog
 
     private void ShowChosen()
     {
+        AllowUnknown.Visibility = MetricLabels.NeedsConfirmation(IdField.Text, _reported, _used)
+            ? Visibility.Visible : Visibility.Collapsed;
+        if (AllowUnknown.Visibility == Visibility.Collapsed) ClearIdWarning();
         MetricField.SelectedIndex = Array.FindIndex(_choices, choice => choice.Id == IdField.Text);
         var metric = _reported.FirstOrDefault(metric => metric.Id.Value == IdField.Text);
         MetricNote.Text = metric is not null && QuotaPreset.HasCard(metric.Id.Value)
@@ -95,6 +100,11 @@ public sealed partial class CompositionDialog : ContentDialog
     {
         ValidationMessage.Text = problem;
         ValidationMessage.Visibility = problem.Length == 0 ? Visibility.Collapsed : Visibility.Visible;
+    }
+
+    private void ClearIdWarning()
+    {
+        if (ValidationMessage.Text == UnknownId) Explain();
     }
 
     private void Refresh(int index)
@@ -126,6 +136,13 @@ public sealed partial class CompositionDialog : ContentDialog
             double? max = kind == CompositionKind.Text ? null : double.Parse(MaximumField.Text, NumberStyles.Float, CultureInfo.InvariantCulture);
             var row = new CompositionRow(kind, IdField.Text, format, min, max);
             row.Validate();
+            if (MetricLabels.NeedsConfirmation(row.Id, _reported, _used) && AllowUnknown.IsChecked != true)
+            {
+                Explain(UnknownId);
+                Advanced.IsExpanded = true;
+                AllowUnknown.StartBringIntoView();
+                return false;
+            }
             _rows[_selected] = row;
             Explain();
             return true;
@@ -205,6 +222,7 @@ public sealed partial class CompositionDialog : ContentDialog
 
     private void OnIdChanged(object sender, TextChangedEventArgs args)
     {
+        AllowUnknown.IsChecked = false;
         if (_updating) return;
         _updating = true;
         ShowChosen();

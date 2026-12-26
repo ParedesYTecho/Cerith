@@ -80,6 +80,10 @@
                         <TextBox x:Name="MaximumField" Grid.Column="1" AutomationProperties.HelpText="Use a point for decimals." />
                     </Grid>
                     <TextBox x:Name="IdField" Header="Exact metric ID" TextWrapping="Wrap" TextChanged="OnIdChanged" />
+                    <CheckBox x:Name="AllowUnknown" Visibility="Collapsed" MinWidth="0"
+                              AutomationProperties.Name="Use this unlisted metric ID anyway">
+                        <TextBlock Text="ID not listed. Use it anyway" TextWrapping="Wrap" />
+                    </CheckBox>
                 </StackPanel>
             </Expander>
         </StackPanel>

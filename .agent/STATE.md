@@ -1,6 +1,6 @@
 # State
 
-Updated 2026-12-23. Direction and release gates are in [ROADMAP](../docs/ROADMAP.md) and D-036. Work through [TASKS](TASKS.md) in priority order, one independently mergeable outcome at a time.
+Updated 2026-12-26. Direction and release gates are in [ROADMAP](../docs/ROADMAP.md) and D-036. Work through [TASKS](TASKS.md) in priority order, one independently mergeable outcome at a time.
 
 ## On main
 
@@ -8,7 +8,7 @@ Updated 2026-12-23. Direction and release gates are in [ROADMAP](../docs/ROADMAP
 - WidgetHost owns the tray, widget, configuration and on-demand History window. It supervises TelemetryService in the user's session. No service installation or elevation. Start with Windows is optional. Before upgrading, stop older pairs in every session. Desktop control is scoped by account, session and protocol. A writer lease covers migration, recovery and disposal (D-038).
 - Providers publish by MetricId through MetricBus to bounded local IPC and the optional recorder. SQLite v5 separates source, units, quota windows and opaque identity. Diagnostics report dropped and rejected samples. Back up the database and sidecars before upgrading; an older reader may reject the schema.
 - The [Gaming and AI workspaces](../docs/PRODUCT_SPEC.md#two-monitoring-workspaces) share one layout; the AI overview adds every enabled quota source. Switching does not enable sources, duplicate readers or rewrite layouts. Compact shows the cards of the active workspace. The [dashboard](../docs/UI_UX.md#dashboard) shows both together, larger, and replaced Second screen (D-042). #179 distinguishes tray Show, Restore and Hide. The tray overlay preview shows **sample data over Cerith only**, not live gameplay.
-- **Configure metrics** offers every metric of the enabled sources by name (D-043). Its **Gaming layouts** previews PC, game or default Gaming rows without changing AI rows, permissions or the active layout. **Restore draft** recovers the edits and selection before the first try; only **Save and apply** persists the final draft.
+- **Configure metrics** lists network adapters after measured traffic, keeps existing rows and asks for confirmation of new unlisted IDs (D-043). Its **Gaming layouts** previews PC, game or default Gaming rows without changing AI rows, permissions or the active layout. **Restore draft** recovers the edits and selection before the first try; only **Save and apply** persists the final draft.
 - [In-app alerts](../docs/THRESHOLD_ALERTS.md) are off by default. An alert on a measured percentage Text row lasts only for the current layout and session. Saving a preview preset never arms it.
 
 ## Evidence by area

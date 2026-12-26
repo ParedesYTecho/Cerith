@@ -13,6 +13,20 @@ namespace Cerith.Core.Tests;
 public sealed class MetricRegistryTests
 {
     [TestMethod]
+    public void PickerDecidesOnceForEachGroupAndLeavesTheFullCatalogAlone()
+    {
+        var registry = new MetricRegistry();
+        var calls = 0;
+        bool Offer() => ++calls > 1;
+        Assert.IsTrue(registry.TryRegister(CreateDescriptor("a"), Offer));
+        Assert.IsTrue(registry.TryRegister(CreateDescriptor("b"), Offer));
+        Assert.AreEqual(2, registry.GetSnapshot().Count);
+        Assert.AreEqual(0, registry.GetPickerSnapshot().Count);
+        Assert.AreEqual(2, registry.GetPickerSnapshot().Count);
+        Assert.AreEqual(2, calls);
+    }
+
+    [TestMethod]
     public void StartsEmpty()
     {
         var registry = new MetricRegistry();

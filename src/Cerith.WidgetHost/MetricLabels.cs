@@ -140,6 +140,9 @@ internal static class MetricLabels
     // The PC, the game and AI. The network goes last because Windows lists many adapters that carry nothing.
     private static readonly string[] Areas = ["cpu", "ram", "system", "gpu", "storage", "game", "ai", "network"];
 
+    internal static bool NeedsConfirmation(string id, IEnumerable<MetricDescriptor> reported, ISet<string> used) =>
+        !string.IsNullOrWhiteSpace(id) && !used.Contains(id) && !reported.Any(metric => metric.Id.Value == id);
+
     /// <summary>What Configure metrics offers: every metric the service reports and those the layout already has.</summary>
     internal static (string Id, string Name)[] ForPicker(IEnumerable<MetricDescriptor> reported, IEnumerable<string> layout)
     {

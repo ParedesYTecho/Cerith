@@ -56,6 +56,8 @@ internal sealed class NetworkCounters(IHardware hardware, int index)
 {
     private readonly record struct Sample(int Index, long Received, long Sent, long Speed, long At);
     private Sample? _baseline;
+    // Keep an adapter on offer through quiet intervals once a measured rate was positive.
+    internal volatile bool HasTraffic;
     internal IHardware Hardware { get; } = hardware;
     // A PC has many adapters, most of them virtual. Their names in Windows tell them apart; the index does not.
     internal MetricDescriptor Download { get; } = new(new MetricId($"network.{index}.download.bytes_per_second"),
@@ -89,6 +91,7 @@ internal sealed class NetworkCounters(IHardware hardware, int index)
 
         double? down = current.Received >= prior.Received ? (current.Received - prior.Received) / seconds : null;
         double? up = current.Sent >= prior.Sent ? (current.Sent - prior.Sent) / seconds : null;
+        if (down > 0 || up > 0) HasTraffic = true;
         var usage = current.Speed > 0 && current.Speed == prior.Speed ? 800d * (down + up) / current.Speed : null;
         return (down, up, usage is >= 0 and <= 100 ? usage : null);
     }

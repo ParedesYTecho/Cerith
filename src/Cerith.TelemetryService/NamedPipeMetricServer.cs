@@ -82,7 +82,7 @@ public sealed class NamedPipeMetricServer(string pipeName, MetricBus bus, Metric
         if (await MetricIpcProtocol.ReadSubscribeAsync(pipe, session.Token).ConfigureAwait(false) is not { } id)
         {
             // One frame per metric keeps every frame small. One without a metric ends the list.
-            foreach (var known in _registry.GetSnapshot())
+            foreach (var known in _registry.GetPickerSnapshot())
                 await MetricIpcProtocol.WriteAcceptedAsync(pipe, known, session.Token).ConfigureAwait(false);
             await MetricIpcProtocol.WriteAcceptedAsync(pipe, session.Token).ConfigureAwait(false);
             return;
