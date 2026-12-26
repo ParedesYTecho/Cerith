@@ -1,5 +1,6 @@
 #nullable enable
 using System;
+using Cerith.Core;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Automation;
 using Microsoft.UI.Xaml.Controls;
@@ -23,14 +24,15 @@ public sealed partial class QuotaMeter : UserControl
         VisualStateManager.GoToState(this, meter.Low ? "Low" : area.ToString(), false);
         ValueRun.Text = meter.Value;
         ValueText.FontSize = size;
-        UnitRun.FontSize = size > 30 ? 16 : 12;
+        UnitRun.FontSize = size > 30 ? 18 : size >= 22 ? 15 : 12;
+        var stacked = meter.Lead || area == CardArea.Hardware && size >= 22;
+        LabelText.FontSize = size >= 22 ? 14 : 12;
         // The name rests on the baseline of the number beside it.
-        LabelText.Margin = new(0, 0, 0, meter.Lead ? 1 : size / 4 - 3.5);
-        // The larger reading stands under its name instead of beside it.
-        Grid.SetRow(ValueText, meter.Lead ? 1 : 0);
-        Grid.SetColumn(ValueText, meter.Lead ? 0 : 1);
-        Grid.SetColumnSpan(ValueText, meter.Lead ? 2 : 1);
-        ValueText.HorizontalAlignment = meter.Lead ? HorizontalAlignment.Left : HorizontalAlignment.Stretch;
+        LabelText.Margin = new(0, 0, 0, stacked ? 0 : size / 4 - 3.5);
+        // Keep long readings and their unit together within the available column.
+        Grid.SetRow(Number, stacked ? 1 : 0);
+        Grid.SetColumn(Number, stacked ? 0 : 1);
+        Grid.SetColumnSpan(Number, stacked ? 2 : 1);
         // A short reason fits beside the dash, so the row keeps its height when the first value arrives.
         var beside = showStatus && !GlanceCard.HasValue(meter.State) && meter.Status.Length < 15;
         UnitRun.Text = beside ? " " + meter.Status.ToLowerInvariant() : meter.Unit;
@@ -38,7 +40,7 @@ public sealed partial class QuotaMeter : UserControl
         Bar.Visibility = meter.Percent is null || meter.Trend is not null ? Visibility.Collapsed : Visibility.Visible;
         _trend = meter.Trend;
         Trend.Visibility = _trend is null ? Visibility.Collapsed : Visibility.Visible;
-        Trend.MinHeight = size > 18 ? 30 : 21;
+        Trend.MinHeight = size > 18 ? 82 : 32;
         Half.Visibility = size > 18 ? Visibility.Visible : Visibility.Collapsed;
         DrawTrend();
         if (meter.Percent is { } percent)
@@ -58,7 +60,8 @@ public sealed partial class QuotaMeter : UserControl
         ToolTipService.SetToolTip(ResetText, meter.ResetExact);
         StateText.Text = meter.Status;
         Status.Visibility = showStatus && !beside ? Visibility.Visible : Visibility.Collapsed;
-        VisualStateManager.GoToState(this, QuotaCard.VisualStateFor(meter.State), false);
+        VisualStateManager.GoToState(this, meter.Lead && meter.State == MetricState.Fresh
+            ? "Leading" : QuotaCard.VisualStateFor(meter.State), false);
         AutomationProperties.SetName(this, meter.AccessibleName);
     }
 

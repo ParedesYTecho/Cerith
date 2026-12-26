@@ -9,24 +9,24 @@
             </ResourceDictionary.MergedDictionaries>
             <ResourceDictionary.ThemeDictionaries>
                 <ResourceDictionary x:Key="Light">
-                    <SolidColorBrush x:Key="CerithSurfaceBrush" Color="#F3F3F3" />
+                    <SolidColorBrush x:Key="CerithSurfaceBrush" Color="#EFF3F7" />
                     <!-- Over the last visible line while there is more below it. -->
                     <LinearGradientBrush x:Key="CerithFadeBrush" StartPoint="0,0" EndPoint="0,1">
-                        <GradientStop Offset="0" Color="#00F3F3F3" />
-                        <GradientStop Offset="1" Color="#F3F3F3" />
+                        <GradientStop Offset="0" Color="#00EFF3F7" />
+                        <GradientStop Offset="1" Color="#EFF3F7" />
                     </LinearGradientBrush>
                     <SolidColorBrush x:Key="CerithCardBrush" Color="#FFFFFF" />
-                    <SolidColorBrush x:Key="CerithCardStrokeBrush" Color="#D6D6D6" />
+                    <SolidColorBrush x:Key="CerithCardStrokeBrush" Color="#D5DEE7" />
                     <SolidColorBrush x:Key="CerithTextBrush" Color="#1A1A1A" />
-                    <SolidColorBrush x:Key="CerithMutedTextBrush" Color="#5D5D5D" />
+                    <SolidColorBrush x:Key="CerithMutedTextBrush" Color="#526175" />
                     <SolidColorBrush x:Key="CerithSeparatorBrush" Color="#D1D1D1" />
                     <SolidColorBrush x:Key="CerithTrackBrush" Color="#D1D1D1" />
                     <x:Double x:Key="CerithTrackHeight">4</x:Double>
                     <SolidColorBrush x:Key="CerithAccentBrush" Color="#005FB8" />
-                    <SolidColorBrush x:Key="CerithGameBrush" Color="#0B7A53" />
+                    <SolidColorBrush x:Key="CerithGameBrush" Color="#006853" />
                     <SolidColorBrush x:Key="CerithAiBrush" Color="#6B4FC8" />
                     <LinearGradientBrush x:Key="CerithGameCardBrush" StartPoint="0,0" EndPoint="0,1">
-                        <GradientStop Offset="0" Color="#DDEEE7" />
+                        <GradientStop Offset="0" Color="#E0F6EF" />
                         <GradientStop Offset="0.7" Color="#FFFFFF" />
                     </LinearGradientBrush>
                     <SolidColorBrush x:Key="CerithLiveBrush" Color="#0F7B0F" />
@@ -34,25 +34,25 @@
                     <SolidColorBrush x:Key="CerithErrorBrush" Color="#C42B1C" />
                 </ResourceDictionary>
                 <ResourceDictionary x:Key="Dark">
-                    <SolidColorBrush x:Key="CerithSurfaceBrush" Color="#1C1C1C" />
+                    <SolidColorBrush x:Key="CerithSurfaceBrush" Color="#0E131B" />
                     <!-- Over the last visible line while there is more below it. -->
                     <LinearGradientBrush x:Key="CerithFadeBrush" StartPoint="0,0" EndPoint="0,1">
-                        <GradientStop Offset="0" Color="#001C1C1C" />
-                        <GradientStop Offset="1" Color="#1C1C1C" />
+                        <GradientStop Offset="0" Color="#000E131B" />
+                        <GradientStop Offset="1" Color="#0E131B" />
                     </LinearGradientBrush>
-                    <SolidColorBrush x:Key="CerithCardBrush" Color="#2A2A2A" />
-                    <SolidColorBrush x:Key="CerithCardStrokeBrush" Color="#363636" />
+                    <SolidColorBrush x:Key="CerithCardBrush" Color="#19212C" />
+                    <SolidColorBrush x:Key="CerithCardStrokeBrush" Color="#2C3847" />
                     <SolidColorBrush x:Key="CerithTextBrush" Color="#FFFFFF" />
-                    <SolidColorBrush x:Key="CerithMutedTextBrush" Color="#ABABAB" />
-                    <SolidColorBrush x:Key="CerithSeparatorBrush" Color="#363636" />
-                    <SolidColorBrush x:Key="CerithTrackBrush" Color="#4A4A4A" />
+                    <SolidColorBrush x:Key="CerithMutedTextBrush" Color="#B0BFD0" />
+                    <SolidColorBrush x:Key="CerithSeparatorBrush" Color="#2C3847" />
+                    <SolidColorBrush x:Key="CerithTrackBrush" Color="#394859" />
                     <x:Double x:Key="CerithTrackHeight">4</x:Double>
-                    <SolidColorBrush x:Key="CerithAccentBrush" Color="#60CDFF" />
-                    <SolidColorBrush x:Key="CerithGameBrush" Color="#34C98E" />
+                    <SolidColorBrush x:Key="CerithAccentBrush" Color="#78BDFF" />
+                    <SolidColorBrush x:Key="CerithGameBrush" Color="#67EAC2" />
                     <SolidColorBrush x:Key="CerithAiBrush" Color="#B4A0FF" />
                     <LinearGradientBrush x:Key="CerithGameCardBrush" StartPoint="0,0" EndPoint="0,1">
-                        <GradientStop Offset="0" Color="#2C4A3E" />
-                        <GradientStop Offset="0.7" Color="#2A2A2A" />
+                        <GradientStop Offset="0" Color="#153A37" />
+                        <GradientStop Offset="0.7" Color="#19212C" />
                     </LinearGradientBrush>
                     <SolidColorBrush x:Key="CerithLiveBrush" Color="#6CCB5F" />
                     <SolidColorBrush x:Key="CerithStaleBrush" Color="#FCB840" />
@@ -73,7 +73,7 @@
                     <SolidColorBrush x:Key="CerithTrackBrush" Color="{ThemeResource SystemColorGrayTextColor}" />
                     <x:Double x:Key="CerithTrackHeight">1</x:Double>
                     <SolidColorBrush x:Key="CerithAccentBrush" Color="{ThemeResource SystemColorHighlightColor}" />
-                    <SolidColorBrush x:Key="CerithGameBrush" Color="{ThemeResource SystemColorHighlightColor}" />
+                    <SolidColorBrush x:Key="CerithGameBrush" Color="{ThemeResource SystemColorWindowTextColor}" />
                     <SolidColorBrush x:Key="CerithAiBrush" Color="{ThemeResource SystemColorHighlightColor}" />
                     <LinearGradientBrush x:Key="CerithGameCardBrush" StartPoint="0,0" EndPoint="0,1">
                         <GradientStop Offset="0" Color="{ThemeResource SystemColorWindowColor}" />

@@ -44,7 +44,8 @@ internal static class PcGlance
                 meters.All(m => m.State is not (MetricState.Fresh or MetricState.Stale)))
                 return GlanceCard.Waiting(title, "No full-screen game");
             if (part == "game" && meters.Count > 1) meters[0] = meters[0] with { Lead = true };
-            return GlanceCard.From(title, meters);
+            // Keep the game in place between frame batches while the application is still detected.
+            return GlanceCard.From(title, meters, keepEmpty: part == "game" && game is not null);
         }
 
         // "Ethernet download" is a reading of the adapter that Windows calls Ethernet.

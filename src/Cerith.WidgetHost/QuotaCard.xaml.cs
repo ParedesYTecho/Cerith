@@ -141,6 +141,8 @@ public sealed partial class QuotaCard : UserControl
     private void Draw(GlanceCard card)
     {
         Title.Text = card.Title;
+        Title.FontSize = Large ? 18 : 15;
+        Icon.FontSize = Large ? 18 : 15;
         Icon.Glyph = card.Glyph;
         ShowState();
         VisualStateManager.GoToState(this, VisualStateFor(card.State), false);
@@ -161,7 +163,8 @@ public sealed partial class QuotaCard : UserControl
             Meters.ColumnDefinitions.Clear();
             for (int i = 0; i < columns; i++) Meters.ColumnDefinitions.Add(new());
         }
-        Meters.RowSpacing = lead ? 4 : 8;
+        Meters.RowSpacing = lead ? Large ? 10 : 5 : 10;
+        Meters.Margin = new(0, Large ? 14 : 8, 0, 0);
         while (Meters.RowDefinitions.Count < rows) Meters.RowDefinitions.Add(new());
         while (Meters.RowDefinitions.Count > rows) Meters.RowDefinitions.RemoveAt(rows);
         foreach (var row in Meters.RowDefinitions) row.Height = GridLength.Auto;
@@ -187,6 +190,11 @@ public sealed partial class QuotaCard : UserControl
             one.Status == card.Status && other.Status == card.Status;
 
         // From afar, the numbers a card is about come first, then the allowances, then the details around a larger number.
-        double Size(GlanceMeter meter) => !Large ? meter.Lead ? 40 : 18 : meter.Lead ? 48 : meter.Trend is not null ? 34 : beside > 0 ? 22 : 24;
+        double Size(GlanceMeter meter)
+        {
+            if (meter.Lead) return Large ? 76 : 56;
+            if (!Large) return 18;
+            return meter.Trend is not null ? 34 : beside > 0 ? 22 : 24;
+        }
     }
 }

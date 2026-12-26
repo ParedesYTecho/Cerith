@@ -39,6 +39,8 @@ Eight providers, nine merged fixes. The table separates the 22 December audit (t
 
 ## P1 · Next user journeys
 
+- **Play.** A live check found empty frame batches between valid readings while detection continued. Check capture cadence and compare with an independent frame counter. Keep gaps distinct from zero or an old reading.
+
 - **CER-M4-022 · AI overview follow-up.** Check the cards, Compact and the [dashboard](../docs/UI_UX.md#dashboard) with a physical keyboard, a screen reader, 150% scaling and a real game.
 - **CER-M7-002 · Session drill-down.** #113 and #122 added native selection and the point inspector; #177 adds a temporary cross-series pin. Verify real-game attribution, long lists, clearing the pin and keyboard/DPI behavior on a disposable profile before distribution.
 - **CER-M7-003 · AI analysis.** #118 displays duration where explicitly supplied and #126 adds a bounded list of unverified imported observations. Keep reset boundaries separate from activity. The local OpenCode activity candidate combines time, reported model and reported provider. Check these pickers with a physical keyboard; cross-source filtering, retention controls and exact range export remain open. Separately validate the confirmed chart CSV flow with the keyboard and different physical DPI; the chart export intentionally excludes private quota imports and callbacks. No inferred billing or totals across missing coverage.
