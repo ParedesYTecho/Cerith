@@ -15,6 +15,16 @@ Run a focused failing test first for a change in behavior. Then build Release an
 | Recording | Use temporary real SQLite files. Check one-writer behavior, queue saturation, malformed catalogs, migration rollback, late samples, replay, mixed retention, partial buckets, duplicate session and activity events, gaps and distinct observed times. Recover after unclean stop. Verify readers see consistent rows. |
 | Privacy | Send canary strings through errors, formatting, IPC, persisted samples and exports. Inspect screenshots and artifacts manually. Review the change from a second context for sensitive paths. |
 
+## Service recovery in one Windows login
+
+**PASS on 26 December 2026 at `d1b0ca0` (CER-M6-005).** A local Release probe linked the unchanged WidgetHost `ServiceSupervisor` and referenced Cerith.Core. It launched hidden stand-ins, with no user database, collectors or widget. Repeat on Windows as follows.
+
+1. Use a random test account identifier and a private legacy mutex name. Have a child hold `TryClaimService` for protocol 1 and signal readiness. Try protocol 2 with the same account identifier, a different session number and a different legacy name. The second claim must fail. Opening the first legacy name must find it reserved. Close that extra handle, terminate only the disposable holder, wait for exit and verify that protocol 2 can acquire both original names.
+2. With no running collector, point `ServiceSupervisor.RunAsync` at a test executable. Have it check the launch arguments and log each start in a fresh private file. The first child waits without claiming, with a fallback exit later than the 30-second claim timeout. Require its forced exit before the second start. The next child waits for the private stop byte on redirected standard input.
+3. Cancel and await the supervision loop. Pass its original child process object to the static `StopServiceAsync` overload with a counting callback in place of the real service signal. Reopening the child by process ID loses the redirected pipe. Require a clean exit, one callback and exactly two starts overall.
+
+**Not run.** Separate Windows logins, different installed builds and a real upgrade. The protocol and session numbers were test inputs. This does not cover a collector that hangs after taking the claim, or Quit while the first child is still stalled.
+
 ## Native journeys
 
 Run the journeys your change affects. A public release needs all of them.
