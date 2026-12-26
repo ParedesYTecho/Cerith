@@ -23,7 +23,13 @@ Run a focused failing test first for a change in behavior. Then build Release an
 2. With no running collector, point `ServiceSupervisor.RunAsync` at a test executable. Have it check the launch arguments and log each start in a fresh private file. The first child waits without claiming, with a fallback exit later than the 30-second claim timeout. Require its forced exit before the second start. The next child waits for the private stop byte on redirected standard input.
 3. Cancel and await the supervision loop. Pass its original child process object to the static `StopServiceAsync` overload with a counting callback in place of the real service signal. Reopening the child by process ID loses the redirected pipe. Require a clean exit, one callback and exactly two starts overall.
 
-**Not run.** Separate Windows logins, different installed builds and a real upgrade. The protocol and session numbers were test inputs. This does not cover a collector that hangs after taking the claim, or Quit while the first child is still stalled.
+**Quit during a stall at `9acb41c`.** Use a disposable child with the real control reader, a random account and legacy name, a private gate and a temporary history file. Send the private stop and matching scoped signal while the gate is closed. Close the parent end of the pipe before releasing the gate.
+
+- **PASS before the claim.** No scoped endpoint answered. The buffered byte cancelled startup when the reader started after release.
+- **PASS with a claim.** While synchronous work was blocked, the scoped endpoint answered. The deadline check spared the claimed process. A competing protocol could not claim and a second writer could not open the store. A reader saw the committed sample. After release the child exited cleanly and the replacement reopened that sample.
+- **PASS with retry after a forced child exit.** The first immediate claim failed in the initial run. In five follow-up trials, one acquired immediately and four acquired on the next attempt after a short wait. Each replacement reopened the committed sample. A signalled process handle alone does not establish that the claim is free. Keep the supervisor's retry and never bypass the writer lease.
+
+**Not run.** Separate Windows logins, different installed builds and a real upgrade. Protocol and session numbers were test inputs. A stop request cannot unblock arbitrary synchronous work. A permanently stalled holder can still prevent a replacement.
 
 ## Native journeys
 
