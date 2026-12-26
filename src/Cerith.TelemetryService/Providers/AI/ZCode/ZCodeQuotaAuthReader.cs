@@ -277,6 +277,7 @@ internal sealed class ZCodeQuotaAuthReader
     private readonly record struct Selection(ZCodeAuthStatus Status, string? Family, string? PlanKind,
         string? ProductId, string? OrganizationId, string? ProjectId, ZCodeAuthRead Read)
     {
+        public override string ToString() => nameof(Selection);
         public string? ProviderKey => Family is null ? null : $"builtin:{Family}-coding-plan";
         public static Selection Failed(ZCodeAuthRead read) => new(read.Status, null, null, null, null, null, read);
     }
