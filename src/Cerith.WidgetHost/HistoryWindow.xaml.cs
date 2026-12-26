@@ -30,6 +30,8 @@ public sealed partial class HistoryWindow : Window
     private bool _pending;
     private bool _updating;
     private bool _showActivity;
+    private IReadOnlyList<HistoryMetric> _catalog = [];
+    private HistoryMetric? _selectedMetric;
     private HistorySessionHeader[] _games = [];
     private HistorySessionHeader? _selectedGame;
     private bool _closed;
@@ -123,6 +125,8 @@ public sealed partial class HistoryWindow : Window
     {
         if (_updating) return;
         Preview.IsChecked = false;
+        if (Equals(sender, Metric) && Metric.SelectedIndex >= 0)
+            _selectedMetric = _catalog[Metric.SelectedIndex];
         if (Equals(sender, Span)) _pinnedTime = null;
         if (Equals(sender, Session))
         {
@@ -133,21 +137,23 @@ public sealed partial class HistoryWindow : Window
         Reload();
     }
 
-    private sealed record ReportData(string[] Names, string? Selected, HistorySeries? Series, HistorySessionHeader[] Games,
-        HistorySessionSeries? Detail, bool RollingP1, string? Unit, string? Import = null, int? LongestIntervalIndex = null);
+    private sealed record ReportData(IReadOnlyList<HistoryMetric> Catalog, int Index, HistorySeries? Series, HistorySessionHeader[] Games,
+        HistorySessionSeries? Detail, bool RollingP1, string? Unit, string? Import = null, int? LongestIntervalIndex = null)
+    {
+        internal string[] Names { get; } = MetricLabels.ForSeries(Catalog);
+        internal string? Selected => Index < 0 ? null : Names[Index];
+    }
 
     private static string GameLabel(HistorySessionHeader game) =>
         $"{game.Label}  ·  {game.Start.ToLocalTime():d MMM, HH:mm}" + (game.IsOpen ? "  ·  in progress" : "");
 
-    private static ReportData Read(string path, string? selected, HistorySessionHeader? game, DateTimeOffset from, DateTimeOffset to)
+    private static ReportData Read(string path, HistoryMetric? selected, HistorySessionHeader? game, DateTimeOffset from, DateTimeOffset to)
     {
         using var store = HistoryStore.OpenReader(path);
         var catalog = store.ReadCatalog(numericOnly: true);
-        var names = MetricLabels.ForSeries(catalog);
         var games = store.ReadRecentSessions(from, to, 5).ToArray();
-        var index = Array.IndexOf(names, selected);
-        if (selected is null) index = ImportedHistory.DefaultSeriesIndex(catalog);
-        if (index < 0 || index >= catalog.Count) return new(names, null, null, games, null, false, null);
+        var index = ImportedHistory.SeriesIndex(catalog, selected);
+        if (index < 0) return new(catalog, -1, null, games, null, false, null);
 
         var metric = catalog[index];
         var detail = game is null ? null : store.ReadSessionSeries(game, metric, from, to);
@@ -158,10 +164,10 @@ public sealed partial class HistoryWindow : Window
             else games = [.. games.Take(4), detail.Session];
         }
         if (ManualQuota.Matches(metric.MetricId, metric.Source))
-            return new(names, names[index], null, games, detail, false, metric.Unit,
+            return new(catalog, index, null, games, detail, false, metric.Unit,
                 ImportedHistory.Describe(store, metric, detail?.From ?? from, detail?.ToExclusive ?? to));
         var series = game is null ? store.ReadSeries(metric.MetricId, from, to, metric.SeriesId) : detail?.Series;
-        return new(names, names[index], series, games, detail, metric.MetricId.Value == "game.fps.display.p01",
+        return new(catalog, index, series, games, detail, metric.MetricId.Value == "game.fps.display.p01",
             metric.IsLegacy ? null : metric.Unit, LongestIntervalIndex: HistoryChart.LongestIntervalIndex(metric, detail));
     }
 
@@ -187,7 +193,7 @@ public sealed partial class HistoryWindow : Window
         Interval.Text = "";
         Message.Text = "Reading history…";
         Message.Visibility = Visibility.Visible;
-        var selected = Metric.SelectedItem as string;
+        var selected = _selectedMetric;
         var game = _selectedGame;
         var to = _clock.GetUtcNow();
         _duration = TimeSpan.FromHours(Hours[Span.SelectedIndex]);
@@ -209,7 +215,9 @@ public sealed partial class HistoryWindow : Window
             {
                 if (Metric.ItemsSource is not string[] names || !names.SequenceEqual(data.Names))
                     Metric.ItemsSource = data.Names;
-                Metric.SelectedItem = data.Selected;
+                _catalog = data.Catalog;
+                Metric.SelectedIndex = data.Index;
+                if (data.Index >= 0) _selectedMetric = _catalog[data.Index];
                 ToolTipService.SetToolTip(Metric, data.Selected);
                 _games = data.Games;
                 string[] choices = ["Entire time range", .. _games.Select(GameLabel)];
