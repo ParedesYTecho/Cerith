@@ -36,6 +36,17 @@ public sealed class MetricLabelsTests
     }
 
     [TestMethod]
+    public void OnlyNewUnreportedIdsNeedConfirmation()
+    {
+        MetricDescriptor[] reported = [new(new("cerith.history.dropped"), "Drops", "counter", MetricValueKind.Int64)];
+        var used = new System.Collections.Generic.HashSet<string>(StringComparer.Ordinal) { "network.1.usage" };
+        Assert.IsFalse(MetricLabels.NeedsConfirmation("network.1.usage", [], used));
+        Assert.IsFalse(MetricLabels.NeedsConfirmation("cerith.history.dropped", reported, used));
+        Assert.IsTrue(MetricLabels.NeedsConfirmation("Cerith.history.dropped", reported, used));
+        Assert.IsTrue(MetricLabels.NeedsConfirmation("cpu.total.usgae", [], used));
+    }
+
+    [TestMethod]
     public void ThePickerOffersWhatTheServiceReportsAndWhatTheLayoutHasByUniqueNames()
     {
         MetricDescriptor Reported(string id, string name) => new(new(id), name, "synthetic", MetricValueKind.Double);
