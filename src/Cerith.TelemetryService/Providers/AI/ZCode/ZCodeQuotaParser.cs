@@ -54,7 +54,9 @@ internal static class ZCodeQuotaParser
             if (data.TryGetProperty("level", out var level))
             {
                 if (level.ValueKind == JsonValueKind.String && IsBoundedNonempty(level.GetString(), 128, out var planId))
-                    points[PlanId] = ZCodeQuotaPoint.Fresh(MetricValue.From(planId));
+                    points[PlanId] = planId is "pro" or "zcode-coding-plan-pro"
+                        ? ZCodeQuotaPoint.Fresh(MetricValue.From(planId))
+                        : ZCodeQuotaPoint.Unavailable("plan_id_unrecognized");
                 else if (level.ValueKind != JsonValueKind.Null)
                     points[PlanId] = ZCodeQuotaPoint.Error("invalid_plan_id");
             }
@@ -140,14 +142,19 @@ internal static class ZCodeQuotaParser
         var details = new List<ModelDetail>();
         if (limit.TryGetProperty("usageDetails", out var usageDetails) && usageDetails.ValueKind == JsonValueKind.Array)
         {
+            var count = 0;
             foreach (var detail in usageDetails.EnumerateArray())
             {
                 if (detail.ValueKind != JsonValueKind.Object) continue;
                 var displayName = ReadOptionalString(detail, "displayName", 128);
                 var modelCode = ReadOptionalString(detail, "modelCode", 128);
                 if (displayName is null && modelCode is null) continue;
-                if (details.Count == MaxModelDetails) return ZCodeQuotaPoint.Error("model_list_too_large");
-                details.Add(new ModelDetail(displayName, modelCode));
+                if (++count > MaxModelDetails) return ZCodeQuotaPoint.Error("model_list_too_large");
+                // Even a short, well-formed label can be a private alias.
+                if (displayName is not ("Coding" or "Weekly" or "Tools")) displayName = null;
+                if (modelCode is not ("glm-5" or "mcp-tool")) modelCode = null;
+                if (displayName is not null || modelCode is not null)
+                    details.Add(new ModelDetail(displayName, modelCode));
             }
         }
         var distinct = details.Distinct().ToArray();

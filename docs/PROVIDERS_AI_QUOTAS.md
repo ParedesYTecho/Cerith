@@ -361,6 +361,8 @@ The accepted ZCode implementation is staged with its original provider commits p
 | `ai.zcode.coding_plan.tools.reset_at` | DateTimeOffset / timestamp | Explicitly zoned reset timestamp for that bucket. |
 | `ai.zcode.coding_plan.tools.bucket_metadata` | string / JSON / quota_bucket_metadata | Source type/unit, actual bucket `number`, and bounded model details. |
 
+Before caching or publishing, the reader accepts only the exact labels covered by synthetic fixtures after trimming whitespace. Plan levels are `pro` and `zcode-coding-plan-pro`. Any other nonempty bounded plan is Unavailable with `plan_id_unrecognized`. Model display names are `Coding`, `Weekly` and `Tools`. Codes are `glm-5` and `mcp-tool`. An unlisted field becomes null and a detail with neither field is omitted. The input limit still applies before filtering. This conservative list can hide genuine labels. It does not identify a model or change previously recorded data.
+
 Buckets are selected by source type, unit, and documented number where the family requires it; the parser does not infer reset units or rewrite the source bucket number. A numeric reset value is Unavailable because its unit is unverified. Invalid or ambiguous source values fail closed to valueless Error; absent fields are Unavailable.
 
 ## CER-M3-004 — GitHub Copilot quota

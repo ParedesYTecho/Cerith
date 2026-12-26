@@ -71,6 +71,39 @@ public sealed class ZCodeQuotaProviderTests
     }
 
     [TestMethod]
+    public async Task PrivateLabelsStayOutOfPublishedAndRecordedQuotaWindows()
+    {
+        using var harness = new Harness();
+        using var store = HistoryStore.OpenWriter(Path.Combine(harness.VersionDirectory, "history.db"), harness.Registry);
+        var json = harness.Fixture.Replace("zcode-coding-plan-pro", "private-plan-canary", StringComparison.Ordinal)
+            .Replace("Coding", "private-name-canary", StringComparison.Ordinal)
+            .Replace("glm-5", "private-model-canary", StringComparison.Ordinal);
+        harness.Handler.EnqueueJson(json);
+        await harness.Provider.PollOnceAsync();
+        var snapshots = await ReadAllAsync(harness);
+        Assert.AreEqual(10, store.Append(snapshots).Written);
+        foreach (var index in new[] { 0, 3, 6, 9 })
+        {
+            var point = snapshots[index];
+            var recorded = store.ReadRaw(point.MetricId, InitialUtc, InitialUtc.AddMinutes(1)).Single();
+            Assert.IsFalse(point.Value?.AsString().Contains("canary", StringComparison.Ordinal) == true);
+            Assert.AreEqual(point.Value?.AsString(), recorded.Value?.AsString());
+        }
+        Assert.AreEqual(MetricState.Unavailable, snapshots[0].State);
+        Assert.IsNull(snapshots[0].Value);
+        Assert.AreEqual("plan_id_unrecognized", snapshots[0].ErrorCode);
+        using var weekly = JsonDocument.Parse(snapshots[6].Value!.Value.AsString());
+        var model = weekly.RootElement.GetProperty("Models")[0];
+        Assert.AreEqual("Weekly", model.GetProperty("DisplayName").GetString());
+        Assert.AreEqual(JsonValueKind.Null, model.GetProperty("ModelCode").ValueKind);
+        Assert.AreEqual(75d, snapshots[1].Value!.Value.AsDouble());
+        Assert.AreEqual(MetricState.Fresh, snapshots[2].State);
+        using var metadata = JsonDocument.Parse(snapshots[3].Value!.Value.AsString());
+        Assert.AreEqual(5, metadata.RootElement.GetProperty("SourceNumber").GetInt32());
+        Assert.AreEqual(0, metadata.RootElement.GetProperty("Models").GetArrayLength());
+    }
+
+    [TestMethod]
     public async Task SelectedFamilyAcquiresCodingPlanAndPreservesWindowModelMetadata()
     {
         using var harness = new Harness();
