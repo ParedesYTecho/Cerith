@@ -123,6 +123,36 @@ public sealed class ActivityHistoryTests
     }
 
     [TestMethod]
+    public void BothHistoryReadsHideOldAliasesAndNewWritesExcludeThem()
+    {
+        const string alias = "private-canary";
+        var poll = Poll(Start, 1, alias, 17);
+        using (var store = HistoryStore.OpenWriter(FileName))
+        {
+            Assert.AreEqual(8, store.Append(poll).Written);
+            Assert.AreEqual("openai", store.ReadRaw(poll[6].MetricId, Start, Start.AddMinutes(1)).Single().Value!.Value.AsString());
+        }
+        using (var db = new SqliteHandle(FileName, false, 500))
+        {
+            Assert.AreEqual(0L, db.ScalarInt64("SELECT count(*) FROM sample WHERE txt='private-canary'"));
+            Assert.AreEqual(0L, db.ScalarInt64("SELECT count(*) FROM ai_event WHERE model='private-canary'"));
+            Insert(db, 2, Model, alias);
+            Insert(db, 3, alias, alias, alias);
+            db.Execute("UPDATE sample SET txt='private-canary' WHERE txt='openai'");
+        }
+        using var reader = HistoryStore.OpenReader(FileName);
+        var end = Start.AddMinutes(1);
+        var events = reader.ReadAiEvents(Start, end);
+        Assert.AreEqual(3, events.Count);
+        Assert.AreEqual(17L, events[0].InputTokens);
+        Assert.AreEqual("openai", events[0].Provider);
+        Assert.AreEqual(Model, events[1].Model);
+        Assert.IsFalse(string.Join("|", events).Contains(alias, StringComparison.Ordinal));
+        foreach (var point in poll.Skip(5).Take(2))
+            Assert.AreEqual(OpenCodeActivityFields.Redacted, reader.ReadRaw(point.MetricId, Start, end).Single().Value!.Value.AsString());
+    }
+
+    [TestMethod]
     public void SqliteNeverReturnsHistoricalAliasesToManagedCode()
     {
         using var db = new SqliteHandle(FileName, false, 500);

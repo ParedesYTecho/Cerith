@@ -14,6 +14,8 @@ public sealed record HistoryAiEvent(
 public sealed partial class HistoryStore
 {
     private const string OpenCodePrefix = "ai.opencode.activity.latest.";
+    private const string ModelId = OpenCodePrefix + "model.id";
+    private const string ProviderId = OpenCodePrefix + "model.provider";
     private const string OpenCodeSource = "opencode";
 
     private static readonly string[] OpenCodeTokenFields =
@@ -21,13 +23,37 @@ public sealed partial class HistoryStore
 
     private readonly Dictionary<string, MetricSnapshot> _latestActivity = new(StringComparer.Ordinal);
 
+    private static MetricSnapshot ProtectActivityLabel(MetricSnapshot input)
+    {
+        if (input.Value is not { Kind: MetricValueKind.String } value) return input;
+        var label = input.MetricId.Value switch
+        {
+            ModelId => OpenCodeActivityFields.PublicModel(value.AsString()),
+            ProviderId => OpenCodeActivityFields.PublicProvider(value.AsString()),
+            _ => null
+        };
+        if (label is null || label == value.AsString()) return input;
+        return new MetricSnapshot(input.MetricId, MetricValue.From(label), input.ObservedAt, input.State,
+            input.Confidence, input.Source, input.ErrorCode) { Scope = input.Scope, WindowDuration = input.WindowDuration };
+    }
+
     // Keep source first so SQLite can walk the (source, at) primary key backwards without sorting.
     // Older private aliases must not even cross the SQLite boundary. Only generate placeholders, never SQL values.
+    private static readonly string PublicEventLabels =
+        $"CASE WHEN model COLLATE BINARY IN ({Slots(OpenCodeActivityFields.Models.Length)}) THEN model END, " +
+        $"CASE WHEN provider COLLATE BINARY IN ({Slots(OpenCodeActivityFields.Providers.Length)}) THEN provider END";
+
     internal static readonly string RecentOpenCodeSql =
-        $"SELECT at, CASE WHEN model COLLATE BINARY IN ({Slots(OpenCodeActivityFields.Models.Length)}) THEN model END, " +
-        $"CASE WHEN provider COLLATE BINARY IN ({Slots(OpenCodeActivityFields.Providers.Length)}) THEN provider END, " +
-        "input, output, reasoning, cache_read, cache_write FROM ai_event " +
+        $"SELECT at, {PublicEventLabels}, input, output, reasoning, cache_read, cache_write FROM ai_event " +
         "WHERE source=? AND at>=? AND at<? ORDER BY at DESC LIMIT ?";
+
+    private static int BindEventLabels(SqliteHandle.Statement query)
+    {
+        var index = 1;
+        foreach (var model in OpenCodeActivityFields.Models) query.Bind(index++, model);
+        foreach (var provider in OpenCodeActivityFields.Providers) query.Bind(index++, provider);
+        return index;
+    }
 
     private static string Slots(int count) => string.Join(',', Enumerable.Repeat("?", count));
 
@@ -37,9 +63,7 @@ public sealed partial class HistoryStore
     {
         if (limit is < 1 or > 128) throw new ArgumentOutOfRangeException(nameof(limit));
         using var query = _db.Prepare(RecentOpenCodeSql);
-        var index = 1;
-        foreach (var model in OpenCodeActivityFields.Models) query.Bind(index++, model);
-        foreach (var provider in OpenCodeActivityFields.Providers) query.Bind(index++, provider);
+        var index = BindEventLabels(query);
         query.Bind(index++, OpenCodeSource);
         query.Bind(index++, CeilingMilliseconds(from));
         query.Bind(index++, CeilingMilliseconds(to));
@@ -73,14 +97,18 @@ public sealed partial class HistoryStore
     public IReadOnlyList<HistoryAiEvent> ReadAiEvents(DateTimeOffset from, DateTimeOffset to, int limit = 100_000)
     {
         var events = new List<HistoryAiEvent>();
-        using var statement = _db.Prepare("SELECT at, source, model, provider, input, output, reasoning, cache_read, cache_write " +
-                                          "FROM ai_event WHERE at>=?1 AND at<?2 ORDER BY at LIMIT ?3");
-        statement.Bind(1, from.ToUnixTimeMilliseconds());
-        statement.Bind(2, to.ToUnixTimeMilliseconds());
-        statement.Bind(3, (long)limit);
+        using var statement = _db.Prepare($"SELECT at, {PublicEventLabels}, CASE WHEN source=? THEN source END, " +
+            "input, output, reasoning, cache_read, cache_write FROM ai_event WHERE at>=? AND at<? ORDER BY at LIMIT ?");
+        var index = BindEventLabels(statement);
+        statement.Bind(index++, OpenCodeSource);
+        statement.Bind(index++, from.ToUnixTimeMilliseconds());
+        statement.Bind(index++, to.ToUnixTimeMilliseconds());
+        statement.Bind(index, (long)limit);
         while (statement.Step())
-            events.Add(new HistoryAiEvent(DateTimeOffset.FromUnixTimeMilliseconds(statement.Int64(0)), statement.Text(1)!, statement.Text(2)!,
-                statement.Text(3)!, statement.Int64(4), statement.Int64(5), statement.Int64(6), statement.Int64(7), statement.Int64(8)));
+            events.Add(new HistoryAiEvent(DateTimeOffset.FromUnixTimeMilliseconds(statement.Int64(0)),
+                statement.Text(3) ?? OpenCodeActivityFields.Redacted, OpenCodeActivityFields.PublicModel(statement.Text(1)),
+                OpenCodeActivityFields.PublicProvider(statement.Text(2)), statement.Int64(4), statement.Int64(5),
+                statement.Int64(6), statement.Int64(7), statement.Int64(8)));
         return events;
     }
 
@@ -106,8 +134,8 @@ public sealed partial class HistoryStore
             tokens[i] = value!.Value.AsInt64();
         }
 
-        if (!TryRound(OpenCodePrefix + "model.id", snapshot.ObservedAt, MetricValueKind.String, out var model) ||
-            !TryRound(OpenCodePrefix + "model.provider", snapshot.ObservedAt, MetricValueKind.String, out var provider)) return;
+        if (!TryRound(ModelId, snapshot.ObservedAt, MetricValueKind.String, out var model) ||
+            !TryRound(ProviderId, snapshot.ObservedAt, MetricValueKind.String, out var provider)) return;
 
         using var statement = _db.Prepare("INSERT OR IGNORE INTO ai_event(source, at, model, provider, input, output, reasoning, cache_read, cache_write) " +
                                           "VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9)");

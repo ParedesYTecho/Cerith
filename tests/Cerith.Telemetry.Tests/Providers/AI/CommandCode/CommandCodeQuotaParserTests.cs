@@ -96,6 +96,21 @@ public sealed class CommandCodeQuotaParserTests
     }
 
     [TestMethod]
+    [DataRow("individual-provider-private-canary")]
+    [DataRow("individual-gopher")]
+    [DataRow("teams-project")]
+    public void PrivatePlanPrefixesDoNotIdentifyASubscription(string alias)
+    {
+        using var credits = JsonDocument.Parse("{}");
+        using var subscription = JsonDocument.Parse(JsonSerializer.Serialize(new { planId = alias, status = alias }));
+        var parsed = CommandCodeQuotaParser.Parse(credits.RootElement, subscription.RootElement);
+        Assert.AreEqual("subscription_plan_unknown", parsed.SubscriptionPlan.ErrorCode);
+        Assert.AreEqual("subscription_status_unknown", parsed.SubscriptionStatus.ErrorCode);
+        Assert.IsNull(parsed.SubscriptionPlan.Value);
+        Assert.IsNull(parsed.SubscriptionStatus.Value);
+    }
+
+    [TestMethod]
     public void OrgScopeUsesOnlyObservedOrgIdAndRejectsConflictingScopes()
     {
         using var supplied = JsonDocument.Parse("""

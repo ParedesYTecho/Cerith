@@ -166,8 +166,9 @@ public sealed partial class HistoryStore : IDisposable
             var minuteUntil = Meta("minute_until");
             var hourUntil = Meta("hour_until");
             var latest = Meta("last_seen") ?? long.MinValue;
-            foreach (var snapshot in batch)
+            foreach (var input in batch)
             {
+                var snapshot = ProtectActivityLabel(input);
                 var at = snapshot.ObservedAt.ToUnixTimeMilliseconds();
                 var late = at < minuteUntil && snapshot.State == MetricState.Fresh &&
                     IsNumeric(snapshot.Value?.Kind);
@@ -216,11 +217,26 @@ public sealed partial class HistoryStore : IDisposable
         var points = new List<HistoryPoint>();
         if (!TryLookup(id, seriesId, out var metric)) return points;
 
-        using var statement = _db.Prepare("SELECT at, state, confidence, num, txt FROM sample WHERE metric=?1 AND at>=?2 AND at<?3 ORDER BY at LIMIT ?4");
-        statement.Bind(1, metric.Id);
-        statement.Bind(2, from.ToUnixTimeMilliseconds());
-        statement.Bind(3, to.ToUnixTimeMilliseconds());
-        statement.Bind(4, (long)limit);
+        var labels = id.Value switch
+        {
+            ModelId => OpenCodeActivityFields.Models,
+            ProviderId => OpenCodeActivityFields.Providers,
+            _ => default
+        };
+        var text = labels.IsDefault ? "txt" :
+            $"CASE WHEN txt IS NULL THEN NULL WHEN txt COLLATE BINARY IN ({Slots(labels.Length)}) THEN txt ELSE ? END";
+        using var statement = _db.Prepare($"SELECT at, state, confidence, num, {text} FROM sample " +
+            "WHERE metric=? AND at>=? AND at<? ORDER BY at LIMIT ?");
+        var index = 1;
+        if (!labels.IsDefault)
+        {
+            foreach (var label in labels) statement.Bind(index++, label);
+            statement.Bind(index++, OpenCodeActivityFields.Redacted);
+        }
+        statement.Bind(index++, metric.Id);
+        statement.Bind(index++, from.ToUnixTimeMilliseconds());
+        statement.Bind(index++, to.ToUnixTimeMilliseconds());
+        statement.Bind(index, (long)limit);
         while (statement.Step())
         {
             var state = (MetricState)statement.Int64(1);
