@@ -122,7 +122,7 @@ internal static class MetricLabels
         return displayName;
     }
 
-    /// <summary>History picker names. Each must stay unique: the picker selects a series by its name.</summary>
+    /// <summary>History picker names. Disambiguate matching labels without using them as series identities.</summary>
     internal static string[] ForSeries(IReadOnlyList<HistoryMetric> catalog)
     {
         var names = catalog.Select(m =>
@@ -131,9 +131,9 @@ internal static class MetricLabels
             if (m.Unit is { Length: > 0 } unit && !m.IsLegacy) name += $" ({unit})";
             return m.IsLegacy ? name + " · older record" : name;
         }).ToArray();
-        // Add the source, then the local series number, only where names would otherwise repeat.
-        Disambiguate(names, i => catalog[i].Source is { Length: > 0 } source ? $" · {source}" : "");
-        Disambiguate(names, i => $" · #{catalog[i].SeriesId}");
+        // Put the distinguishing number where it survives a narrow picker.
+        Disambiguate(names, i => $"#{catalog[i].SeriesId} · {names[i]}" +
+            (catalog[i].Source is { Length: > 0 } source ? $" · {source}" : ""));
         return names;
     }
 
@@ -155,18 +155,18 @@ internal static class MetricLabels
         // The widget's own name comes first, so only an adapter is renamed when the service answers.
         var names = ids.Select(id => For(new(id), id.StartsWith("network.", StringComparison.Ordinal) ? metrics[id] : null, null)
             is var name && name != id ? name : metrics[id] ?? id).ToArray();
-        Disambiguate(names, i => $" · {ids[i]}");
+        Disambiguate(names, i => $"{names[i]} · {ids[i]}");
         var numeric = StringComparer.Create(CultureInfo.InvariantCulture, CompareOptions.NumericOrdering | CompareOptions.IgnoreCase);
         return ids.Zip(names).OrderBy(m => Array.IndexOf(Areas, m.First.Split('.')[0]) is >= 0 and var area ? area : Areas.Length)
             .ThenBy(m => m.Second, numeric).ToArray();
     }
 
-    private static void Disambiguate(string[] names, Func<int, string> suffix)
+    private static void Disambiguate(string[] names, Func<int, string> distinctName)
     {
         var repeated = names.GroupBy(n => n, StringComparer.Ordinal).Where(g => g.Count() > 1)
             .Select(g => g.Key).ToHashSet(StringComparer.Ordinal);
         for (var i = 0; i < names.Length; i++)
-            if (repeated.Contains(names[i])) names[i] += suffix(i);
+            if (repeated.Contains(names[i])) names[i] = distinctName(i);
     }
 
     private static string? Provider(string id)

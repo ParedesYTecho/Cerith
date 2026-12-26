@@ -1,6 +1,8 @@
 #nullable enable
 
 using System;
+using System.IO;
+using System.Linq;
 using Cerith.Core;
 using Cerith.Core.History;
 using Cerith.WidgetHost;
@@ -74,6 +76,43 @@ public sealed class MetricLabelsTests
     }
 
     [TestMethod]
+    [DataRow("gpu.0.usage", "LibreHardwareMonitor")]
+    [DataRow("ai.codex.quota.primary.remaining", "Codex.Usage.ReadOnly.v1")]
+    public void RefreshKeepsTheOriginalSeriesWhenASecondIdentityChangesItsLabel(string name, string source)
+    {
+        var dir = Directory.CreateTempSubdirectory("cerith-selection-");
+        try
+        {
+            var path = Path.Combine(dir.FullName, "history.db");
+            var at = DateTimeOffset.UnixEpoch;
+            void Record(double value)
+            {
+                using var store = HistoryStore.OpenWriter(path);
+                var sample = new MetricSnapshot(new(name), MetricValue.From(value), at,
+                    MetricState.Fresh, MetricConfidence.Measured, source)
+                { Scope = name.StartsWith("ai.", StringComparison.Ordinal) ? new MetricScope() : null };
+                Assert.AreEqual(1, store.Append([sample]).Written);
+            }
+
+            Record(30);
+            HistoryMetric selected;
+            using (var original = HistoryStore.OpenReader(path))
+                selected = original.ReadCatalog(true).Single();
+            Record(85);
+            using var reader = HistoryStore.OpenReader(path);
+            var catalog = reader.ReadCatalog(true);
+            var index = ImportedHistory.SeriesIndex(catalog, selected);
+            Assert.AreEqual(1, index);
+            StringAssert.StartsWith(MetricLabels.ForSeries(catalog)[index], $"#{selected.SeriesId} · ");
+            var point = reader.ReadRaw(selected.MetricId, at, at.AddMinutes(1), seriesId: catalog[index].SeriesId).Single();
+            Assert.AreEqual(30d, point.Value!.Value.AsDouble());
+            Assert.AreEqual(-1, ImportedHistory.SeriesIndex([catalog[0]], selected));
+            Assert.AreEqual(-1, ImportedHistory.SeriesIndex([selected with { IsLegacy = true }], selected));
+        }
+        finally { dir.Delete(recursive: true); }
+    }
+
+    [TestMethod]
     public void HistoryNamesAreReadableAndUnique()
     {
         HistoryMetric Series(long id, string metric, string? source, string? unit, int windowMinutes = 0, bool legacy = false) =>
@@ -88,8 +127,8 @@ public sealed class MetricLabelsTests
             Series(11, "game.fps.display", null, null, legacy: true)]);
         CollectionAssert.AreEqual(new[]
         {
-            "CPU (%)", "Codex · 5\u00a0h left (%)", "RAM (%) · GlobalMemoryStatusEx", "RAM (%) · LibreHardwareMonitor",
-            "FPS (legacy) · older record · #10", "FPS (legacy) · older record · #11"
+            "CPU (%)", "Codex · 5\u00a0h left (%)", "#8 · RAM (%) · GlobalMemoryStatusEx", "#9 · RAM (%) · LibreHardwareMonitor",
+            "#10 · FPS (legacy) · older record", "#11 · FPS (legacy) · older record"
         }, names);
     }
 }

@@ -10,6 +10,15 @@ namespace Cerith.WidgetHost;
 
 internal static class ImportedHistory
 {
+    // A new series can change both the label and the position of an existing one.
+    internal static int SeriesIndex(IReadOnlyList<HistoryMetric> catalog, HistoryMetric? selected)
+    {
+        if (selected is null) return DefaultSeriesIndex(catalog);
+        for (var i = 0; i < catalog.Count; i++)
+            if (catalog[i] == selected) return i;
+        return -1;
+    }
+
     // Never reveal a private balance by opening History. A user can still select it explicitly.
     internal static int DefaultSeriesIndex(IReadOnlyList<HistoryMetric> catalog)
     {
