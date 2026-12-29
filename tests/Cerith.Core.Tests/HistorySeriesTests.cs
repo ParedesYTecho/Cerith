@@ -32,6 +32,41 @@ public sealed class HistorySeriesTests
         new(Cpu, MetricValue.From(value), at, MetricState.Fresh, MetricConfidence.Measured);
 
     [TestMethod]
+    [DataRow(false, false)]
+    [DataRow(false, true)]
+    [DataRow(true, false)]
+    [DataRow(true, true)]
+    public void DelayedGapsOnOppositeSidesOfAReadingStaySeparate(bool reopen, bool newestFirst)
+    {
+        var first = new[] { Fresh(10, T0), Fresh(20, T0.AddMinutes(2)) };
+        if (reopen)
+        {
+            using var previous = HistoryStore.OpenWriter(DbPath);
+            previous.Append(first);
+        }
+
+        using var store = HistoryStore.OpenWriter(DbPath);
+        if (!reopen) store.Append(first);
+        MetricSnapshot Missing(int minute) =>
+            new(Cpu, null, T0.AddMinutes(minute), MetricState.Unavailable, MetricConfidence.Unknown);
+        store.Append([Missing(newestFirst ? 3 : 1)]);
+        store.Append([Missing(newestFirst ? 1 : 3), Missing(4), Fresh(30, T0.AddMinutes(5))]);
+
+        using var reader = HistoryStore.OpenReader(DbPath);
+        var rows = reader.ReadRaw(Cpu, T0, T0.AddMinutes(6));
+        CollectionAssert.AreEqual(new[] { 1, 3 },
+            rows.Where(r => r.State == MetricState.Unavailable).Select(r => r.At.Minute).ToArray());
+        var raw = reader.ReadSeries(Cpu, T0, T0.AddMinutes(6));
+        CollectionAssert.AreEqual(new[] { false, true, true }, raw.Points.Select(p => p.BreakBefore).ToArray());
+
+        store.Maintain(T0.AddHours(1), HistoryRetention.Default);
+        var minutes = reader.ReadSeries(Cpu, T0, T0.AddHours(3));
+        Assert.AreEqual(HistoryResolution.Minute, minutes.Resolution);
+        CollectionAssert.AreEqual(new[] { false, true, true }, minutes.Points.Select(p => p.BreakBefore).ToArray());
+        CollectionAssert.AreEqual(new[] { 10d, 20d, 30d }, minutes.Points.Select(p => p.Average).ToArray());
+    }
+
+    [TestMethod]
     public void ShortRangesUseRawFreshPointsAndSkipGaps()
     {
         using var store = HistoryStore.OpenWriter(DbPath);
