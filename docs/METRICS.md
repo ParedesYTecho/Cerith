@@ -215,6 +215,8 @@ Storage read/write throughput is deferred pending validation and source review. 
 
 ## M1 hardware diagnostics
 
+If LibreHardwareMonitor cannot open or return a complete, unambiguous inventory at startup, the service logs `hardware_discovery_failed` without device identifiers or exception text. With Hardware enabled, the independent Windows counters for CPU, frequency limit, RAM, uptime and battery still run. The local pipe and other granted sources can start. GPU, storage and network IDs stay unregistered for that run. Restart the service after resolving the discovery issue to rebuild the device list. Cerith does not request elevation or assign indices from a partial inventory.
+
 For CER-M8-002, a failed LHM inventory refresh after startup reports `Error` / `hardware_rediscovery_failed` without values for the registered GPU, storage and network metrics. CPU, RAM and uptime sampling continues. Network rates require two successful samples after the gap. This is covered by synthetic tests, not physical hotplug or standard-account validation.
 
 `system.battery.charge` is the charge remaining reported by Windows for the system,
