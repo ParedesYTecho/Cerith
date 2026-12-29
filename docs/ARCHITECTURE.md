@@ -175,7 +175,9 @@ Live [loss counters](METRICS.md#recorder-diagnostics) and health indicators bypa
 - `cerith.history.last_commit` is the UTC time sampled just after an append committed at least one accepted observation. Replays can count; this does not establish a new row, freshness of measurements or power-loss durability. It is unavailable until the first such commit of this run. Empty, rejected-only or failed batches and maintenance do not advance it.
 - `cerith.history.maintenance_failed` is unavailable before the first completed maintenance attempt, then true for failure or false for success. The recorder checks elapsed monotonic time for the hourly interval after success and the one-minute retry after failure. Retention cutoffs use UTC.
 
-An unreadable history directory or invalid catalog can disable recording while live telemetry continues. If opening the requested recorder failed, diagnostics report `history_disabled`, not zero loss. Restart the service after resolving the underlying issue. Tests use temporary databases with SQLite page limits, a second WAL connection and read-only fault injection. They do not prove physical disk, ACL, power-loss or sleep behavior.
+If opening the requested store fails with a Windows sharing or lock violation, the recorder retries on its normal loop after at least ten seconds of monotonic time. Each attempt goes through the same exclusive writer lease and catalog checks. Live telemetry continues. The recorder counts eligible observations missed while waiting and never queues them for replay. Recording starts with new observations once the store opens. Other failures, including denied access and invalid catalogs, still require a restart after the underlying issue is resolved.
+
+All four diagnostics report `history_disabled` without values until the store opens. Tests exercise a competing writer on a temporary database, SQLite page limits, a second WAL connection and read-only fault injection. They do not prove physical disk, ACL, power-loss or sleep behavior.
 
 ## Dependency direction
 

@@ -325,11 +325,11 @@ PresentMon v2.6.0 exposes separate Application, Displayed and Presented FPS metr
 
 ## Recorder diagnostics
 
-Enter `cerith.history.dropped` or `cerith.history.rejected` in a widget text row. These live Int64 counters report snapshots lost to a full queue or failed batch and snapshots refused by the store respectively. The recorder samples them independently every five seconds. They start over with the service and are excluded from recording to avoid counting their own traffic. They do not measure observations missed upstream or establish when data was last committed.
+Enter `cerith.history.dropped` or `cerith.history.rejected` in a widget text row. The first Int64 counter tracks observations missed while waiting for the writer lease, on queue overflow or when a batch fails. The second counts snapshots the store refused. The recorder samples them independently every five seconds. They start over with the service and are excluded from recording to avoid counting their own traffic. They do not measure observations missed upstream or establish when data was last committed.
 
 Two additional live [recording health indicators](ARCHITECTURE.md#history-store) share the same cadence and never enter the recording queue:
 
 - `cerith.history.last_commit` (DateTimeOffset): UTC after the most recent committed append with an accepted observation, including replays. Unavailable until then. This is not the time of the latest measurement.
 - `cerith.history.maintenance_failed` (Boolean): Unavailable until maintenance completes, then true if the latest attempt failed and false if it succeeded.
 
-If the requested store cannot open, the live service continues. All four diagnostics publish Error with `history_disabled` and no value. A directory access denial does not trigger an elevation request.
+If the requested store cannot open, the live service continues. All four diagnostics publish Error with `history_disabled` and no value. On a Windows sharing or lock violation the recorder [tries again after at least ten seconds](ARCHITECTURE.md#history-store). After recovery, the dropped counter includes missed observations from the wait. A directory access denial does not trigger a retry or elevation request.
