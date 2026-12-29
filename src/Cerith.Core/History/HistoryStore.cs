@@ -47,8 +47,9 @@ public sealed partial class HistoryStore : IDisposable
     private readonly SqliteHandle _db;
     private readonly SafeFileHandle? _writerLease;
     private readonly Dictionary<SeriesKey, (long Id, MetricValueKind Kind)> _metrics = new();
-    private readonly Dictionary<long, MetricState> _lastState = new();
+    private readonly Dictionary<long, (long At, MetricState State)> _lastState = new();
     private SqliteHandle.Statement? _insert;
+    private SqliteHandle.Statement? _latestSample;
     private bool _reloadAfterRollback;
 
     public static string DefaultPath => Path.Combine(
@@ -309,6 +310,8 @@ public sealed partial class HistoryStore : IDisposable
         {
             _insert?.Dispose();
             _insert = null;
+            _latestSample?.Dispose();
+            _latestSample = null;
             _db.Dispose();
             _writerLease?.Dispose();
         }
@@ -362,19 +365,20 @@ public sealed partial class HistoryStore : IDisposable
 
         var key = KeyFor(snapshot);
         var kind = hasValue ? snapshot.Value!.Value.Kind : MetricValueKind.None;
-        if (!Resolve(key, kind, out var metric)) return false;
+        if (!Resolve(key, kind, out var metric, out var created)) return false;
         seriesId = metric.Id;
-        if (!hasValue && _lastState.TryGetValue(seriesId, out var last) && last == snapshot.State)
+        var at = snapshot.ObservedAt.ToUnixTimeMilliseconds();
+        if (!hasValue && _lastState.TryGetValue(seriesId, out var last) && at >= last.At && last.State == snapshot.State)
         {
             compressed = true;
             return true;
         }
 
-        if (late && HasPrunedDetail(metric.Id, snapshot.ObservedAt.ToUnixTimeMilliseconds())) return false;
+        if (late && HasPrunedDetail(metric.Id, at)) return false;
 
         _insert!.Reset();
         _insert.Bind(1, metric.Id);
-        _insert.Bind(2, snapshot.ObservedAt.ToUnixTimeMilliseconds());
+        _insert.Bind(2, at);
         _insert.Bind(3, (long)snapshot.State);
         _insert.Bind(4, (long)snapshot.Confidence);
         switch (number)
@@ -387,8 +391,33 @@ public sealed partial class HistoryStore : IDisposable
         if (text is null) _insert.BindNull(6); else _insert.Bind(6, text);
         _insert.StepDone();
         changed = _db.RowChanged;
-        if (changed) _lastState[metric.Id] = snapshot.State;
+        if (changed)
+        {
+            if (created) _lastState[seriesId] = (at, snapshot.State);
+            else TrackLatestState(seriesId, at, snapshot.State);
+        }
         return true;
+    }
+
+    private void TrackLatestState(long seriesId, long at, MetricState state)
+    {
+        if (_lastState.TryGetValue(seriesId, out var latest))
+        {
+            if (at >= latest.At) _lastState[seriesId] = (at, state);
+            return;
+        }
+
+        // Only a missing value can start a run we would compress. Defer the lookup until then.
+        if (state is MetricState.Fresh or MetricState.Stale) return;
+
+        // After a restart, rollback or prune the first delivery may predate a retained row.
+        var row = _latestSample ??= _db.Prepare("SELECT at,state FROM sample WHERE metric=?1 ORDER BY at DESC LIMIT 1");
+        try
+        {
+            row.Bind(1, seriesId);
+            if (row.Step()) _lastState[seriesId] = (row.Int64(0), (MetricState)row.Int64(1));
+        }
+        finally { row.Reset(); }
     }
 
     private static bool TryEncode(MetricValue value, out object? number, out string? text)
