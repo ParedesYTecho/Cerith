@@ -522,6 +522,40 @@ public sealed class HardwareTelemetryProviderTests
     }
 
     [TestMethod]
+    public async Task StorageFreeSpaceRequiresOneValidUsageReadingFromTheSamePoll()
+    {
+        using var bus = new MetricBus(1);
+        var disk = new Device("disk", HardwareType.Storage);
+        using var provider = new HardwareTelemetryProvider(new MetricRegistry(), bus, () => [disk],
+            () => new CpuTimes(2, 0, 0, 0), () => [], new Clock(), Memory, UptimeMs);
+        var points = new Dictionary<string, MetricSnapshot>();
+        using var tap = bus.Tap(s => points.Add(s.MetricId.Value, s));
+
+        async Task Poll(float free, double? expected, MetricState usageState, params float[] readings)
+        {
+            points.Clear();
+            disk.Clear();
+            disk.Expose(new Load(disk, "Free Space", free, SensorType.Data));
+            disk.Expose(new Load(disk, "Total Space", 10, SensorType.Data));
+            foreach (var reading in readings) disk.Expose("Used Space", reading);
+            await provider.PublishNextAsync();
+            Assert.AreEqual(usageState, points["storage.0.usage"].State);
+            Assert.AreEqual(10_000_000_000d, points["storage.0.total.bytes"].Value!.Value.AsDouble());
+            var point = points["storage.0.free.bytes"];
+            Assert.AreEqual(expected.HasValue ? MetricState.Fresh : MetricState.Unavailable, point.State);
+            Assert.AreEqual(expected, point.Value?.AsDouble());
+        }
+
+        await Poll(0, 0, MetricState.Fresh, 100);
+        await Poll(0, null, MetricState.Unavailable);
+        await Poll(0, null, MetricState.Error, float.NaN);
+        await Poll(11, null, MetricState.Error, -10);
+        await Poll(0, null, MetricState.Error, 101);
+        await Poll(0, null, MetricState.Error, 100, 25);
+        await Poll(2, 2_000_000_000d, MetricState.Fresh, 80);
+    }
+
+    [TestMethod]
     public async Task FailedRediscoveryDoesNotInterruptIndependentCounters()
     {
         using var bus = new MetricBus(1);
@@ -796,10 +830,10 @@ public sealed class HardwareTelemetryProviderTests
         }
     }
 
-    private sealed class Load(IHardware device, string name, float load) : ISensor
+    private sealed class Load(IHardware device, string name, float load, SensorType type = SensorType.Load) : ISensor
     {
         public string Name { get; set; } = name;
-        public SensorType SensorType => SensorType.Load;
+        public SensorType SensorType => type;
         public float? Value => load;
         public IHardware Hardware => device;
         public Identifier Identifier => new(device.Identifier, Name);

@@ -181,8 +181,9 @@ public sealed partial class HistoryStore
     }
 
     // Kind stays fixed within one identity, including when its first observations had no value.
-    private bool Resolve(SeriesKey key, MetricValueKind kind, out (long Id, MetricValueKind Kind) metric)
+    private bool Resolve(SeriesKey key, MetricValueKind kind, out (long Id, MetricValueKind Kind) metric, out bool created)
     {
+        created = false;
         if (_metrics.TryGetValue(key, out metric))
         {
             if (kind == MetricValueKind.None || metric.Kind == kind) return true;
@@ -204,6 +205,7 @@ public sealed partial class HistoryStore
         insert.Bind(5, key.Scope);
         insert.Bind(6, key.WindowTicks);
         insert.StepDone();
+        created = true;
         metric = (_db.ScalarInt64("SELECT last_insert_rowid()")!.Value, kind);
         _metrics[key] = metric;
         return true;

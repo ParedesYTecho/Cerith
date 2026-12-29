@@ -22,6 +22,23 @@ The live overview measurements used the same two processes. Window visibility an
 
 On 2026-12-12, two framework-dependent win-x64 Release publishes to empty folders with Windows App SDK 2.7.2 measured 87,619,053 bytes in 77 files with the umbrella package and 42,900,437 bytes in 62 files with WinUI and Runtime (D-037). The latter folder was 51.0% smaller. The files include both executables, symbols, XAML resources and notices. This measures uncompressed file lengths, excluding installed frameworks. Memory and startup need separate tests.
 
+### History gap tracking, 2026-12-29
+
+On Windows x64, a Release .NET 10 probe compared the Core at `eabbcdf` with timestamp-aware gap tracking. Each file received 128 numeric series and 33 batches one second apart in observation time. After the initial batch, two of every eight batches were Unavailable. Each series retained 29 rows in the measured interval. The reopen case seeded one earlier value per series and closed the writer before the same workload.
+
+Six process pairs alternated order with tiered compilation disabled. Each process discarded three warmups per case and measured eight files per case. The table shows medians across 48 files per version. File opening is outside the timings.
+
+| Local SQLite workload | Baseline | Gap tracking |
+| --- | ---: | ---: |
+| New file, first append | 1.112 ms | 1.082 ms |
+| New file, mean per append over the next 32 batches | 1.292 ms | 1.298 ms |
+| Reopened file, first append | 0.655 ms | 0.642 ms |
+| Reopened file, mean per append over the next 32 batches | 1.359 ms | 1.368 ms |
+| New file, managed bytes allocated on the writer thread over those 32 batches | 112,128 | 112,128 |
+| Reopened file, managed bytes over those 32 batches | 112,128 | 125,320 |
+
+An existing series needs one indexed lookup on its first missing state after a cache clear. Reusing the prepared statement reduced managed allocations over the 32 batches from 160,880 to 125,320 bytes in the reopen case. These short append measurements do not establish a speedup or a budget for a full day.
+
 ### Earlier findings worth retaining
 
 - M4-002 bare WinUI control, five 12-second runs after eight seconds of warm-up, median visible working set 108.2 MiB and private bytes 132.35 MiB. Keep a single UI process and measure the incremental cost of each surface.
