@@ -120,6 +120,7 @@ internal sealed class HardwareTelemetryProvider : IDisposable
             {
                 var disk = storage[index];
                 var prefix = $"storage.{index}";
+                // Validate usage before free space, which depends on it in this poll.
                 Add(disk, $"{prefix}.usage", $"Storage {index} Usage", "percentage", "%", MetricValueKind.Double,
                     SensorType.Load, "Used Space");
                 Add(disk, $"{prefix}.total.bytes", $"Storage {index} Total", "bytes", "B", MetricValueKind.Double,
@@ -254,6 +255,7 @@ internal sealed class HardwareTelemetryProvider : IDisposable
                 };
             }
             var observedAt = _clock.GetUtcNow();
+            var hasValidUsage = false;
             foreach (var binding in group)
             {
                 var state = MetricState.Unavailable;
@@ -274,7 +276,7 @@ internal sealed class HardwareTelemetryProvider : IDisposable
                     }
                     // LHM 0.9.6 turns missing TotalFreeSize into a Free Space value of zero.
                     var freeSpaceKnown = !binding.Descriptor.Id.Value.EndsWith(".free.bytes", StringComparison.Ordinal) ||
-                        sensors.Any(s => s.SensorType == SensorType.Load && s.Name == "Used Space" && s.Value.HasValue);
+                        hasValidUsage;
                     if (freeSpaceKnown && error is null && match?.Value is float reading)
                     {
                         var positive = binding.Hardware.HardwareType == HardwareType.Storage &&
@@ -292,6 +294,8 @@ internal sealed class HardwareTelemetryProvider : IDisposable
                 }
                 catch (Exception) when (!cancellationToken.IsCancellationRequested) { error = "sensor_read_failed"; }
                 if (error is not null) state = MetricState.Error;
+                if (binding.Type == SensorType.Load && binding.Name == "Used Space")
+                    hasValidUsage = state == MetricState.Fresh;
                 await Publish(binding.Descriptor.Id, value, state, HardwareSource, error, observedAt, diagnostics, cancellationToken);
             }
         }
