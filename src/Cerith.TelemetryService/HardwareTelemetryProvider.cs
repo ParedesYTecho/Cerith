@@ -68,13 +68,35 @@ internal sealed class HardwareTelemetryProvider : IDisposable
         _readMemory = readMemory ?? ReadMemory;
         _readUptimeMs = readUptimeMs ?? GetTickCount64;
         _readInterfaces = readInterfaces ?? NetworkInterface.GetAllNetworkInterfaces;
+        _discover = discover ?? (() => _computer.Hardware);
+        IHardware[] gpus, storage;
         try
         {
             if (discover is null) _computer.Open();
-            _discover = discover ?? (() => _computer.Hardware);
+            var hardware = _discover().ToArray();
+            gpus = OrderByIdentifier(hardware.Where(h => h.HardwareType is
+                HardwareType.GpuAmd or HardwareType.GpuNvidia or HardwareType.GpuIntel));
+            storage = OrderByIdentifier(hardware.Where(h => h.HardwareType == HardwareType.Storage));
+            _network = OrderByIdentifier(hardware.Where(h => h.HardwareType == HardwareType.Network))
+                .Select((nic, index) => new NetworkCounters(nic, index)).ToArray();
+            Discovered = (hardware.Count(h => h.HardwareType == HardwareType.Cpu), gpus.Length, storage.Length, _network.Length);
+        }
+        catch (Exception error)
+        {
+            CloseComputer();
+            if (!RecoverableDiscoveryError(error)) throw;
+            // Device indices belong to a complete startup inventory. Never publish a partial
+            // list or bind devices that appear later to the indices of an earlier run.
+            Console.Error.WriteLine("Hardware: hardware_discovery_failed. Using Windows counters until restart.");
+            _discover = static () => [];
+            gpus = [];
+            storage = [];
+            _network = [];
+        }
+
+        try
+        {
             var bindings = new List<(IHardware, MetricDescriptor, SensorType, string?)>();
-            var hardware = _discover();
-            var cpus = hardware.Count(h => h.HardwareType == HardwareType.Cpu);
             if (!registry.TryRegister(_total))
                 throw new InvalidOperationException($"Metric registration failed: {_total.Id}");
             if (_readCpuFrequencyLimit is not null && !registry.TryRegister(_cpuFrequencyLimit))
@@ -82,13 +104,6 @@ internal sealed class HardwareTelemetryProvider : IDisposable
 
             if (_readBattery is not null && !registry.TryRegister(_battery))
                 throw new InvalidOperationException($"Metric registration failed: {_battery.Id}");
-
-            var gpus = hardware
-                .Where(h => h.HardwareType is HardwareType.GpuAmd or HardwareType.GpuNvidia or HardwareType.GpuIntel)
-                .OrderBy(h => h.Identifier.ToString(), StringComparer.Ordinal)
-                .ToArray();
-            if (gpus.Select(h => h.Identifier.ToString()).Distinct(StringComparer.Ordinal).Count() != gpus.Length)
-                throw new InvalidOperationException("Duplicate GPU identifiers.");
 
             for (var index = 0; index < gpus.Length; index++)
             {
@@ -108,15 +123,6 @@ internal sealed class HardwareTelemetryProvider : IDisposable
                     SensorType.Fan, null);
             }
 
-            var storage = hardware.Where(h => h.HardwareType == HardwareType.Storage)
-                .OrderBy(h => h.Identifier.ToString(), StringComparer.Ordinal).ToArray();
-            var network = hardware.Where(h => h.HardwareType == HardwareType.Network)
-                .OrderBy(h => h.Identifier.ToString(), StringComparer.Ordinal).ToArray();
-            Discovered = (cpus, gpus.Length, storage.Length, network.Length);
-            if (storage.Select(h => h.Identifier.ToString()).Distinct(StringComparer.Ordinal).Count() != storage.Length ||
-                network.Select(h => h.Identifier.ToString()).Distinct(StringComparer.Ordinal).Count() != network.Length)
-                throw new InvalidOperationException("Duplicate storage or network identifiers.");
-
             for (var index = 0; index < storage.Length; index++)
             {
                 var disk = storage[index];
@@ -130,7 +136,6 @@ internal sealed class HardwareTelemetryProvider : IDisposable
                     SensorType.Data, "Free Space");
             }
 
-            _network = network.Select((nic, index) => new NetworkCounters(nic, index)).ToArray();
             _sensors = bindings.ToArray();
             _memory =
             [
@@ -159,9 +164,18 @@ internal sealed class HardwareTelemetryProvider : IDisposable
         }
         catch
         {
-            _computer.Close();
+            CloseComputer();
             throw;
         }
+    }
+
+    private static IHardware[] OrderByIdentifier(IEnumerable<IHardware> devices)
+    {
+        var ordered = new SortedDictionary<string, IHardware>(StringComparer.Ordinal);
+        foreach (var device in devices)
+            if (!ordered.TryAdd(device.Identifier.ToString(), device))
+                throw new InvalidOperationException("Duplicate hardware identifiers.");
+        return [.. ordered.Values];
     }
 
     public async ValueTask<HardwareDiagnosticSummary> PublishNextAsync(CancellationToken cancellationToken = default)
@@ -429,7 +443,19 @@ internal sealed class HardwareTelemetryProvider : IDisposable
         diagnostics.Record(snapshot);
     }
 
-    public void Dispose() => _computer.Close();
+    public void Dispose() => CloseComputer();
+
+    private static bool RecoverableDiscoveryError(Exception error) =>
+        error is not (OperationCanceledException or OutOfMemoryException or AccessViolationException);
+
+    private void CloseComputer()
+    {
+        try { _computer.Close(); }
+        catch (Exception error) when (RecoverableDiscoveryError(error))
+        {
+            Console.Error.WriteLine("Hardware: hardware_close_failed.");
+        }
+    }
 
     private static (ulong TotalPhysical, ulong AvailablePhysical)? ReadMemory()
     {

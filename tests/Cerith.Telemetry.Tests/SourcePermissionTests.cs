@@ -186,6 +186,49 @@ public sealed class SourcePermissionTests
     }
 
     [TestMethod]
+    public async Task InitialHardwareDiscoveryFailureStillStartsWindowsCountersAndOtherGrantedSources()
+    {
+        var policy = SourcePermissions.Load(_local).Save(["hardware", "opencode-activity"]);
+        using var stop = new CancellationTokenSource(TimeSpan.FromSeconds(5));
+        using var bus = new MetricBus(1);
+        var registry = new MetricRegistry();
+        var samples = new Dictionary<string, MetricSnapshot>();
+        using var tap = bus.Tap(s => samples[s.MetricId.Value] = s);
+        var discoveryAttempts = 0;
+        var ipcStarted = false;
+        var activityStarted = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var pending = Task.Delay(Timeout.InfiniteTimeSpan, stop.Token);
+        var sources = new ServiceSources(
+            History: () => throw new AssertFailedException("History was not granted."),
+            Hardware: () => new HardwareTelemetryProvider(registry, bus, () =>
+            {
+                discoveryAttempts++;
+                throw new UnauthorizedAccessException("synthetic inventory error");
+            }, readCpu: () => null, readMemory: () => (4096UL, 1024UL), readUptimeMs: () => 60000,
+                readCpuFrequencyLimit: () => (2800d, null), readBattery: () => (0, 37)),
+            Gaming: () => throw new AssertFailedException("Unexpected grant."),
+            Server: () => { ipcStarted = true; return pending; },
+            Ai: new Dictionary<string, Func<Task>>
+            {
+                ["opencode-activity"] = () => { activityStarted.TrySetResult(); return pending; }
+            });
+
+        var running = Program.RunSourcesAsync(sources, policy, registry, bus, stop);
+        var started = await Task.WhenAny(running, activityStarted.Task);
+        await stop.CancelAsync();
+        await running.WaitAsync(TimeSpan.FromSeconds(5));
+        Assert.AreSame(activityStarted.Task, started);
+        Assert.IsTrue(ipcStarted);
+        Assert.AreEqual(1, discoveryAttempts);
+        Assert.AreEqual(75d, samples["ram.usage"].Value!.Value.AsDouble());
+        Assert.AreEqual(60L, samples["system.uptime.seconds"].Value!.Value.AsInt64());
+        Assert.AreEqual(2800d, samples["cpu.clock.limit.windows.min"].Value!.Value.AsDouble());
+        Assert.AreEqual(37d, samples["system.battery.charge"].Value!.Value.AsDouble());
+        Assert.IsFalse(registry.GetSnapshot().Any(d => d.Id.Value.StartsWith("gpu.", StringComparison.Ordinal) ||
+            d.Id.Value.StartsWith("storage.", StringComparison.Ordinal) || d.Id.Value.StartsWith("network.", StringComparison.Ordinal)));
+    }
+
+    [TestMethod]
     [DataRow(false)]
     [DataRow(true)]
     public async Task WindowsFrequencyAndBatteryRespectTheHardwareGrant(bool granted)
