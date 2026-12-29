@@ -2,6 +2,7 @@
 
 using System;
 using System.Collections.Generic;
+using System.IO;
 using System.Threading;
 using System.Threading.Channels;
 using System.Threading.Tasks;
@@ -22,9 +23,11 @@ internal sealed class HistoryRecorder : IDisposable
     private static readonly MetricId MaintenanceFailedId = new("cerith.history.maintenance_failed");
     private static readonly TimeSpan MaintenanceInterval = TimeSpan.FromHours(1);
     private static readonly TimeSpan MaintenanceRetry = TimeSpan.FromMinutes(1);
+    private static readonly TimeSpan WriterRetry = TimeSpan.FromSeconds(10);
     private const int BatchLimit = 1024;
 
-    private readonly HistoryStore _store;
+    private volatile HistoryStore? _store;
+    private Func<HistoryStore>? _retryOpen;
     private readonly TimeProvider _clock;
     private long _maintenanceTimestamp;
     private readonly HistoryRetention _retention;
@@ -36,11 +39,28 @@ internal sealed class HistoryRecorder : IDisposable
     private long _lastCommitTicks;
     private volatile int _maintenanceFailed = -1; // No completed attempt yet.
 
-    internal HistoryRecorder(MetricBus bus, HistoryStore store, HistoryRetention retention, TimeSpan flushInterval, int capacity,
-        TimeProvider? clock = null)
+    internal static (HistoryStore? Store, bool Busy) OpenStore(Func<HistoryStore> open)
+    {
+        try { return (open(), false); }
+        // Only Windows sharing and lock violations indicate an owner that can go away.
+        catch (IOException error) when ((uint)error.HResult is 0x80070020 or 0x80070021)
+        {
+            return (null, true);
+        }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException or InvalidDataException or NotSupportedException)
+        {
+            Console.Error.WriteLine("History disabled: store could not be opened; existing file preserved.");
+            return (null, false);
+        }
+    }
+
+    internal HistoryRecorder(MetricBus bus, HistoryStore? store, HistoryRetention retention, TimeSpan flushInterval, int capacity,
+        TimeProvider? clock = null, Func<HistoryStore>? retryOpen = null)
     {
         _store = store;
         _clock = clock ?? TimeProvider.System;
+        _retryOpen = retryOpen;
+        if (store is null) _maintenanceTimestamp = _clock.GetTimestamp();
         _retention = retention;
         _flushInterval = flushInterval;
         _queue = Channel.CreateBounded<MetricSnapshot>(new BoundedChannelOptions(capacity)
@@ -56,18 +76,19 @@ internal sealed class HistoryRecorder : IDisposable
                 snapshot.MetricId == LastCommitId || snapshot.MetricId == MaintenanceFailedId) return;
             // A Desktop organization is not an account. Even unavailable rows must not create a series.
             if (ClaudeDesktopUsage.Matches(snapshot.MetricId)) return;
-            if (!_queue.Writer.TryWrite(snapshot)) Interlocked.Increment(ref _dropped);
+            // Never replay observations from an interval that another writer may have recorded.
+            if (_store is null || !_queue.Writer.TryWrite(snapshot)) Interlocked.Increment(ref _dropped);
         });
     }
 
-    /// <summary>Snapshots lost because the queue was full or a batch failed to write.</summary>
+    /// <summary>Snapshots lost while waiting for the writer, to queue overflow or to a failed batch.</summary>
     internal long Dropped => Interlocked.Read(ref _dropped);
 
     /// <summary>Snapshots the store refused (non-finite, oversized, or a value kind that changed).</summary>
     internal long Rejected => Interlocked.Read(ref _rejected);
 
     // A slow diagnostics subscriber must never hold up a database flush.
-    internal static async Task ReportLossAsync(HistoryRecorder? recorder, MetricRegistry registry, MetricBus bus,
+    internal static async Task ReportLossAsync(HistoryRecorder? requested, MetricRegistry registry, MetricBus bus,
         CancellationToken cancellationToken)
     {
         if (!registry.TryRegister(new(DroppedId, "History drops", "counter", MetricValueKind.Int64, unit: "samples")) ||
@@ -77,8 +98,11 @@ internal sealed class HistoryRecorder : IDisposable
             throw new InvalidOperationException("History diagnostics already registered.");
 
         using var timer = new PeriodicTimer(TimeSpan.FromSeconds(5));
+        HistoryRecorder? recorder;
         do
         {
+            // Use one state for all four diagnostics even if the lease arrives during publication.
+            recorder = requested?._store is null ? null : requested;
             await Publish(DroppedId, recorder is null ? null : MetricValue.From(recorder.Dropped));
             await Publish(RejectedId, recorder is null ? null : MetricValue.From(recorder.Rejected));
             var ticks = recorder is null ? 0 : Interlocked.Read(ref recorder._lastCommitTicks);
@@ -102,9 +126,12 @@ internal sealed class HistoryRecorder : IDisposable
         {
             while (true)
             {
+                cancellationToken.ThrowIfCancellationRequested();
                 MaintainIfDue();
+                if (_store is null && _retryOpen is null) return;
 
                 await Task.Delay(_flushInterval, cancellationToken).ConfigureAwait(false);
+                if (_store is null) continue;
                 Flush();
                 var dropped = Dropped;
                 if (dropped != reportedDropped)
@@ -122,6 +149,7 @@ internal sealed class HistoryRecorder : IDisposable
 
     internal void Flush()
     {
+        if (_store is not { } store) return;
         // Take a finite budget before reading: producers can refill a bounded channel indefinitely.
         var remaining = _queue.Reader.Count;
         if (remaining == 0) return;
@@ -136,7 +164,7 @@ internal sealed class HistoryRecorder : IDisposable
 
             try
             {
-                var result = _store.Append(batch);
+                var result = store.Append(batch);
                 if (result.Written > 0) Interlocked.Exchange(ref _lastCommitTicks, _clock.GetUtcNow().UtcTicks);
                 if (result.Rejected > 0) Interlocked.Add(ref _rejected, result.Rejected);
             }
@@ -151,6 +179,17 @@ internal sealed class HistoryRecorder : IDisposable
 
     internal void MaintainIfDue()
     {
+        if (_store is null)
+        {
+            if (_retryOpen is null || _clock.GetElapsedTime(_maintenanceTimestamp) < WriterRetry) return;
+            var (store, busy) = OpenStore(_retryOpen);
+            _maintenanceTimestamp = _clock.GetTimestamp();
+            if (!busy) _retryOpen = null;
+            if (store is null) return;
+            _store = store;
+            Console.Error.WriteLine("History: acquired writer lease; recording started.");
+        }
+
         // UTC determines retention, not whether a retry is due after a wall-clock correction.
         var interval = _maintenanceFailed == 1 ? MaintenanceRetry : MaintenanceInterval;
         if (_maintenanceFailed >= 0 && _clock.GetElapsedTime(_maintenanceTimestamp) < interval) return;
@@ -175,6 +214,6 @@ internal sealed class HistoryRecorder : IDisposable
         Flush();
         // A failed final batch can leave unattempted entries in the now closed channel.
         while (_queue.Reader.TryRead(out _)) Interlocked.Increment(ref _dropped);
-        _store.Dispose();
+        _store?.Dispose();
     }
 }
