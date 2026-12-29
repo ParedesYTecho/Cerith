@@ -18,7 +18,8 @@ internal sealed class HardwareTelemetryProvider : IDisposable
     private const string HardwareSource = "LibreHardwareMonitor";
     private const string MemorySource = "GlobalMemoryStatusEx";
     private const string VramUsed = "GPU Memory Used";
-    private static readonly bool KnownAmdVramSetter =
+    private const string VramTotal = "GPU Memory Total";
+    private static readonly bool KnownAmdSetter =
         typeof(ISensor).Assembly.GetCustomAttribute<AssemblyInformationalVersionAttribute>()?.InformationalVersion
             == "0.9.6+3d331e3370efb858411f19511373eff65a218701";
     private const double Mebibyte = 1024d * 1024d;
@@ -117,7 +118,7 @@ internal sealed class HardwareTelemetryProvider : IDisposable
                 Add(gpu, $"{prefix}.vram.used.bytes", $"GPU {index} VRAM Used", "bytes", "B", MetricValueKind.Double,
                     SensorType.SmallData, VramUsed);
                 Add(gpu, $"{prefix}.vram.total.bytes", $"GPU {index} VRAM Total", "bytes", "B", MetricValueKind.Double,
-                    SensorType.SmallData, "GPU Memory Total");
+                    SensorType.SmallData, VramTotal);
                 Add(gpu, $"{prefix}.fan.rpm", $"GPU {index} Fan", "rate", "RPM", MetricValueKind.Double,
                     SensorType.Fan, null);
             }
@@ -126,6 +127,7 @@ internal sealed class HardwareTelemetryProvider : IDisposable
             {
                 var disk = storage[index];
                 var prefix = $"storage.{index}";
+                // Validate usage before free space, which depends on it in this poll.
                 Add(disk, $"{prefix}.usage", $"Storage {index} Usage", "percentage", "%", MetricValueKind.Double,
                     SensorType.Load, "Used Space");
                 Add(disk, $"{prefix}.total.bytes", $"Storage {index} Total", "bytes", "B", MetricValueKind.Double,
@@ -248,13 +250,13 @@ internal sealed class HardwareTelemetryProvider : IDisposable
         {
             string? refreshError = discoveryError;
             ISensor[] sensors = [];
-            ISensor? amdVram = null;
+            AmdUpdates amdUpdates = default;
             try
             {
                 if (present.Contains(group.Key))
                 {
                     if (group.Key.HardwareType == HardwareType.GpuAmd)
-                        amdVram = MarkAmdVram(group.Key);
+                        amdUpdates = AmdUpdates.Begin(group.Key);
                     group.Key.Update();
                     sensors = group.Key.Sensors;
                 }
@@ -268,6 +270,7 @@ internal sealed class HardwareTelemetryProvider : IDisposable
                 };
             }
             var observedAt = _clock.GetUtcNow();
+            var hasValidUsage = false;
             foreach (var binding in group)
             {
                 var state = MetricState.Unavailable;
@@ -288,7 +291,7 @@ internal sealed class HardwareTelemetryProvider : IDisposable
                     }
                     // LHM 0.9.6 turns missing TotalFreeSize into a Free Space value of zero.
                     var freeSpaceKnown = !binding.Descriptor.Id.Value.EndsWith(".free.bytes", StringComparison.Ordinal) ||
-                        sensors.Any(s => s.SensorType == SensorType.Load && s.Name == "Used Space" && s.Value.HasValue);
+                        hasValidUsage;
                     if (freeSpaceKnown && error is null && match?.Value is float reading)
                     {
                         var positive = binding.Hardware.HardwareType == HardwareType.Storage &&
@@ -296,8 +299,7 @@ internal sealed class HardwareTelemetryProvider : IDisposable
                         if (!TryNormalize(binding.Hardware.HardwareType, binding.Type, reading, positive, out var normalized))
                             error = binding.Type == SensorType.Load ? "invalid_percentage" : "invalid_reading";
                         else if (binding.Hardware.HardwareType != HardwareType.GpuAmd ||
-                            binding.Type != SensorType.SmallData || binding.Name != VramUsed ||
-                            (ReferenceEquals(match, amdVram) && match.Min == reading))
+                            binding.Name == VramTotal || amdUpdates.WasAssigned(match))
                         {
                             value = MetricValue.From(normalized);
                             state = MetricState.Fresh;
@@ -306,6 +308,8 @@ internal sealed class HardwareTelemetryProvider : IDisposable
                 }
                 catch (Exception) when (!cancellationToken.IsCancellationRequested) { error = "sensor_read_failed"; }
                 if (error is not null) state = MetricState.Error;
+                if (binding.Type == SensorType.Load && binding.Name == "Used Space")
+                    hasValidUsage = state == MetricState.Fresh;
                 await Publish(binding.Descriptor.Id, value, state, HardwareSource, error, observedAt, diagnostics, cancellationToken);
             }
         }
@@ -362,25 +366,53 @@ internal sealed class HardwareTelemetryProvider : IDisposable
                 source, error, at, diagnostics, cancellationToken);
     }
 
-    // On ADL failure LHM keeps the old Value. Its pinned setter restores Min even for an
-    // identical finite assignment. Cerith owns this sensor and never uses its session minimum.
-    private static ISensor? MarkAmdVram(IHardware gpu)
+    // The pinned LHM setter assigns Min on every first finite reading after ResetMin.
+    // Overdrive and PMLog can both write the same sensor in one refresh. The last
+    // value is authoritative, even when an earlier write set a lower minimum.
+    private readonly record struct AmdUpdates(ISensor? Load, ISensor? Temperature, ISensor? Clock,
+        ISensor? Fan, ISensor? Vram)
     {
-        if (!KnownAmdVramSetter) return null;
-        try
+        internal static AmdUpdates Begin(IHardware gpu)
         {
-            ISensor? used = null;
-            foreach (var sensor in gpu.Sensors)
+            if (!KnownAmdSetter) return default;
+            ISensor[] sensors;
+            try { sensors = gpu.Sensors; }
+            catch (Exception) { return default; }
+            return new(Mark(SensorType.Load, "GPU Core"), Mark(SensorType.Temperature, "GPU Core"),
+                Mark(SensorType.Clock, "GPU Core"), Mark(SensorType.Fan, "GPU Fan"), Mark(SensorType.SmallData, VramUsed));
+
+            ISensor? Mark(SensorType type, string name)
             {
-                if (sensor.SensorType != SensorType.SmallData || sensor.Name != VramUsed) continue;
-                if (used is not null || sensor.Index != 0 || !ReferenceEquals(sensor.Hardware, gpu) ||
-                    sensor.GetType().Assembly != typeof(ISensor).Assembly) return null;
-                used = sensor;
+                try
+                {
+                    ISensor? match = null;
+                    foreach (var sensor in sensors)
+                    {
+                        if (sensor.SensorType != type || sensor.Name != name) continue;
+                        if (match is not null || sensor.Index != 0 || !ReferenceEquals(sensor.Hardware, gpu) ||
+                            sensor.GetType().Assembly != typeof(ISensor).Assembly) return null;
+                        match = sensor;
+                    }
+                    match?.ResetMin();
+                    return match?.Min is null ? match : null;
+                }
+                catch (Exception) { return null; }
             }
-            used?.ResetMin();
-            return used?.Min is null ? used : null;
         }
-        catch (Exception) { return null; }
+
+        internal bool WasAssigned(ISensor sensor)
+        {
+            var marked = sensor.SensorType switch
+            {
+                SensorType.Load => Load,
+                SensorType.Temperature => Temperature,
+                SensorType.Clock => Clock,
+                SensorType.Fan => Fan,
+                SensorType.SmallData => Vram,
+                _ => null
+            };
+            return ReferenceEquals(sensor, marked) && sensor.Min.HasValue;
+        }
     }
 
     internal static bool TryNormalize(HardwareType hardwareType, SensorType type, float reading, bool positive, out double value)

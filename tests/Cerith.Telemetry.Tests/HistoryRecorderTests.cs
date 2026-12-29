@@ -241,6 +241,46 @@ public sealed class HistoryRecorderTests
     }
 
     [TestMethod]
+    public async Task BusyWriterRecoversWithoutReplayingTheOtherWritersInterval()
+    {
+        var path = Path.Combine(_dir, "history.db");
+        var at = DateTimeOffset.UtcNow.AddMinutes(-1);
+        using var bus = new MetricBus(1);
+        using var owner = HistoryStore.OpenWriter(path);
+        owner.Append([Sample(1, at)]);
+        var clock = new Clock();
+        var attempts = 0;
+        using var recorder = Program.OpenHistory(bus, () =>
+        {
+            attempts++;
+            return HistoryStore.OpenWriter(path);
+        }, clock);
+        Assert.IsNotNull(recorder, "The service needs a recovery path after a startup sharing violation.");
+        await bus.PublishAsync(Sample(2, at.AddSeconds(1)));
+        var blocked = await ReadCounters(recorder, bus);
+        Assert.IsTrue(blocked.All(s => s.State == MetricState.Error && s.Value is null && s.ErrorCode == "history_disabled"));
+
+        clock.Milliseconds = 10_000;
+        recorder.MaintainIfDue();
+        Assert.AreEqual(2, attempts);
+        owner.Dispose();
+        clock.Milliseconds = 19_999;
+        recorder.MaintainIfDue();
+        Assert.AreEqual(2, attempts);
+        clock.Milliseconds++;
+        recorder.MaintainIfDue();
+        Assert.AreEqual(3, attempts);
+        await bus.PublishAsync(Sample(3, at.AddSeconds(2)));
+        recorder.Flush();
+        using var reader = HistoryStore.OpenReader(path);
+        var rows = reader.ReadRaw(Cpu, at, at.AddMinutes(1));
+        CollectionAssert.AreEqual(new[] { 1d, 3d }, rows.Select(r => r.Value!.Value.AsDouble()).ToArray());
+        var recovered = await ReadCounters(recorder, bus);
+        Assert.AreEqual(1L, recovered.Single(s => s.MetricId.Value == "cerith.history.dropped").Value!.Value.AsInt64());
+        Assert.AreEqual(MetricState.Fresh, recovered.Single(s => s.MetricId.Value == "cerith.history.last_commit").State);
+    }
+
+    [TestMethod]
     public void DeniedHistoryDirectoryDoesNotAbortServiceStartup()
     {
         using var bus = new MetricBus(1);

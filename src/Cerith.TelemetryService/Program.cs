@@ -283,18 +283,13 @@ internal static class Program
         Console.WriteLine("TelemetryService stopped.");
     }
 
-    internal static HistoryRecorder? OpenHistory(MetricBus bus, Func<HistoryStore> open)
+    internal static HistoryRecorder? OpenHistory(MetricBus bus, Func<HistoryStore> open, TimeProvider? clock = null)
     {
-        try
-        {
-            var store = open();
-            return new HistoryRecorder(bus, store, HistoryRetention.Default, TimeSpan.FromSeconds(2), 16384);
-        }
-        catch (Exception error) when (error is IOException or UnauthorizedAccessException or InvalidDataException or NotSupportedException)
-        {
-            Console.Error.WriteLine("History disabled: store could not be opened; existing file preserved.");
-            return null;
-        }
+        var (store, busy) = HistoryRecorder.OpenStore(open);
+        if (store is null && !busy) return null;
+        if (busy) Console.Error.WriteLine("History: store in use; waiting for the writer lease.");
+        return new HistoryRecorder(bus, store, HistoryRetention.Default, TimeSpan.FromSeconds(2), 16384, clock,
+            retryOpen: busy ? open : null);
     }
 
     internal static async Task KeepServiceAliveAfterProviderExitAsync(Func<Task> startProvider, string providerId,
