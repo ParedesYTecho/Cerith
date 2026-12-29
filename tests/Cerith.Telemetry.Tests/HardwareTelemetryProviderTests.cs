@@ -149,20 +149,65 @@ public sealed class HardwareTelemetryProviderTests
         Assert.AreEqual(MetricState.Fresh, cpu[1].State);
     }
 
-    private static (ISensor Sensor, Action<float> Report) VramSensor(Device gpu, bool capacity = false)
+    private static (ISensor Sensor, Action<float> Report) VramSensor(Device gpu, bool capacity = false) =>
+        GpuSensor(gpu, SensorType.SmallData, capacity ? "GPU Memory Total" : "GPU Memory Used", capacity ? 2 : 0);
+
+    private static (ISensor Sensor, Action<float> Report) GpuSensor(Device gpu, SensorType kind, string name, int index = 0)
     {
         // Exercise the real Sensor setter without opening Computer, a driver or the AMD provider.
         var assembly = typeof(ISensor).Assembly;
         var type = assembly.GetType("LibreHardwareMonitor.Hardware.Sensor", throwOnError: true)!;
-        var index = capacity ? 2 : 0;
-        var name = capacity ? "GPU Memory Total" : "GPU Memory Used";
-        var key = new Identifier(gpu.Identifier, "smalldata",
+        var key = new Identifier(gpu.Identifier, kind.ToString().ToLowerInvariant(),
             index.ToString(System.Globalization.CultureInfo.InvariantCulture), "values");
-        var sensor = Activator.CreateInstance(type, name, index, SensorType.SmallData, gpu,
+        var sensor = Activator.CreateInstance(type, name, index, kind, gpu,
             new Settings(key.ToString())) as ISensor;
         Assert.IsNotNull(sensor);
         var value = type.GetProperty(nameof(ISensor.Value))!;
         return (sensor, reading => value.SetValue(sensor, reading));
+    }
+
+    [TestMethod]
+    public async Task AmdCoreAndFanRequireIndividualUpdatesEvenWhenReadingsRepeat()
+    {
+        using var bus = new MetricBus(1);
+        var gpu = new Device("gpu", HardwareType.GpuAmd);
+        var (load, usage) = GpuSensor(gpu, SensorType.Load, "GPU Core");
+        var (temperature, heat) = GpuSensor(gpu, SensorType.Temperature, "GPU Core");
+        var (frequency, clock) = GpuSensor(gpu, SensorType.Clock, "GPU Core");
+        var (fan, rpm) = GpuSensor(gpu, SensorType.Fan, "GPU Fan");
+        foreach (var sensor in new[] { load, temperature, frequency, fan }) gpu.Expose(sensor);
+        using var provider = new HardwareTelemetryProvider(new MetricRegistry(), bus, () => [gpu],
+            () => Cpu(1), () => [], readMemory: Memory, readUptimeMs: UptimeMs);
+        var points = new Dictionary<string, MetricSnapshot>();
+        using var tap = bus.Tap(s => points[s.MetricId.Value] = s);
+        void ReportAll() { usage(35); heat(48); heat(51); clock(1300); rpm(0); }
+        gpu.Refresh = ReportAll;
+        await provider.PublishNextAsync();
+
+        gpu.Refresh = () => heat(51);
+        points.Clear();
+        await provider.PublishNextAsync();
+        foreach (var suffix in new[] { "usage", "clock.core", "fan.rpm" })
+        {
+            var point = points["gpu.0." + suffix];
+            Assert.AreEqual(MetricState.Unavailable, point.State, suffix);
+            Assert.AreEqual(MetricConfidence.Unknown, point.Confidence);
+            Assert.IsNull(point.Value);
+        }
+        Assert.AreEqual(51d, points["gpu.0.temperature.core"].Value!.Value.AsDouble());
+
+        gpu.Refresh = null;
+        points.Clear();
+        await provider.PublishNextAsync();
+        Assert.AreEqual(MetricState.Unavailable, points["gpu.0.temperature.core"].State);
+
+        gpu.Refresh = ReportAll;
+        points.Clear();
+        await provider.PublishNextAsync();
+        Assert.AreEqual(35d, points["gpu.0.usage"].Value!.Value.AsDouble());
+        Assert.AreEqual(51d, points["gpu.0.temperature.core"].Value!.Value.AsDouble());
+        Assert.AreEqual(1300d, points["gpu.0.clock.core"].Value!.Value.AsDouble());
+        Assert.AreEqual(0d, points["gpu.0.fan.rpm"].Value!.Value.AsDouble());
     }
 
     [TestMethod]
